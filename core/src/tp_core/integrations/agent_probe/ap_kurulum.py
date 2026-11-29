@@ -2,7 +2,7 @@
 
 Kaynak (§5.4 kip çözümü, §8.0, §8.3a; CONTRACT v1.7, UYGULAMA-PLANI-R1 §6 rev2): Home etkin config
 yanıtındaki salt okunur `installs.ap.{state, modes, observed_state, desired_state, consent,
-guard_endpoint, eval_endpoint}` (H), `org.oid` ve — K bitince — `project.ai_systems[]`.
+guard_endpoint, eval_endpoint}` (H), `org.oid` ve `project.ai_systems` (K).
 
 TP'nin tüm AP kip kararları **yalnız** `ApKurulumKaynagi` arayüzünden okunur:
 
@@ -19,9 +19,9 @@ TP'nin tüm AP kip kararları **yalnız** `ApKurulumKaynagi` arayüzünden okunu
 | `onay` | `TP_AP_CONSENT` | `installs.ap.consent` |
 | `ap_url` | `TP_AP_URL` | `installs.ap.guard_endpoint` kökü |
 | `audience` | `TP_AP_AUDIENCE` (vars. `agent-probe`) | aynı |
-| `ai_systems` | `TP_AP_AI_SYSTEMS` (JSON liste) | `project.ai_systems[]` (K; yoksa legacy) |
+| `ai_systems` | `TP_AP_AI_SYSTEMS` (JSON; geri dönüş) | `values["project.ai_systems"]` (K) |
 | `org_id` | `AIPROBE_ORG_ID` | `org.oid` |
-| `tp_assistant_bagli` | `TP_AP_TP_ASSISTANT_BAGLI` | `ai_systems[tp-assistant].linked` (K) |
+| `tp_assistant_bagli` | `TP_AP_TP_ASSISTANT_BAGLI` (geri dönüş) | tp-assistant kaydı (K) |
 
 Kurallar:
 - `state` onaysız projede **her zaman** `off`; Home `state`'i zaten
@@ -38,7 +38,7 @@ import json
 import logging
 import threading
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Final, Literal, Protocol, runtime_checkable
 
 log = logging.getLogger(__name__)
@@ -238,63 +238,86 @@ def _kok(endpoint: Any, sonek: str) -> str | None:
     return u[: -len(sonek)] if u.endswith(sonek) else u
 
 
+def ai_sistemleri(ham: list[Mapping[str, Any]]) -> tuple[tuple[AiSistemi, ...], bool]:
+    """K alanı `project.ai_systems` öğelerinden (sistemler, tp-assistant bağlı mı).
+
+    TP Asistanı kaydı (`id=tp-assistant` ya da `kind=tp_assistant`) Home tarafından TP etkin
+    projede otomatik eklenir (§5.4a); kaydın varlığı "AP'ye bağlı" demektir. Kayıtta açık
+    `linked: false` varsa bağlı sayılmaz."""
+    sistemler: list[AiSistemi] = []
+    bagli = False
+    for s in ham:
+        sid = str(s["id"]).strip()
+        tur = str(s.get("kind") or s.get("tur") or s.get("type") or "agent")
+        pub = s.get("public") if isinstance(s.get("public"), Mapping) else {}
+        sistemler.append(
+            AiSistemi(
+                id=sid,
+                ad=str(s.get("name") or s.get("ad") or sid),
+                tur=tur,
+                hazir=bool(s.get("ready", s.get("hazir", True))),
+                aciklama=str(
+                    s.get("aciklama") or s.get("description") or pub.get("description") or ""
+                ),
+            )
+        )
+        if (sid == TP_ASSISTANT_ID or tur == "tp_assistant") and s.get("linked") is not False:
+            bagli = True
+    return tuple(sistemler), bagli
+
+
 def installs_ayristir(
     pid: str, cfg_ham: Mapping[str, Any], yedek: ApKurulum | None = None
 ) -> ApKurulum | None:
-    """Home etkin config yanıtından görünüm; `installs` yoksa None (çağıran legacy'ye düşer)."""
+    """Home etkin config yanıtından görünüm. `installs` de `project.ai_systems` de yoksa None
+    (çağıran legacy'ye düşer). AI sistemleri ve `tp_assistant_bagli` K alanından okunur; alan yoksa
+    legacy (`TP_AP_AI_SYSTEMS`, `TP_AP_TP_ASSISTANT_BAGLI`) yalnız geri dönüş yoludur."""
+    from tp_core.home_config.installs import ai_systems_ham, ap_blogu
+
     installs = cfg_ham.get("installs")
-    if not isinstance(installs, Mapping):
+    k_listesi = ai_systems_ham(cfg_ham)
+    if not isinstance(installs, Mapping) and k_listesi is None:
         return None
-    ap_blok = installs.get("ap")
     org = cfg_ham.get("org") if isinstance(cfg_ham.get("org"), Mapping) else {}
     oid = org.get("oid") if isinstance(org.get("oid"), str) else None
-    proje = cfg_ham.get("project") if isinstance(cfg_ham.get("project"), Mapping) else {}
-    sistemler: tuple[AiSistemi, ...] = yedek.ai_systems if yedek else ()
-    tp_bagli = yedek.tp_assistant_bagli if yedek else False
-    if isinstance(proje.get("ai_systems"), list):  # K şeridi: project.ai_systems[]
-        ham = ayristir(pid, {ANAHTAR_AI_SYSTEMS: json.dumps(proje["ai_systems"])})
-        sistemler = ham.ai_systems
-        tp_bagli = (
-            any(
-                isinstance(s, Mapping) and s.get("id") == TP_ASSISTANT_ID and bool(s.get("linked"))
-                for s in proje["ai_systems"]
-            )
-            or tp_bagli
-        )
-    if not isinstance(ap_blok, Mapping):
+    if k_listesi is not None:
+        sistemler, tp_bagli = ai_sistemleri(k_listesi)
+    else:
+        sistemler = yedek.ai_systems if yedek else ()
+        tp_bagli = yedek.tp_assistant_bagli if yedek else False
+    if not isinstance(installs, Mapping):  # eski Home: installs yok, yalnız AI sistemleri
+        taban = yedek or ApKurulum(pid=pid)
+        return replace(taban, ai_systems=sistemler, tp_assistant_bagli=tp_bagli)
+    ap_ham = installs.get("ap")
+    if not isinstance(ap_ham, Mapping):  # L5: AP projede kurulu değil → off
         return ApKurulum(pid=pid, org_id=oid, ai_systems=sistemler, tp_assistant_bagli=tp_bagli)
-    onay = ap_blok.get("consent") is True
-    state = str(ap_blok.get("state") or "off").strip().lower()
-    if state not in STATES or not onay or ap_blok.get("source") == "legacy":
+    v = ap_blogu(ap_ham)
+    onay = v["consent"]
+    state = v["state"]
+    if not onay or v["source"] == "legacy":
         state = "off"
-    modes = (
-        {
-            str(k).strip(): str(v).strip().lower()
-            for k, v in (ap_blok.get("modes") or {}).items()
-            if isinstance(k, str) and isinstance(v, str)
-        }
-        if isinstance(ap_blok.get("modes"), Mapping)
-        else {}
-    )
-    on_unav = ap_blok.get("on_unavailable") or (yedek.on_unavailable if yedek else None)
+    modes = {str(k).strip(): str(m).strip().lower() for k, m in v["modes"].items()}
+    on_unav = ap_ham.get("on_unavailable") or (yedek.on_unavailable if yedek else None)
     return ApKurulum(
         pid=pid,
         state=state,  # type: ignore[arg-type]
         modes=modes,
         on_unavailable="defer_then_open" if on_unav == "defer_then_open" else "defer_then_close",
         onay=onay,
-        ap_url=_kok(ap_blok.get("guard_endpoint"), "/v1/guard"),
-        eval_url=_kok(ap_blok.get("eval_endpoint"), "/v1/eval"),
+        ap_url=_kok(v["guard_endpoint"], "/v1/guard"),
+        eval_url=_kok(v["eval_endpoint"], "/v1/eval"),
         audience=yedek.audience if yedek else "agent-probe",
         org_id=oid or (yedek.org_id if yedek else None),
         ai_systems=sistemler,
         tp_assistant_bagli=tp_bagli,
-        observed_state=str(ap_blok.get("observed_state") or "") or None,
+        observed_state=v["observed_state"],
     )
 
 
 class HomeInstallsKaynagi:
-    """Home etkin config `installs.ap` (H şeridi, CONTRACT v1.7); yoksa legacy env görünümü."""
+    """Home etkin config (K şeridinin okuyucusu `home_config.durum.etkin` — aynı istemci ve aynı
+    bellek içi önbellek; ayrı bir Home çağrısı yapılmaz): `installs.ap` (H, CONTRACT v1.7) ve
+    `project.ai_systems` (K). Home config yoksa legacy env görünümü."""
 
     def __init__(self, yedek: ApKurulumKaynagi | None = None) -> None:
         self.yedek = yedek or EnvApKurulumKaynagi()

@@ -28,6 +28,7 @@ PoSerbestMetin = Annotated[Principal, Depends(izin("requirement.po_approve_free_
 PoSerbestMetinRed = Annotated[Principal, Depends(izin("requirement.po_reject_free_text"))]
 BazYonetir = Annotated[Principal, Depends(izin("baseline.manage"))]
 BugOkur = Annotated[Principal, Depends(izin("bug.read"))]
+GuardGozlemci = Annotated[Principal, Depends(izin("guard.observe"))]
 
 ELENEN_BASLIGI = "X-Elenen-Bulgu-Sayisi"
 
@@ -135,6 +136,20 @@ def free_text(body: SerbestMetin, session: DbSession, user: IceAktarir) -> dict[
 @router.get("/requirements/{req_id}")
 def detail(req_id: uuid.UUID, session: DbSession, _u: Okur) -> dict[str, Any]:
     return serialize.requirement_detail(session, _req(session, req_id), _u.rol)
+
+
+@router.get("/requirements/{req_id}/guard")
+def guard_gozlem(req_id: uuid.UUID, session: DbSession, _u: GuardGozlemci) -> dict[str, Any]:
+    """Denetçinin salt okunur Guard görünümü (v4.1 §5.4): gereksinim içeriği DÖNMEZ; yalnız kimlik,
+    Jira anahtarı ve rol süzgeçli `guard` alanı (gözlem olay sayısı admin/auditor'a)."""
+    from tp_core.features.requirements import guard_girdi
+
+    req = _req(session, req_id)
+    return {
+        "id": str(req.id),
+        "jira_key": req.jira_key,
+        "guard": guard_girdi.guard_gorunumleri(session, [req], _u.rol).get(req.id),
+    }
 
 
 @router.post("/requirements/{req_id}/review", status_code=202)

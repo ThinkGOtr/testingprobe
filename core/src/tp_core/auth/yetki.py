@@ -127,6 +127,10 @@ IZINLER: Final[dict[str, frozenset[str]]] = {
     # yetki Home'dadır (`editable_by`, kullanıcının Home rolleri); bu izin yalnız TP'de kimin isteği
     # başlatabileceğini daraltır. Ortak ayarlar TP'de hiçbir rolle yazılmaz (AI Probe'da).
     "settings.manage": _r(ADMIN, ANALYST, ENGINEER),
+    # AP-ÜRÜNLEŞTİRME v4.1 §5.4 (gözlem modu): yalnız admin ve auditor, gereksinim ayrıntısında AP
+    # gözlem bilgi satırını görür. Denetçi `requirement.read` almaz (içerik maskeli kalır, 012);
+    # bu izin yalnız `GET /requirements/{id}/guard` (kimlik + Guard görünümü, içerik yok) açar.
+    "guard.observe": _r(ADMIN, AUDITOR),
     # okuma
     "dashboard.read": _HEPSI,
     "requirement.read": _IS_ROLLERI,

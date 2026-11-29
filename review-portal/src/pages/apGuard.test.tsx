@@ -51,14 +51,43 @@ describe("Gereksinim ayrıntısı · AP Guard", { timeout: 60000 }, () => {
     expect(screen.queryByTestId("guard-rozeti")).toBeNull();
   });
 
-  // Not: auditor rolünün portalda `requirement.read` izni yok (gereksinim ekranı açılmaz); kural
-  // (admin + auditor) bileşende ve mock süzmesinde korunur, sayfa testi admin ile yapılır.
+  // Denetçi `requirement.read` almaz; `guard.observe` ile salt okunur Guard görünümü açılır
+  // (koordinatör kararı: denetçi kontrol sonucunu görebilmeli). İçerik ve eylem düğmesi yok.
+  it("gözlem: denetçi salt okunur görünümde bilgi satırını görür, içerik ve eylem yok", async () => {
+    guardMockAyarla(RID, "gozlem");
+    await oturumAc("denetci");
+    uygulama(`/gereksinimler/${RID}`);
+    const satir = await screen.findByTestId("guard-gozlem", undefined, T);
+    expect(satir).toHaveTextContent(`Agent Probe gözlem: 1 olay (${GUARD_ORNEKLERI.gozlem.check_id})`);
+    expect(screen.getByTestId("guard-gozlem-gorunumu")).toBeInTheDocument();
+    expect(screen.queryByRole("tab")).toBeNull();
+  });
+
+  it("durdu: denetçi banner'ı görür, eylem düğmeleri çizilmez", async () => {
+    guardMockAyarla(RID, "durdu");
+    await oturumAc("denetci");
+    uygulama(`/gereksinimler/${RID}`);
+    await screen.findByTestId("guard-banner", undefined, T);
+    expect(screen.queryByRole("button", { name: GUARD_METNI.yenidenKontrol })).toBeNull();
+    expect(screen.queryByRole("button", { name: GUARD_METNI.incelemeIste })).toBeNull();
+  });
+
   it.each(["sunucu"])("gözlem: %s bilgi satırını görür", async (k) => {
     guardMockAyarla(RID, "gozlem");
     await oturumAc(k);
     uygulama(`/gereksinimler/${RID}`);
     const satir = await screen.findByTestId("guard-gozlem", undefined, T);
     expect(satir).toHaveTextContent(`Agent Probe gözlem: 1 olay (${GUARD_ORNEKLERI.gozlem.check_id})`);
+  });
+
+  it("temel: AP'siz projede Temel güvenlik uyarısı (analist görür, eylem düğmesi yok)", async () => {
+    guardMockAyarla(RID, "temel");
+    await oturumAc("analist");
+    uygulama(`/gereksinimler/${RID}`);
+    const kutu = await screen.findByTestId("guard-temel", undefined, T);
+    expect(kutu).toHaveTextContent(GUARD_METNI.temelBaslik);
+    expect(kutu).toHaveTextContent("Açıklama, karakter 120–188");
+    expect(screen.queryByRole("button", { name: GUARD_METNI.yenidenKontrol })).toBeNull();
   });
 
   it("denetlenmedi: gri bilgi çipi, eylem beklenmez", async () => {

@@ -176,7 +176,7 @@ export interface Gereksinim {
 }
 
 /** Guard gereksinim kararının portal görünümü (core `requirements.serialize` `guard`). */
-export type GuardDurumu = "gozlem" | "denetlenmedi" | "durdu" | "bekleniyor" | "temiz";
+export type GuardDurumu = "gozlem" | "denetlenmedi" | "durdu" | "bekleniyor" | "temel" | "temiz";
 
 export interface GuardBulgusu {
   check: string;
@@ -187,6 +187,13 @@ export interface GuardBulgusu {
   hidden: boolean | null;
   /** İsteğe bağlı kısaltılmış bölüm (düz metin); yoksa yalnız konum gösterilir. */
   metin?: string | null;
+}
+
+/** `GET /requirements/:id/guard` (Denetçi; v4.1 §5.4): yalnız kimlik + Guard görünümü, içerik yok. */
+export interface GereksinimGuardGorunumu {
+  id: string;
+  jira_key: string | null;
+  guard: GuardBilgisi | null;
 }
 
 export interface GuardBilgisi {

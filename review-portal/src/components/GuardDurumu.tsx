@@ -31,11 +31,14 @@ export function GuardDurumu({
   guard,
   jiraUrl,
   degisti,
+  saltOkunur = false,
 }: {
   requirementId: string;
   guard: GuardBilgisi | null | undefined;
   jiraUrl: string | null;
   degisti?: () => void;
+  /** Denetçi görünümü: banner'daki eylem düğmeleri çizilmez (yalnız bilgi). */
+  saltOkunur?: boolean;
 }) {
   const rol = useOturum().kullanici?.rol ?? null;
   if (!guard) return null;
@@ -48,7 +51,7 @@ export function GuardDurumu({
   if (guard.durum === "durdu") {
     return (
       <>
-        <GuardBanner requirementId={requirementId} guard={guard} jiraUrl={jiraUrl} degisti={degisti} />
+        <GuardBanner requirementId={requirementId} guard={guard} jiraUrl={jiraUrl} degisti={degisti} saltOkunur={saltOkunur} />
         {gozlemSatiri}
       </>
     );
@@ -61,6 +64,20 @@ export function GuardDurumu({
         </p>
         {gozlemSatiri}
       </>
+    );
+  }
+  if (guard.durum === "temel") {
+    return (
+      <div className="uyari-kutusu uyari-uyari guard-temel" role="note" data-testid="guard-temel">
+        <strong>{GUARD_METNI.temelBaslik}</strong>
+        <p>{GUARD_METNI.temelAciklama}</p>
+        {guard.bulgular.length > 0 && (
+          <p>
+            <strong>Nerede:</strong> {guard.bulgular.map((b) => bulguKonumu(b)).join("; ")}
+          </p>
+        )}
+        <p className="soluk kucuk">{GUARD_METNI.temelEk}</p>
+      </div>
     );
   }
   if (guard.durum === "bekleniyor") {
@@ -81,11 +98,13 @@ function GuardBanner({
   guard,
   jiraUrl,
   degisti,
+  saltOkunur,
 }: {
   requirementId: string;
   guard: GuardBilgisi;
   jiraUrl: string | null;
   degisti?: () => void;
+  saltOkunur: boolean;
 }) {
   const yeniden = useIslem();
   const inceleme = useIslem();
@@ -133,7 +152,7 @@ function GuardBanner({
             ))}
         </div>
       )}
-      <div>
+      {!saltOkunur && <div>
         <strong>Ne yapabilirsiniz:</strong>
         <ol>
           <li>
@@ -172,7 +191,7 @@ function GuardBanner({
             ; {GUARD_METNI.inceleSonrasi}
           </li>
         </ol>
-      </div>
+      </div>}
       {yeniden.hata && <HataKutusu hata={yeniden.hata} kaynak={yeniden.hataNesnesi} />}
       {inceleme.hata && <HataKutusu hata={inceleme.hata} kaynak={inceleme.hataNesnesi} />}
       {kisa && tam && (

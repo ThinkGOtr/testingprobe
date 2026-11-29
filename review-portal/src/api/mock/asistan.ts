@@ -20,6 +20,7 @@ import type {
 import type { Kullanici } from "../types";
 import { mockOlayYayinla } from "./olaylar";
 import { MOCK_KURALLAR } from "./oneri";
+import { senaryoVar } from "./senaryo";
 
 const testModu = import.meta.env.MODE === "test";
 
@@ -68,8 +69,9 @@ function ilkAyar(): AsistanMockAyar {
     statusYok: false,
     butceDusuk: false,
     kapanmaMs: testModu ? 0 : 3000,
-    apKurulu: false,
-    etkilesimSkoru: null,
+    // Ekran denetimi `ap-skor`: AP kurulu, biten cevaplar AP'nin kanonik skorunu taşır.
+    apKurulu: senaryoVar("ap-skor"),
+    etkilesimSkoru: senaryoVar("ap-skor") ? { durum: "scored", overall: 72, karar: "pass" } : null,
   };
 }
 

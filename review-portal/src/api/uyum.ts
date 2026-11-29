@@ -264,7 +264,7 @@ export function gereksinimUyarla(g: Ham): Gereksinim {
   };
 }
 
-const GUARD_DURUMLARI: ReadonlySet<string> = new Set(["gozlem", "denetlenmedi", "durdu", "bekleniyor", "temiz"]);
+const GUARD_DURUMLARI: ReadonlySet<string> = new Set(["gozlem", "denetlenmedi", "durdu", "bekleniyor", "temel", "temiz"]);
 const GUARD_KIPLERI: ReadonlySet<string> = new Set(["shadow", "enforce", "tp", "sim"]);
 
 /** AP Guard gereksinim kararı (v4.1 §5.4); bilinmeyen durum → null (gösterilmez). */

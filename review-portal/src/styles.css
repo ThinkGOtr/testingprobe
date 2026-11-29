@@ -1500,6 +1500,16 @@ td .cip:has(+ .cip) {
   flex: 1;
   min-width: 0;
 }
+/* AP Guard engel banner'ı ve Temel güvenlik kutusu (v4.1 §5.4, §2.5): çok bölümlü içerik (açıklama,
+   Nerede, Bulunan bölüm, adımlar) yan yana sıkışmasın; her bölüm tam genişlikte alt alta. */
+.uyari-kutusu.guard-banner > *,
+.uyari-kutusu.guard-temel > * {
+  flex: 1 1 100%;
+}
+.guard-banner pre.guard-bolum {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .uyari-kutusu p {
   margin: 0;
 }

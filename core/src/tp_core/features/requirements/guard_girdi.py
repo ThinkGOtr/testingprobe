@@ -321,7 +321,7 @@ def guard_gorunumleri(
 ) -> dict[uuid.UUID, dict[str, Any] | None]:
     """Gereksinim başına portal `guard` alanı (yeni DB durumu yok; `guard_karar`'dan türer).
 
-    `{durum: gozlem|denetlenmedi|durdu|bekleniyor|temiz, olay_no, check_id, mode,
+    `{durum: gozlem|denetlenmedi|durdu|bekleniyor|temel|temiz, olay_no, check_id, mode,
     gozlem_olay_sayisi (yalnız admin/auditor; diğerlerinde null), bulgular (durdu'da),
     sonraki_adim (durdu'da)}` ya da None (güncel içerik için karar yok)."""
     from sqlalchemy import text
@@ -380,6 +380,10 @@ def guard_gorunumleri(
             son.decision not in ("allow", "allow_quoted") or son.bulgular
         ):
             durum = "gozlem"
+        elif son.mode == "tp" and (son.decision not in ("allow", "allow_quoted") or son.bulgular):
+            # Temel güvenlik paketi (§2.5, §9-12): AP'siz projede yerel T0a girdi bulgusu herkese
+            # uyarı olarak gösterilir (akış durmaz; engel yalnız AP Koruma modunda).
+            durum = "temel"
         else:
             durum = "temiz"
         karar = son if guncel else None
@@ -399,7 +403,7 @@ def guard_gorunumleri(
                 for b in (karar.bulgular if karar else [])
                 if isinstance(b, Mapping)
             ]
-            if durum == "durdu"
+            if durum in ("durdu", "temel")
             else [],
             "sonraki_adim": dict(SONRAKI_ADIM) if durum == "durdu" else None,
         }

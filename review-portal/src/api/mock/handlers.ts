@@ -158,7 +158,13 @@ export type MockSenaryosu =
    */
   | "eski-dogrulanmamis"
   /** 014: tüm (platform, dil) çiftleri değerlendirmeden geçmiş gibi açık (müşteri CI rozeti, kurulum PR'ı). */
-  | "diller-acik";
+  | "diller-acik"
+  /** AP-ÜRÜNLEŞTİRME v4.1 §5.4: TPD-1'e Guard örneği (api/mock/guard.ts `guard-<durum>`; temel = AP'siz Temel güvenlik). */
+  | "guard-gozlem"
+  | "guard-durdu"
+  | "guard-temel"
+  /** v4.1 §4A.5: AP kurulu, asistan cevabı "Etkileşim skoru 72/100" taşır (api/mock/asistan.ts). */
+  | "ap-skor";
 
 /** `diller-acik`: müşteri CI örnek script'leri (scr-kt, scr-sw) ilk okumada veriye bir kez eklenir. */
 function musteriCiOrnekleriniEkle(): void {
@@ -2735,7 +2741,7 @@ const ROTALAR: Rota[] = [
   // Agent Probe ajan ürünleri ve testleri (011 F6; simülasyon): api/mock/ajanProbe.ts.
   ...ajanProbeRotalari(izinGerekli, (id) => veri.gereksinimler.find((g) => g.id === id)),
   // AP Guard gereksinim kararı (v4.1 §5.4): api/mock/guard.ts.
-  ...guardRotalari(izinGerekli),
+  ...guardRotalari(izinGerekli, (id) => veri.gereksinimler.find((g) => g.id === id)?.jira_key ?? null),
   // 012/Ş8 ekilmiş hata koşusu (ANALIZ §4.6): api/mock/kule.ts.
   ...kuleRotalari(girisGerekli, izinGerekli),
   // TP UX IA-01/05/16: İşlerim, kayıt yeri ve insan sınıflandırması (api/mock/islerim.ts).

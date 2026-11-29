@@ -16,7 +16,7 @@ import { BazDegerKarti } from "../components/BazDegerKarti";
 import { useBildirim } from "../components/Bildirim";
 import { BulguKarti, SON_HAL_SONRASI } from "../components/BulguKarti";
 import { UretimFormu } from "../components/UretimFormu";
-import { BosDurum, Cip, DisBaglanti, HataKutusu, IslemDugmesi, Kart, ReplayRozeti, SayfaIciOnay, Uyari, Yukleniyor } from "../components/ui";
+import { BosDurum, Cip, DisBaglanti, HataKutusu, IslemDugmesi, Kart, ReplayRozeti, SayfaBasligi, SayfaIciOnay, Uyari, Yukleniyor } from "../components/ui";
 import { DetaySayfasi, OzetKarti, type DetaySekmesi } from "../components/DetaySayfasi";
 import { GEREKSINIM_SEKME_ADI, GEREKSINIM_SEKMESI, gereksinimSiradakiAdim } from "../lib/gereksinimSekmeleri";
 import { GherkinIndir } from "../components/GherkinIndir";
@@ -57,6 +57,45 @@ function kisaHash(h: string): string {
 }
 
 export function GereksinimDetay() {
+  // Denetçi `requirement.read` almaz (içerik maskeli, 012); `guard.observe` ile yalnız salt okunur
+  // Guard görünümünü görür (v4.1 §5.4: gözlem bilgi satırı admin/auditor).
+  const okur = useIzin("requirement.read");
+  const gozlemci = useIzin("guard.observe");
+  if (!okur && gozlemci) return <GuardGozlemGorunumu />;
+  return <GereksinimDetayTam />;
+}
+
+/** Denetçinin salt okunur gereksinim görünümü: kimlik + AP Guard durumu; içerik ve eylem yok. */
+function GuardGozlemGorunumu() {
+  const { id = "" } = useParams();
+  const v = useVeri(() => api.gereksinimGuard(id), [id]);
+  if (v.yukleniyor && !v.veri) return <Yukleniyor />;
+  if (v.hata && !v.veri) return <HataKutusu hata={v.hata} kaynak={v.hataNesnesi} yenile={() => void v.yenile()} />;
+  const g = v.veri;
+  if (!g) return null;
+  return (
+    <div className="sayfa" data-testid="guard-gozlem-gorunumu">
+      <SayfaBasligi
+        baslik={`Gereksinim ${g.jira_key ?? kisaKimlik(g.id)}`}
+        aciklama="Denetçi görünümü: yalnız Agent Probe güvenlik kontrolü sonucu gösterilir; gereksinim içeriği bu rolde görünmez."
+        ust={<Link to="/denetim">← Denetim kaydı</Link>}
+      />
+      <Kart>
+        {g.guard ? (
+          <GuardDurumu requirementId={g.id} guard={g.guard} jiraUrl={null} saltOkunur />
+        ) : (
+          <p className="soluk">Bu gereksinimin güncel içeriği için Agent Probe kararı yok.</p>
+        )}
+      </Kart>
+    </div>
+  );
+}
+
+function kisaKimlik(id: string): string {
+  return id.slice(0, 8);
+}
+
+function GereksinimDetayTam() {
   const { id = "" } = useParams();
   const detay = useVeri(() => api.gereksinim(id), [id]);
   const bulgular = useVeri(() => api.bulgular(id), [id]);
@@ -212,6 +251,7 @@ export function GereksinimDetay() {
     (g.guard.durum === "durdu" ||
       g.guard.durum === "denetlenmedi" ||
       g.guard.durum === "bekleniyor" ||
+      g.guard.durum === "temel" ||
       (g.guard.gozlem_olay_sayisi != null && (rol === "admin" || rol === "auditor")));
   // Kimi bekliyoruz (core `siradaki`, yoksa aynı tablo portalda: `siradakiAdim`).
   // Başarısız case üretimini Test Uzmanı yeniden dener (core `failed` → Analist yalnız denetim hatasında doğru).

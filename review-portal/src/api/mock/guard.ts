@@ -3,6 +3,7 @@
 import type { GuardBilgisi, GuardDurumu, Kullanici } from "../types";
 import type { Izin } from "../../lib/yetki";
 import { ApiError } from "../http";
+import { senaryoVar } from "./senaryo";
 
 const CHECK = "APG-01JF8QZ7K3M9X2V5T8W4R68Q2K";
 
@@ -18,6 +19,15 @@ export const GUARD_ORNEKLERI: Record<GuardDurumu, GuardBilgisi> = {
     sonraki_adim: null,
   },
   denetlenmedi: { durum: "denetlenmedi", olay_no: null, check_id: null, mode: "enforce", gozlem_olay_sayisi: null, bulgular: [], sonraki_adim: null },
+  temel: {
+    durum: "temel",
+    olay_no: null,
+    check_id: null,
+    mode: "tp",
+    gozlem_olay_sayisi: null,
+    bulgular: [{ check: "hidden_instruction", segment: "jira:TPD-12:description", span: [120, 188], hidden: true }],
+    sonraki_adim: null,
+  },
   bekleniyor: { durum: "bekleniyor", olay_no: null, check_id: null, mode: "enforce", gozlem_olay_sayisi: null, bulgular: [], sonraki_adim: null },
   durdu: {
     durum: "durdu",
@@ -52,9 +62,18 @@ export function guardMockSifirla(): void {
   guardCagrilari.length = 0;
 }
 
+/** Ekran denetimi: `guard-<durum>` senaryosu TPD-1 gereksinimine o örneği bağlar (açık kayıt önceliklidir). */
+const SENARYO_GEREKSINIMI = "req-tpd-1";
+function kayitli(id: string): GuardBilgisi | null {
+  if (kayit.has(id)) return kayit.get(id) ?? null;
+  if (id !== SENARYO_GEREKSINIMI) return null;
+  const d = (Object.keys(GUARD_ORNEKLERI) as GuardDurumu[]).find((x) => senaryoVar(`guard-${x}`));
+  return d ? structuredClone(GUARD_ORNEKLERI[d]) : null;
+}
+
 /** Rol bazlı süzme (core gibi): gözlem olay sayısı yalnız admin/auditor'a. */
 export function guardGorunumu(id: string, k: Kullanici | null): GuardBilgisi | null {
-  const g = kayit.get(id);
+  const g = kayitli(id);
   if (!g) return null;
   const goren = k?.rol === "admin" || k?.rol === "auditor";
   return goren ? g : { ...g, gozlem_olay_sayisi: null };
@@ -62,15 +81,27 @@ export function guardGorunumu(id: string, k: Kullanici | null): GuardBilgisi | n
 
 type Rota = [string, RegExp, (m: RegExpMatchArray, q: URLSearchParams, govde: unknown) => unknown];
 
-export function guardRotalari(izinGerekli: (...izinler: [Izin, ...Izin[]]) => Kullanici): Rota[] {
+export function guardRotalari(
+  izinGerekli: (...izinler: [Izin, ...Izin[]]) => Kullanici,
+  jiraAnahtari: (id: string) => string | null = () => null,
+): Rota[] {
   return [
+    [
+      "GET",
+      /^\/requirements\/([^/]+)\/guard$/,
+      (m) => {
+        const k = izinGerekli("guard.observe");
+        const id = decodeURIComponent(m[1]);
+        return { id, jira_key: jiraAnahtari(id), guard: guardGorunumu(id, k) };
+      },
+    ],
     [
       "POST",
       /^\/requirements\/([^/]+)\/guard\/yeniden-kontrol$/,
       (m) => {
         izinGerekli("requirement.review");
         const id = decodeURIComponent(m[1]);
-        if (kayit.get(id)?.durum !== "durdu") throw new ApiError(409, "Bu gereksinim güvenlik kontrolünde durmuyor.");
+        if (kayitli(id)?.durum !== "durdu") throw new ApiError(409, "Bu gereksinim güvenlik kontrolünde durmuyor.");
         guardCagrilari.push({ tur: "yeniden-kontrol", id });
         return { job_id: `guard-${id}`, durum: "queued" };
       },

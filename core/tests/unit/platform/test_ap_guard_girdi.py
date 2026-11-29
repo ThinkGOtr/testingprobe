@@ -432,3 +432,30 @@ def test_mcp_taslak_korumada_kesin_bulguda_red() -> None:
         "mode": "shadow",
         "bulgu": [],
     }
+
+
+def test_portal_guard_alani_temel_guvenlik(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    """L5 / §2.5: AP'siz projede (`mode='tp'`) yerel T0a girdi bulgusu herkese `temel` uyarısı;
+    bulgusuz `tp` kararı `temiz`."""
+    from sqlalchemy.orm import Session
+
+    monkeypatch.setattr("tp_core.workflow.service.content_hash_of", lambda r: r.h)
+    pid = mevcut_pid()
+    bulgulu, temiz = (SimpleNamespace(id=uuid.uuid4(), h=f"t{i}") for i in range(2))
+    for r, decision in ((bulgulu, "warn"), (temiz, "allow")):
+        with engine.begin() as c:
+            depo.karar_yaz(
+                c,
+                pid,
+                requirement_id=r.id,
+                kaynak_hash=r.h,
+                system="tp.requirement_review",
+                karar=None,
+                decision=decision,
+                mode="tp",
+            )
+    with Session(engine) as s:
+        g = gg.guard_gorunumleri(s, [bulgulu, temiz], "analyst")
+    assert g[bulgulu.id]["durum"] == "temel" and g[bulgulu.id]["mode"] == "tp"
+    assert g[bulgulu.id]["gozlem_olay_sayisi"] is None
+    assert g[temiz.id]["durum"] == "temiz"

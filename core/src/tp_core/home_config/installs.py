@@ -42,7 +42,32 @@ def installs_ap(pid: str | None = None) -> dict[str, Any]:
     eval_endpoint, install_id, generation, source}`. `state` Home'un türettiği durumdur; blok
     yoksa ya da tanınmayan değerse `off`. `modes` yalnız metin→metin çiftleri (Guard kip
     anahtarları; çalışma anında etkili). `consent` yalnız `True` ise doğru."""
-    blok = installs(pid).get("ap")
+    return ap_blogu(installs(pid).get("ap"))
+
+
+def ai_systems_ham(cfg_ham: Mapping[str, Any]) -> list[Mapping[str, Any]] | None:
+    """Etkin config yanıtındaki `project.ai_systems` (Home `values["project.ai_systems"]`,
+    `derived`; öğe `{id, name, kind, endpoint, auth_type, public, secrets, ...}`). Eski biçim
+    `project.ai_systems[]` de okunur. Alan hiç yoksa `None` (çağıran legacy yedeğe düşer); varsa
+    yalnız `id`'si metin olan öğeler döner (boş liste = projede AI sistemi yok)."""
+    values = cfg_ham.get("values")
+    liste = values.get("project.ai_systems") if isinstance(values, Mapping) else None
+    if not isinstance(liste, list):
+        proje = cfg_ham.get("project")
+        liste = proje.get("ai_systems") if isinstance(proje, Mapping) else None
+    if not isinstance(liste, list):
+        return None
+    return [s for s in liste if isinstance(s, Mapping) and isinstance(s.get("id"), str)]
+
+
+def ai_systems(pid: str | None = None) -> list[Mapping[str, Any]] | None:
+    """Projenin AI sistemleri (`ai_systems_ham`); Home config yoksa `None`."""
+    cfg = durum.etkin(pid)
+    return None if cfg is None else ai_systems_ham(cfg.ham)
+
+
+def ap_blogu(blok: Any) -> dict[str, Any]:
+    """`installs.ap` bloğunun normalize görünümü (`installs_ap` ve AP kurulum adaptörü ortak)."""
     if not isinstance(blok, Mapping):
         return {
             "kurulu": False,

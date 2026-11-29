@@ -120,6 +120,84 @@ def test_installs_yoksa_none_ve_ai_systems_k_seridinden() -> None:
     assert g.tp_assistant_bagli
 
 
+def test_ai_systems_k_alanindan_values_bicimi_ve_legacy_yalniz_yedek() -> None:
+    """Entegrasyon: K alanı `values["project.ai_systems"]` gerçek kaynaktır; legacy env yalnız
+    alan yoksa kullanılır (var olan boş liste legacy'yi ezmez)."""
+    yedek = k.ayristir(
+        "p",
+        _env(ai_systems='[{"id": "legacy-bot"}]', tp_asistan_bagli="1"),
+    )
+    g = k.installs_ayristir(
+        "p",
+        _cfg(
+            {"state": "shadow", "consent": True, "guard_endpoint": "https://ap/v1/guard"},
+            values={
+                "project.ai_systems": [
+                    {
+                        "id": "tp-assistant",
+                        "name": "Testing Probe Asistanı",
+                        "kind": "tp_assistant",
+                    },
+                    {
+                        "id": "bayi-bot",
+                        "name": "Bayi",
+                        "kind": "http",
+                        "public": {"description": "Bayi portalı"},
+                    },
+                ]
+            },
+        ),
+        yedek,
+    )
+    assert g is not None and [s.id for s in g.ai_systems] == ["tp-assistant", "bayi-bot"]
+    assert g.ai_sistemi("bayi-bot").ad == "Bayi" and g.ai_sistemi("bayi-bot").tur == "http"
+    assert g.ai_sistemi("bayi-bot").aciklama == "Bayi portalı"
+    assert g.tp_assistant_bagli
+    # Home alanı var ama tp-assistant kaydı yok → bağlı değil (legacy env "1" olsa da).
+    h = k.installs_ayristir("p", _cfg(None, installs={}, values={"project.ai_systems": []}), yedek)
+    assert h is not None and h.ai_systems == () and not h.tp_assistant_bagli
+    # Açık linked:false → bağlı değil.
+    i = k.installs_ayristir(
+        "p", _cfg(None, values={"project.ai_systems": [{"id": "tp-assistant", "linked": False}]})
+    )
+    assert i is not None and not i.tp_assistant_bagli
+    # Home alanı yok → legacy yedek.
+    j = k.installs_ayristir("p", _cfg(None, installs={}), yedek)
+    assert j is not None and [s.id for s in j.ai_systems] == ["legacy-bot"] and j.tp_assistant_bagli
+
+
+def test_home_kaynagi_k_okuyucusuyla_ayni_etkin_configi_okur(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`HomeInstallsKaynagi` ile K'nin `home_config.installs` okuyucusu tek `durum.etkin`
+    çağrısından (aynı istemci/önbellek) beslenir; görünümleri tutarlıdır."""
+    from types import SimpleNamespace
+
+    from tp_core.home_config import durum, installs
+
+    ham = _cfg(
+        {"state": "enforce", "consent": True, "guard_endpoint": "https://ap/v1/guard"},
+        values={"project.ai_systems": [{"id": "tp-assistant", "kind": "tp_assistant"}]},
+    )
+    cagri: list[str | None] = []
+
+    def etkin(pid: str | None = None) -> SimpleNamespace:
+        cagri.append(pid)
+        return SimpleNamespace(ham=ham, installs=ham["installs"])
+
+    monkeypatch.setattr(durum, "etkin", etkin)
+
+    class Yedek:
+        def oku(self, pid: str) -> k.ApKurulum:
+            return k.ApKurulum(pid=pid)
+
+    g = k.HomeInstallsKaynagi(Yedek()).oku("abcdef012345")
+    v = installs.installs_ap("abcdef012345")
+    assert g.state == v["state"] == "enforce" and g.onay == v["consent"]
+    assert g.tp_assistant_bagli and installs.ai_systems("abcdef012345")[0]["id"] == "tp-assistant"
+    assert cagri == ["abcdef012345"] * 3
+
+
 def test_home_kaynagi_home_config_yoksa_env_e_duser(monkeypatch: pytest.MonkeyPatch) -> None:
     class Yedek:
         def oku(self, pid: str) -> k.ApKurulum:

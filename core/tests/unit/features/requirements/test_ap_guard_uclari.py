@@ -123,3 +123,34 @@ def test_yeniden_kontrol_incelemeyi_baslatir(
     r = api.post(f"/requirements/{rid}/guard/yeniden-kontrol")
     assert r.status_code == 202, r.text
     assert api.post(f"/requirements/{rid}/guard/yeniden-kontrol").status_code == 409
+
+
+def test_denetci_salt_okunur_guard_gorunumu(
+    api: TestClient, make_user: Any, engine: Engine, proje: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Entegrasyon (koordinatör kararı): denetçi `requirement.read` almaz ama `guard.observe` ile
+    gözlem bilgi satırının verisini görür; yanıtta gereksinim içeriği yoktur."""
+    monkeypatch.setattr("tp_core.workflow.service.content_hash_of", lambda r: HASH)
+    pid = proje.pid
+    rid = _gereksinim(engine, pid)
+    with engine.begin() as c:
+        depo.karar_yaz(
+            c,
+            pid,
+            requirement_id=rid,
+            kaynak_hash=HASH,
+            system="tp.requirement_review",
+            karar=None,
+            decision="warn",
+            mode="shadow",
+        )
+    login(api, make_user("auditor"))
+    assert api.get(f"/requirements/{rid}").status_code == 403
+    r = api.get(f"/requirements/{rid}/guard")
+    assert r.status_code == 200, r.text
+    v = r.json()
+    assert v["jira_key"] == "TPD-77" and v["guard"]["durum"] == "gozlem"
+    assert v["guard"]["gozlem_olay_sayisi"] == 1
+    assert not {"baslik", "aciklama", "kabul_kriterleri"} & set(v)
+    login(api, make_user("analyst"))
+    assert api.get(f"/requirements/{rid}/guard").status_code == 403

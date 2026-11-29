@@ -14,6 +14,12 @@ export const GUARD_METNI = {
   inceleSonrasi: "Politika onaylayıcıya iletilir, sonuç size bildirilir.",
   yenidenKontrol: "Şimdi yeniden kontrol et",
   incelemeIste: "İnceleme iste",
+  // v4.1 §2.5 / §9-12: AP'siz projede Temel güvenlik paketinin (yerel T0a) girdi uyarısı.
+  temel: "Temel güvenlik",
+  temelBaslik: "Temel güvenlik: içerikte şüpheli bir bölüm bulundu.",
+  temelAciklama:
+    "Testing Probe'un yerleşik güvenlik kontrolü, story metninde yapay zekâya yönelik talimat gibi görünen bir bölüm buldu. İnceleme durmadı; metni Jira'da gözden geçirmeniz önerilir.",
+  temelEk: "Projeye özel denetim için Agent Probe AI Probe'da etkinleştirilebilir.",
 } as const;
 
 /** Varsayılan sıradaki adım (core `sonraki_adim` yoksa). */
@@ -64,5 +70,6 @@ export function guardSanalDurum(g: GuardBilgisi | null | undefined): { etiket: s
   if (g.durum === "durdu") return { etiket: GUARD_METNI.durduSanal, ton: "uyari" };
   if (g.durum === "bekleniyor") return { etiket: GUARD_METNI.bekleniyor, ton: "bilgi" };
   if (g.durum === "denetlenmedi") return { etiket: "Denetlenmedi", ton: "notr" };
+  if (g.durum === "temel") return { etiket: GUARD_METNI.temel, ton: "uyari" };
   return null;
 }
