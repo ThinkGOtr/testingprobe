@@ -44,6 +44,15 @@ SERITLER = (1, 2, 3, 4, 5)
 # §1.1 A — planlanan kapsamlı tablolar (mixin uygulanınca `kapsamli_tablolar()` ile birleşir).
 PLAN_KAPSAMLI: frozenset[str] = frozenset(
     [
+        # AP entegrasyonu (0053/0054; AP-URUNLESTIRME v4.1 §5.4, §5.4a, §5.4d)
+        "ai_sistemi_eslemesi",
+        "ap_asistan_isi",
+        "guard_bulgu",
+        "guard_feed_imlec",
+        "guard_gonderildi",
+        "guard_istisna",
+        "guard_karar",
+        "guard_outbox",
         "requirement",
         "requirement_review",
         "requirement_review_ek",
