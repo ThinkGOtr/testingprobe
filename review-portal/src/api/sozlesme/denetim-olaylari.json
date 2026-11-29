@@ -229,6 +229,7 @@
   "review.send_back",
   "script.transition",
   "seed.applied",
+  "settings.home_write",
   "test_case.transition",
   "testveri.gizli_cakisma_reddi",
   "testveri.gizli_duzeltme",

@@ -113,6 +113,15 @@ class DevirYaniti:
     # CONTRACT v1.7 org kaydı kapısı: `orgs/{oid}.status` ve `products_allowed` (kaydı yoksa None).
     org_status: str | None = None
     org_products_allowed: tuple[str, ...] | None = None
+    # CONTRACT v1.8 (G7): Home'un (ürün, uid, oturum) bağlı tohumu. Oturumda saklanır;
+    # kullanıcı adına ayar yazımından önce `POST /v1/ctx-token` ile kısa ömürlü token'a çevrilir.
+    # Home anahtarı yapılandırılmamışsa alan yok → None (TP ayar yazımı "yeniden giriş" ister).
+    ctx_seed: str | None = None
+
+    def __repr__(self) -> str:  # tohum loglara düşmesin
+        return (
+            f"DevirYaniti(uid={self.uid!r}, org_id={self.org_id!r}, project_id={self.project_id!r})"
+        )
 
 
 @dataclass(frozen=True)
@@ -144,6 +153,17 @@ class OturumKimligi:
             str(getattr(kaynak, "acr", None) or "1"),
             int(epoch) if epoch else None,
         )
+
+
+def _tohum_alani(deger: Any) -> str | None:
+    """`ctx_seed`: base64url metin (Home HMAC-SHA256 → 43 karakter); biçim dışı → None."""
+    if (
+        isinstance(deger, str)
+        and 16 <= len(deger) <= 128
+        and all(c.isalnum() or c in "-_=" for c in deger)
+    ):
+        return deger
+    return None
 
 
 def _urun_haritasi(deger: Any) -> dict[str, list[str]] | None:
@@ -431,6 +451,7 @@ class HomeIstemcisi:
                 project_id=_kimlik_alani(v.get("project_id")),
                 org_status=_org_durumu(v.get("org_status")),
                 org_products_allowed=_urun_listesi(v.get("org_products_allowed")),
+                ctx_seed=_tohum_alani(v.get("ctx_seed")),
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise HomeUlasilamaz("redeem yanıtı sözleşmeye uymuyor") from exc

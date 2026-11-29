@@ -136,6 +136,7 @@ def open_session(
     urunler: dict[str, Any] | None = None,
     org_id: str | None = None,
     project_id: str | None = None,
+    ctx_seed: str | None = None,
 ) -> uuid.UUID:
     """Yeni `oturum` satırı açar; kullanıcının süresi dolmuş/iptal edilmiş satırlarını siler.
 
@@ -164,6 +165,7 @@ def open_session(
             urunler=urunler,
             org_id=org_id,
             project_id=project_id,
+            ctx_seed=ctx_seed,
             son_kontrol=simdi,
         )
     session.add(o)

@@ -95,6 +95,9 @@ class Oturum(Base):
     project_id: Mapped[str | None] = mapped_column(String(64))
     # 0020: home'a ulaşılamayan ilk kontrol anı; `aiprobe.DEGRADED_MAX_S` aşılınca oturum düşer.
     degraded_baslangic: Mapped[datetime | None]
+    # 0056 (AP-ÜRÜNLEŞTİRME G7, CONTRACT v1.8): redeem `ctx_seed`. Kullanıcı adına Home ayar yazımı
+    # (`POST /v1/ctx-token` → `PATCH /v1/config`) için; hiçbir yanıtta/logda görünmez.
+    ctx_seed: Mapped[str | None] = mapped_column(String(128))
 
 
 class KimlikBagi(Base):

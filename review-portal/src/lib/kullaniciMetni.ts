@@ -48,6 +48,8 @@ const OLAY_ETIKETI: Record<string, string> = {
   "auth.aiprobe_revoked": "AI Probe oturumu iptal edildi",
   "auth.aiprobe_degraded_timeout": "AI Probe kimlik servisi yanıt vermedi",
   "authz.denied": "Yetkisiz işlem reddedildi",
+  // AP-ÜRÜNLEŞTİRME G7: TP ayarı AI Probe'a kullanıcı adına yazıldı (değer kaydedilmez, yalnız anahtar adları).
+  "settings.home_write": "Ayar AI Probe'a kaydedildi",
   "admin.kimlik_bagi.bagla": "Kimlik bağı kuruldu",
   "admin.kimlik_bagi.kaldir": "Kimlik bağı kaldırıldı",
   "token.issued": "IDE token'ı oluşturuldu",

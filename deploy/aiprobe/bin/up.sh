@@ -23,8 +23,16 @@ else
 fi
 if command -v python3 >/dev/null 2>&1 \
   && python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)'; then
-  if ! PYTHONPATH="$(pwd -P)/core/src" python3 -m tp_core.home_config \
-    --env-dosyasi .env --lkg "${TP_CONFIG_LKG:-/mnt/tp-data/tp-config/lkg-boot.json}"; then
+  tp_config_rc=0
+  PYTHONPATH="$(pwd -P)/core/src" python3 -m tp_core.home_config \
+    --env-dosyasi .env --lkg "${TP_CONFIG_LKG:-/mnt/tp-data/tp-config/lkg-boot.json}" \
+    || tp_config_rc=$?
+  if [ "$tp_config_rc" = 4 ]; then
+    # G10 (AP-ÜRÜNLEŞTİRME §8.0.4): TP_ORTAM=prod iken CONFIG_SOURCE=env reddedildi.
+    echo "HATA: üretimde CONFIG_SOURCE=env kullanılamaz (istisna: TP_CONFIG_ENV_ISTISNA=ci|replay|eval); açılış durduruldu" >&2
+    exit 1
+  fi
+  if [ "$tp_config_rc" != 0 ]; then
     if [ "$tp_config_home" = 1 ]; then
       echo "HATA: CONFIG_SOURCE=home ama Home config'i uygulanamadı (Home ve LKG yok); açılış durduruldu" >&2
       exit 1

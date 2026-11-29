@@ -175,7 +175,7 @@ def proje_sec(
         sid = open_session(
             session, hesap.id, codec.max_age_s, external_uid=uid, auth_time=o.auth_time,
             acr=o.acr, session_epoch_ms=o.session_epoch_ms, urunler=o.urunler,
-            org_id=o.org_id, project_id=body.pid,
+            org_id=o.org_id, project_id=body.pid, ctx_seed=o.ctx_seed,
         )  # fmt: skip
     else:
         sid = o.id

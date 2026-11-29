@@ -1,0 +1,131 @@
+// AP-ÜRÜNLEŞTİRME G7: Ayarlar ekranı — yalnız tp.* düzenlenir; ortak ayarlar salt okunur kart
+// ("AI Probe'da düzenle →"); yeniden başlatma bandı; Home hataları anlaşılır gösterilir.
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
+import { describe, expect, it } from "vitest";
+import { Rotalar } from "../App";
+import { ApiError, yapilandir } from "../api/http";
+import { mockIstek } from "../api/mock/handlers";
+import { OturumProvider } from "../auth";
+import { BildirimProvider } from "../components/Bildirim";
+import { oturumAc } from "../test/yardimci";
+import { BEKLEYEN_METNI, ORTAK_BASLIK, gonderilecekDeger } from "./Ayarlar";
+
+function uygulama() {
+  return render(
+    <MemoryRouter initialEntries={["/ayarlar"]}>
+      <OturumProvider>
+        <BildirimProvider>
+          <Rotalar />
+        </BildirimProvider>
+      </OturumProvider>
+    </MemoryRouter>,
+  );
+}
+
+type Cagri = { method: string; path: string; govde: unknown };
+function izle(ozel?: (c: Cagri) => unknown) {
+  const cagrilar: Cagri[] = [];
+  yapilandir({
+    mock: async (method, path, q, govde) => {
+      const c = { method, path, govde };
+      cagrilar.push(c);
+      const o = ozel?.(c);
+      if (o !== undefined) return o;
+      return mockIstek(method, path, q, govde);
+    },
+  });
+  return cagrilar;
+}
+
+describe("Ayarlar", () => {
+  it("tp.* grupları düzenlenir; ortak ayarlar salt okunur kartta ve AI Probe bağlantısıyla", async () => {
+    izle();
+    await oturumAc("muhendis");
+    uygulama();
+    const ortak = await screen.findByRole("region", { name: ORTAK_BASLIK });
+    const kaynaklar = within(ortak).getByTestId("ortak-resources");
+    expect(kaynaklar).toHaveTextContent("Jira proje anahtarı");
+    expect(kaynaklar).toHaveTextContent("BAYI");
+    const link = within(kaynaklar).getByRole("link", { name: "AI Probe'da düzenle →" });
+    expect(link).toHaveAttribute("href", expect.stringContaining("s=resources"));
+    // Ortak kartta düzenlenebilir denetim yok; sır değeri gösterilmez.
+    expect(within(ortak).queryAllByRole("textbox")).toHaveLength(0);
+    expect(within(ortak).getByTestId("ortak-environments")).toHaveTextContent("Tanımlı (değer gösterilmez)");
+    // TP grubu düzenlenebilir.
+    const gece = screen.getByLabelText("Gece koşusu saati");
+    expect(gece).not.toBeDisabled();
+    // Yeniden başlatma bandı.
+    expect(screen.getByTestId("ayarlar-bekleyen")).toHaveTextContent(BEKLEYEN_METNI);
+  });
+
+  it("değişen tp.* anahtarını PUT /settings ile gönderir", async () => {
+    const cagrilar = izle();
+    await oturumAc("muhendis");
+    uygulama();
+    const gece = await screen.findByLabelText("Gece koşusu saati");
+    await userEvent.clear(gece);
+    await userEvent.type(gece, "4");
+    const grup = screen.getByTestId("grup-automation");
+    await userEvent.click(within(grup).getByRole("button", { name: "Kaydet" }));
+    await waitFor(() => expect(cagrilar.some((c) => c.method === "PUT" && c.path === "/settings")).toBe(true));
+    const put = cagrilar.find((c) => c.method === "PUT" && c.path === "/settings")!;
+    expect(put.govde).toEqual({ values: { "tp.ci.nightly_hour": 4 }, secrets: {} });
+  });
+
+  it("Home hatasını (forbidden_key) anlaşılır gösterir", async () => {
+    izle((c) => {
+      if (c.method === "PUT" && c.path === "/settings") {
+        throw new ApiError(403, "Bu ayarı değiştirme yetkiniz yok (AI Probe'daki rolünüz yetmiyor).", { kod: "forbidden_key" });
+      }
+      return undefined;
+    });
+    await oturumAc("muhendis");
+    uygulama();
+    const gece = await screen.findByLabelText("Gece koşusu saati");
+    await userEvent.clear(gece);
+    await userEvent.type(gece, "5");
+    await userEvent.click(within(screen.getByTestId("grup-automation")).getByRole("button", { name: "Kaydet" }));
+    expect(await screen.findByText(/AI Probe'daki rolünüz yetmiyor/)).toBeInTheDocument();
+  });
+
+  it("invalid_values alan hatasını alanın yanında gösterir", async () => {
+    izle((c) => {
+      if (c.method === "PUT" && c.path === "/settings") {
+        throw new ApiError(400, "Bazı ayarlar kaydedilemedi; işaretli alanları düzeltin.", {
+          kod: "invalid_values",
+          govde: { kod: "invalid_values", alanlar: { "tp.ci.nightly_hour": "readonly" }, alan_aciklamalari: { "tp.ci.nightly_hour": "Salt okunur" } },
+        });
+      }
+      return undefined;
+    });
+    await oturumAc("muhendis");
+    uygulama();
+    const gece = await screen.findByLabelText("Gece koşusu saati");
+    await userEvent.clear(gece);
+    await userEvent.type(gece, "6");
+    await userEvent.click(within(screen.getByTestId("grup-automation")).getByRole("button", { name: "Kaydet" }));
+    expect(await screen.findByText("Gece koşusu saati: Salt okunur")).toBeInTheDocument();
+  });
+
+  it("Denetçi salt okur: Kaydet düğmesi yok; Test Uzmanı ekranı görmez", async () => {
+    izle();
+    await oturumAc("denetci");
+    const ilk = uygulama();
+    await screen.findByRole("region", { name: ORTAK_BASLIK });
+    expect(screen.queryByRole("button", { name: "Kaydet" })).toBeNull();
+    ilk.unmount();
+    await oturumAc("testci");
+    uygulama();
+    expect(await screen.findByText("Bu ekran için yetkiniz yok.")).toBeInTheDocument();
+  });
+
+  it("form değerini türüne çevirir", () => {
+    expect(gonderilecekDeger({ anahtar: "a", etiket: "a", tur: "int", duzenlenebilir: true }, "12")).toEqual({ deger: 12 });
+    expect(gonderilecekDeger({ anahtar: "a", etiket: "a", tur: "int", duzenlenebilir: true }, "x").hata).toBeTruthy();
+    expect(gonderilecekDeger({ anahtar: "a", etiket: "a", tur: "list", duzenlenebilir: true }, "a, b")).toEqual({ deger: ["a", "b"] });
+    expect(gonderilecekDeger({ anahtar: "a", etiket: "a", tur: "string", duzenlenebilir: true }, " ")).toEqual({ deger: null });
+    expect(gonderilecekDeger({ anahtar: "a", etiket: "a", tur: "bool", duzenlenebilir: true }, true)).toEqual({ deger: true });
+  });
+});

@@ -86,6 +86,7 @@ import { AJAN_URUNU_CASE_YOK, ajanMockSifirla, ajanProbeRotalari, ajanUrunuBagli
 import { guardGorunumu, guardMockSifirla, guardRotalari } from "./guard";
 import { KISITLI_CASE_ROLLERI, normalizeRol, rolIzinleri, type Izin } from "../../lib/yetki";
 import { bilinmeyenAtiflar, caseVerisi, otomasyonMockSifirla, otomasyonRotalari, otomatikKodAcik } from "./otomasyon";
+import { ayarlarMockSifirla, ayarlarRotalari } from "./ayarlar";
 import { oneriKuleOlcumu, oneriMockSifirla, oneriRotalari } from "./oneri";
 import { kuleKaliteKaynaklariMock, kuleKaliteOlcumu, kuleMockSifirla, kuleRotalari } from "./kule";
 import { KULE_KALITE_KAYNAKLARI } from "./kuleVerisi";
@@ -236,6 +237,7 @@ export function mockSifirla(): void {
   oneriMockSifirla();
   kuleMockSifirla();
   otomasyonMockSifirla();
+  ayarlarMockSifirla();
   mockProjeSifirla();
   goruntulemeKayitlari.clear();
   onayVeriIzleri.clear();
@@ -2749,6 +2751,8 @@ const ROTALAR: Rota[] = [
     denetimEkle(eylem, nesne, ozet);
     kaydet();
   }),
+  // AP-ÜRÜNLEŞTİRME G7: Ayarlar (yalnız tp.* yazılır; ortak ayarlar salt okunur) — api/mock/ayarlar.ts.
+  ...ayarlarRotalari(izinGerekli),
   ["POST", /^\/cases\/bulk-decision$/, (_m, _q, g) => topluKarar(g)],
   ["GET", /^\/automation\/codegen-jobs\/([^/]+)$/, (m) => kodUretimIsi(decodeURIComponent(m[1]))],
   ["POST", /^\/auth\/login$/, (_m, _q, g) => cokProjeyle(login(g))],

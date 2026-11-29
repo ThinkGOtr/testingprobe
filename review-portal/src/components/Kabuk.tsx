@@ -51,6 +51,8 @@ const NAV: { grup: string; ogeler: NavOgesi[] }[] = [
       // otomasyon ayarlarını Analist ve Mühendis (`automation.manage`).
       { yol: "/test-verisi", ad: "Test verisi", ikon: "veri", uc: ["GET", "/test-data"] },
       { yol: "/otomasyon", ad: "Otomasyon", ikon: "otomasyon", uc: ["GET", "/automation-settings"] },
+      // AP-ÜRÜNLEŞTİRME G7: TP'ye özgü ayarlar (AI Probe'a kullanıcı adına yazılır) + ortak ayarlar salt okunur.
+      { yol: "/ayarlar", ad: "Ayarlar", ikon: "otomasyon", uc: ["GET", "/settings"] },
     ],
   },
   {

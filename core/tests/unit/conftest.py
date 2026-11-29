@@ -42,6 +42,9 @@ PG_IMAGE = (
     "postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab"
 )
 CORE_DIR = Path(__file__).resolve().parents[2]
+# AP-ÜRÜNLEŞTİRME G10: test paketi CI'dır; TP_ORTAM=prod ile açılan uygulama/worker testleri
+# `CONFIG_SOURCE=env`'in açık CI istisnasıyla koşar (G10 testleri bunu kendisi kaldırır).
+os.environ.setdefault("TP_CONFIG_ENV_ISTISNA", "ci")
 SESSION_SECRET = "test-session-secret-" + "x" * 32
 
 
