@@ -288,6 +288,9 @@ class CaseSetAuditResult(BaseModel):
     talep_no: str  # Agent Probe tarafındaki kayıt numarası
     kaynak: Literal["tp-gecit", "agent-probe", "sim"]
     ai_call_id: UUID | None = None
+    # v4.1 §5.4b: kararı kim verdi — `ap` (AP ap-eval-v1), `tp` (yerleşik, dondurulmuş temel
+    # denetim; S3) ya da `tp_yedek` (AP denetimi açıkken AP'ye ulaşılamadı, yerleşiğe düşüldü).
+    denetim_kaynagi: Literal["ap", "tp", "tp_yedek"] | None = None
 
 
 class MessageScore(BaseModel):

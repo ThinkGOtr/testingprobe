@@ -798,6 +798,8 @@ def _denetim_yaz(
             "case_haritasi": harita,
             "review_kullanildi": istek.review_result is not None,
             "mode": mod,
+            # v4.1 §5.4b: ap | tp (yerleşik) | tp_yedek (AP'ye ulaşılamadı, yerleşiğe düşüldü).
+            "denetim_kaynagi": sonuc.denetim_kaynagi or "tp",
         }
         audit_on_commit(
             s,
@@ -812,6 +814,7 @@ def _denetim_yaz(
                 "kaynak": sonuc.kaynak,
                 "talep_no": sonuc.talep_no,
                 "ai_call_id": sonuc.ai_call_id,
+                "denetim_kaynagi": sonuc.denetim_kaynagi or "tp",
                 "deterministik": [b["kural"] for b in bulgular],
             },
         )

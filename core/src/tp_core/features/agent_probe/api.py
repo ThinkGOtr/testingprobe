@@ -2,7 +2,7 @@
 
 | Yöntem | Yol | Rol |
 |---|---|---|
-| GET | `/agent-probe/products` | herkes — Agent Probe'da hazır ajan ürünleri (simülasyon) |
+| GET | `/agent-probe/products` | herkes — ajan ürünleri (`kaynak`: ap / sim / yok; §5.4d) |
 | PUT | `/requirements/{id}/agent-product` (`{urun_kodu: str \\| null}`) | analyst — bağla/kaldır |
 | POST | `/requirements/{id}/agent-test` | analyst — Agent Probe'da test başlat (202) |
 | POST | `/requirements/{id}/agent-test/refresh` | analyst — durumu Agent Probe'dan oku, işle |
@@ -43,8 +43,7 @@ class UrunBaglamaGirdisi(BaseModel):
 
 @router.get("/agent-probe/products")
 def urunler(user: Okur) -> dict[str, Any]:
-    kip, liste = service.urunler()
-    return {"kip": kip, "simulasyon": True, "urunler": [u.model_dump() for u in liste]}
+    return service.urun_listesi()
 
 
 @router.put("/requirements/{requirement_id}/agent-product")
