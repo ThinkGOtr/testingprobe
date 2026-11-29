@@ -272,13 +272,31 @@ _KORELASYON_ALANLARI: Final = (
 )
 
 
+def _gecerli_alanlar(
+    model: Any, ham: Mapping[str, Any], alanlar: Sequence[str], cevir: Any = None
+) -> dict[str, Any]:
+    """Tel desenine uymayan bağlam/korelasyon alanı atılır (çağrı düşmez; alanlar isteğe bağlı)."""
+    out: dict[str, Any] = {}
+    for a in alanlar:
+        v = ham.get(a)
+        if v is None:
+            continue
+        v = cevir(v) if cevir else v
+        try:
+            model(**{a: v})
+        except ValueError:
+            continue
+        out[a] = v
+    return out
+
+
 def _baglam(ham: Mapping[str, Any]) -> wire.GuardContext | None:
-    secili = {k: ham[k] for k in _BAGLAM_ALANLARI if ham.get(k) is not None}
+    secili = _gecerli_alanlar(wire.GuardContext, ham, _BAGLAM_ALANLARI)
     return wire.GuardContext(**secili) if secili else None
 
 
 def _korelasyon(ham: Mapping[str, Any]) -> wire.Correlation | None:
-    secili = {k: str(ham[k]) for k in _KORELASYON_ALANLARI if ham.get(k) is not None}
+    secili = _gecerli_alanlar(wire.Correlation, ham, _KORELASYON_ALANLARI, str)
     return wire.Correlation(**secili) if secili else None
 
 

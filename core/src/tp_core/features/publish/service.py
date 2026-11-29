@@ -619,6 +619,28 @@ def _mod_isaretle(jira: JiraPort | None, key: str, mod: str) -> None:
         jira.add_comment(key, yorum)
 
 
+def _guard_engelleri(ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, str]:
+    """AP Guard dış yazım kapısı (v4.1 §5.4): gereksinim başına bir kez, yalnız TP DB'si."""
+    from tp_core.integrations.agent_probe.guard import kapi
+
+    if not ids:
+        return {}
+    with session_scope() as s:
+        satirlar = s.execute(
+            select(TestCase.id, TestCase.requirement_id).where(TestCase.id.in_(ids))
+        ).all()
+    req_engeli: dict[uuid.UUID, str | None] = {}
+    out: dict[uuid.UUID, str] = {}
+    for cid, rid in satirlar:
+        if rid not in req_engeli:
+            req_engeli[rid] = kapi.engel(
+                eylem="case_yayini", nesne=f"requirement:{rid}", requirement_id=rid
+            )
+        if req_engeli[rid]:
+            out[cid] = str(req_engeli[rid])
+    return out
+
+
 def _po_etiket_engelleri(ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, str]:
     """Jira etiketiyle PO onaylı gereksinimlerde etiketin ŞU AN durduğunu denetler (case → engel).
 
@@ -931,6 +953,8 @@ def run_publish(ctx: JobContext, engine: Engine, targets: Targets | None = None)
         raise PermanentJobError("geçersiz case kimliği") from exc
     t = targets or _targets_factory()
     po_engelleri = _po_etiket_engelleri(ids)
+    for cid, guard_engeli in _guard_engelleri(ids).items():
+        po_engelleri.setdefault(cid, guard_engeli)
     kapi_onbellegi: dict[Any, Any] = {}
     sonuclar = [
         _publish_one(

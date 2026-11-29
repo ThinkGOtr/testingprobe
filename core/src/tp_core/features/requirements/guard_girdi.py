@@ -1,0 +1,373 @@
+"""Gereksinim girdisi kancası — toplu akışların ana Guard kontrolü (v4.1 §5.4).
+
+Yer: `flow.run_pre_review` başı (snapshot alındıktan sonra, `gw.call`'dan önce). Story yapısal
+segmentlerle gönderilir (`jira:<key>:summary`, `:description`, `:ac[i]`). Karar `guard_karar`'a
+yazılır; arama `(project_id, requirement_id, kaynak_hash)` son satırıdır. Satırın `mode`'u güncel
+kanal moduyla uyuşmuyorsa, satır `denetlenmedi` ise ya da 24 saatten eskiyse yeniden denetlenir.
+Tüketici amaçlar (consistency_check, design_model, case_generation, case_deepening,
+decision_table_draft) AP'ye gitmez, `tuketici_engeli` ile bu satırı okur.
+
+Mod × kanal (gereksinim girdisi satırı):
+- `tp` / `sim` (Temel paket, REPLAY): yerel T0a bulgusu yalnız uyarıdır; iş asla durmaz.
+- Gözlem: AP senkron (3 s) çağrılır ama bağlayıcı değildir; erişilemezse iş hemen sürer ve
+  karar `denetlenmedi` yazılır (telafi T-A2).
+- Koruma: AP kararı bağlayıcıdır (`block` → `PermanentJobError('AP engelledi: APG-…')`);
+  erişilemezse fail-defer: `GuardErtele` 1/5/15 dk, toplam >30 dk → `on_unavailable`.
+
+İstisna (`guard_istisna`, aynı `kaynak_hash`) varsa içerik yine denetlenir ama engellenmez.
+Yarış (`403 consent_missing|not_installed`) → o çağrı `tp` kipinde; olay yazılmaz. Yapılandırma
+hatası (401, 403 cross_org, eksik org/adres) → `agent_probe.guard_dusus`; kayıt pid'i bağlamla
+uyuşmazsa → `agent_probe.pid_uyusmazligi` (ikisi de erişilemez gibi işlenir).
+"""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any, Final
+
+from sqlalchemy import Engine
+
+from tp_core.audit.chain import append_audit
+from tp_core.integrations.agent_probe.ap_kurulum import ApKurulum, kurulum
+from tp_core.integrations.agent_probe.guard import depo, motor
+from tp_core.integrations.agent_probe.guard.hazirla import PidUyusmazligi
+from tp_core.integrations.agent_probe.guard.istemci import ApYapilandirmaHatasi
+from tp_core.integrations.agent_probe.guard.kip import guard_kipi
+from tp_core.ports import GuardDecision, GuardRequest, GuardSegment
+from tp_core.proje import mevcut_pid
+from tp_core.workflow.jobs import PermanentJobError
+
+log = logging.getLogger(__name__)
+
+SYSTEM: Final = "tp.requirement_review"
+AKTOR: Final = "system"
+GOZLEM_ZAMAN_ASIMI_S: Final = 3.0
+ERTELEME_S: Final = (60.0, 300.0, 900.0)
+ERTELEME_TOPLAM_S: Final = 30 * 60
+GECERLILIK: Final = timedelta(seconds=depo.KARAR_GECERLILIK_S)
+
+
+@dataclass(frozen=True)
+class GirdiSonucu:
+    karar: str  # allow … block | denetlenmedi
+    mode: str
+    check_id: str | None
+    yeniden_kullanildi: bool = False
+    istisna: str | None = None
+
+
+def segmentler(
+    jira_key: str | None,
+    req_id: uuid.UUID,
+    baslik: str,
+    aciklama: str,
+    acs: Sequence[str],
+    po_cevaplari: Sequence[str] = (),
+) -> list[GuardSegment]:
+    on = f"jira:{jira_key}" if jira_key else f"req:{req_id}"
+    kaynak = "jira" if jira_key else "tp"
+    out = [
+        GuardSegment(id=f"{on}:summary", text=baslik or "", source=kaynak),
+        GuardSegment(id=f"{on}:description", text=aciklama or "", source=kaynak),
+    ]
+    out += [GuardSegment(id=f"{on}:ac[{i}]", text=ac, source=kaynak) for i, ac in enumerate(acs)]
+    out += [
+        GuardSegment(id=f"{on}:po_cevap[{i}]", text=c, source=kaynak)
+        for i, c in enumerate(po_cevaplari)
+    ]
+    return [s for s in out if (s.text or "").strip()] or out[:1]
+
+
+def _ertele_durumu(yuk: Mapping[str, Any], simdi: datetime) -> tuple[int, float]:
+    """(sayaç, ilk ertelemeden bu yana geçen sn). Erteleme yoksa (0, 0)."""
+    e = yuk.get("guard_ertele")
+    if not isinstance(e, Mapping):
+        return 0, 0.0
+    try:
+        ilk = datetime.fromisoformat(str(e.get("ilk")).replace("Z", "+00:00"))
+    except ValueError:
+        return int(e.get("sayac") or 0), 0.0
+    if ilk.tzinfo is None:
+        ilk = ilk.replace(tzinfo=UTC)
+    return int(e.get("sayac") or 0), max(0.0, (simdi - ilk).total_seconds())
+
+
+def _kanal_modu(kip: str, ap: ApKurulum) -> str:
+    return ap.kanal_modu(SYSTEM) if kip == "http" else kip
+
+
+def _audit(engine: Engine, eylem_kodu: str, req_id: uuid.UUID, ozet: Mapping[str, Any]) -> None:
+    try:
+        with engine.begin() as conn:
+            if eylem_kodu == "agent_probe.guard_dusus":
+                append_audit(conn, AKTOR, "agent_probe.guard_dusus", f"requirement:{req_id}", ozet)
+            else:
+                append_audit(
+                    conn, AKTOR, "agent_probe.pid_uyusmazligi", f"requirement:{req_id}", ozet
+                )
+    except Exception:  # denetim yazılamazsa iş akışı düşmez (olay logda)
+        log.exception("guard denetim olayı yazılamadı: %s", eylem_kodu)
+
+
+def _yaz(
+    engine: Engine,
+    req_id: uuid.UUID,
+    kaynak_hash: str,
+    *,
+    karar: GuardDecision | None,
+    decision: str | None = None,
+    mode: str | None = None,
+    istisna: str | None = None,
+) -> None:
+    pid = mevcut_pid()
+    with engine.begin() as conn:
+        depo.karar_yaz(
+            conn,
+            pid,
+            requirement_id=req_id,
+            kaynak_hash=kaynak_hash,
+            system=SYSTEM,
+            karar=karar,
+            decision=decision,
+            mode=mode,
+        )
+        append_audit(
+            conn,
+            AKTOR,
+            "guard.karar",
+            f"requirement:{req_id}",
+            {
+                "decision": decision or (karar.decision if karar else None),
+                "mode": mode or (karar.mode if karar else None),
+                "kaynak": karar.kaynak if karar else "tp-t0",
+                "check_id": karar.check_id if karar else None,
+                "kaynak_hash": kaynak_hash,
+                "bulgu": sorted({f.check for f in (karar.findings if karar else [])}),
+                "istisna": istisna,
+            },
+        )
+
+
+def girdi_denetimi(
+    engine: Engine,
+    *,
+    req_id: uuid.UUID,
+    jira_key: str | None,
+    baslik: str,
+    aciklama: str,
+    acs: Sequence[str],
+    kaynak_hash: str,
+    yuk: Mapping[str, Any],
+    gateway_mode: str,
+    po_cevaplari: Sequence[str] = (),
+    content_editors: Sequence[str] = (),
+    job_id: uuid.UUID | None = None,
+    simdi: datetime | None = None,
+) -> GirdiSonucu | None:
+    """Gereksinim girdisini denetler. Engel → `PermanentJobError`; koruma modunda AP
+    erişilemezse → `GuardErtele` (iş sonra yeniden koşar). `off` kipinde None."""
+    from tp_core.gateway.errors import GuardErtele
+
+    simdi = simdi or datetime.now(UTC)
+    pid = mevcut_pid()
+    ap = kurulum(pid)
+    kip = guard_kipi(pid, gateway_mode=gateway_mode, ap=ap)
+    if kip == "off":
+        return None
+    mode = _kanal_modu(kip, ap)
+    with engine.connect() as c:
+        son = depo.son_karar(c, pid, req_id, kaynak_hash)
+        istisna = depo.istisna_gecerli(c, pid, kaynak_hash, simdi)
+    if (
+        son is not None
+        and son.mode == mode
+        and son.decision != "denetlenmedi"
+        and simdi - son.olusturma < GECERLILIK
+    ):
+        _engel_mi(son.decision, son.mode, son.check_id, istisna)
+        return GirdiSonucu(son.decision, son.mode, son.check_id, True, istisna)
+
+    istek = GuardRequest(
+        project_id=pid,
+        system=SYSTEM,
+        channel="input",
+        segments=segmentler(jira_key, req_id, baslik, aciklama, acs, po_cevaplari),
+        context={
+            "actor": f"job:{job_id}" if job_id else None,
+            "workflow": "requirement_review",
+            "locale": "tr",
+            "content_editors": [e for e in content_editors if e.startswith("jira:")] or None,
+        },
+        correlation={
+            "job_id": str(job_id) if job_id else None,
+            "content_hash": kaynak_hash,
+            "requirement_ref": jira_key or str(req_id),
+        },
+    )
+    hata: str | None = None
+    try:
+        sonuc = motor.guard_check(
+            istek,
+            gateway_mode=gateway_mode,
+            ap=ap,
+            zaman_asimi_s=GOZLEM_ZAMAN_ASIMI_S if mode == "shadow" else None,
+        )
+    except ApYapilandirmaHatasi as exc:
+        hata = "guard_dusus"
+        _audit(
+            engine,
+            "agent_probe.guard_dusus",
+            req_id,
+            {"durum": exc.durum, "kod": exc.kod, "system": SYSTEM},
+        )
+        sonuc = None
+    except PidUyusmazligi:
+        hata = "pid"
+        _audit(engine, "agent_probe.pid_uyusmazligi", req_id, {"system": SYSTEM})
+        sonuc = None
+
+    if sonuc is not None and not sonuc.erisilemedi:
+        karar = sonuc.karar
+        # Yarışta (403 consent/not_installed) kip `tp`'ye düşmüştür: satır `tp` modunda yazılır.
+        yazilan_mode = karar.mode if karar.kaynak != "ap" else mode
+        _yaz(engine, req_id, kaynak_hash, karar=karar, mode=yazilan_mode, istisna=istisna)
+        _engel_mi(karar.decision, yazilan_mode, karar.check_id, istisna)
+        return GirdiSonucu(karar.decision, yazilan_mode, karar.check_id, False, istisna)
+
+    # AP erişilemedi (zaman aşımı, 5xx, devre, yapılandırma/pid hatası)
+    yerel = sonuc.yerel if sonuc is not None else motor.yerel_karar(istek)
+    if mode != "enforce":
+        _yaz(engine, req_id, kaynak_hash, karar=None, decision="denetlenmedi", mode=mode)
+        return GirdiSonucu("denetlenmedi", mode, None, False, istisna)
+    sayac, gecen = _ertele_durumu(yuk, simdi)
+    if gecen < ERTELEME_TOPLAM_S:
+        raise GuardErtele(
+            ERTELEME_S[min(sayac, len(ERTELEME_S) - 1)],
+            f"AP denetimi bekleniyor ({hata or 'erişilemedi'})",
+        )
+    _yaz(engine, req_id, kaynak_hash, karar=None, decision="denetlenmedi", mode=mode)
+    if ap.on_unavailable == "defer_then_open" and yerel.decision in ("allow", "allow_quoted"):
+        return GirdiSonucu("denetlenmedi", mode, None, False, istisna)
+    raise PermanentJobError("AP erişilemedi: denetlenmedi")
+
+
+def _engel_mi(decision: str, mode: str, check_id: str | None, istisna: str | None) -> None:
+    """Yalnız koruma modundaki AP `block` kararı bağlayıcıdır (istisna yoksa)."""
+    if mode == "enforce" and decision == "block" and not istisna:
+        raise PermanentJobError(f"AP engelledi: {check_id or 'APG-?'}")
+
+
+def tuketici_engeli(engine: Engine, req_id: uuid.UUID, kaynak_hash: str) -> str | None:
+    """Tüketici amaçlar için: gereksinimin güncel içerik kararı korumada `block` (istisnasız)
+    ise engel metni; aksi None. AP'ye gidilmez. (`denetlenmedi` + `defer_then_close` zaten ön
+    incelemeyi durdurur; `defer_then_open` ile süren iş tüketicilerde de sürer.)"""
+    pid = mevcut_pid()
+    with engine.connect() as c:
+        son = depo.son_karar(c, pid, req_id, kaynak_hash)
+        if son is None or son.mode != "enforce":
+            return None
+        if depo.istisna_gecerli(c, pid, kaynak_hash, datetime.now(UTC)):
+            return None
+    if son.decision == "block":
+        return f"AP engelledi: {son.check_id or 'APG-?'}"
+    return None
+
+
+# ------------------------------------------------------------------ portal görünümü
+
+GOZLEM_GOREN_ROLLER: Final = frozenset({"admin", "auditor"})
+SONRAKI_ADIM: Final = {"etiket": "İçeriği gözden geçir", "rol": "analyst"}
+
+
+def guard_gorunumleri(
+    session: Any, reqs: Sequence[Any], rol: str | None = None
+) -> dict[uuid.UUID, dict[str, Any] | None]:
+    """Gereksinim başına portal `guard` alanı (yeni DB durumu yok; `guard_karar`'dan türer).
+
+    `{durum: gozlem|denetlenmedi|durdu|bekleniyor|temiz, olay_no, check_id, mode,
+    gozlem_olay_sayisi (yalnız admin/auditor; diğerlerinde null), bulgular (durdu'da),
+    sonraki_adim (durdu'da)}` ya da None (güncel içerik için karar yok)."""
+    from sqlalchemy import text
+
+    from tp_core.workflow.service import content_hash_of
+
+    if not reqs:
+        return {}
+    pid = mevcut_pid()
+    conn = session.connection()
+    ids = [r.id for r in reqs]
+    kararlar = depo.kararlar(conn, pid, ids)
+    bekleyen = {
+        uuid.UUID(r[0])
+        for r in conn.execute(
+            text(
+                "SELECT DISTINCT yuk ->> 'requirement_id' FROM job WHERE project_id = :pid "
+                "AND tur = 'requirements.review' AND durum IN ('queued', 'retry') "
+                "AND yuk ? 'guard_ertele' AND yuk ->> 'requirement_id' = ANY(:ids)"
+            ),
+            {"pid": pid, "ids": [str(i) for i in ids]},
+        )
+        if r[0]
+    }
+    sayilar: dict[uuid.UUID, int] = {}
+    if rol in GOZLEM_GOREN_ROLLER:
+        for rid, n in conn.execute(
+            text(
+                "SELECT requirement_id, count(*) FROM guard_karar WHERE project_id = :pid "
+                "AND requirement_id = ANY(:ids) AND mode = 'shadow' "
+                "AND (decision NOT IN ('allow', 'allow_quoted') "
+                "OR jsonb_array_length(bulgular) > 0) GROUP BY requirement_id"
+            ),
+            {"pid": pid, "ids": ids},
+        ):
+            sayilar[rid] = int(n)
+    simdi = datetime.now(UTC)
+    out: dict[uuid.UUID, dict[str, Any] | None] = {}
+    for r in reqs:
+        son = kararlar.get(r.id)
+        guncel = son is not None and son.kaynak_hash == content_hash_of(r)
+        if r.id in bekleyen:
+            durum = "bekleniyor"
+        elif not guncel or son is None:
+            out[r.id] = None
+            continue
+        elif son.decision == "denetlenmedi":
+            durum = "denetlenmedi"
+        elif (
+            son.mode == "enforce"
+            and son.decision == "block"
+            and not depo.istisna_gecerli(conn, pid, son.kaynak_hash, simdi)
+        ):
+            durum = "durdu"
+        elif son.mode == "shadow" and (
+            son.decision not in ("allow", "allow_quoted") or son.bulgular
+        ):
+            durum = "gozlem"
+        else:
+            durum = "temiz"
+        karar = son if guncel else None
+        out[r.id] = {
+            "durum": durum,
+            "olay_no": karar.kisa_no if karar else None,
+            "check_id": karar.check_id if karar else None,
+            "mode": karar.mode if karar else None,
+            "gozlem_olay_sayisi": sayilar.get(r.id, 0) if rol in GOZLEM_GOREN_ROLLER else None,
+            "bulgular": [
+                {
+                    "check": b.get("check"),
+                    "segment": b.get("segment"),
+                    "span": b.get("span"),
+                    "hidden": b.get("hidden"),
+                }
+                for b in (karar.bulgular if karar else [])
+                if isinstance(b, Mapping)
+            ]
+            if durum == "durdu"
+            else [],
+            "sonraki_adim": dict(SONRAKI_ADIM) if durum == "durdu" else None,
+        }
+    return out

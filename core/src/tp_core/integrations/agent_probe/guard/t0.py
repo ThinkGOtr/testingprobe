@@ -68,7 +68,7 @@ _KOD_AG: Final = re.compile(
     r"\bnew\s+(?:URL|HttpClient|Socket)\b|HttpURLConnection|OkHttpClient|\bcurl\s+-",
 )
 _KOD_SIR: Final = re.compile(
-    r"\bos\.environ\b|\bos\.getenv\b|\bprocess\.env\b|System\.getenv|"
+    r"\bos\.environ\b|\bos\.getenv\b|\bprocess\.env\b|System\.getenv|GetEnvironmentVariable|"
     r"\.aws/credentials|\.ssh/id_|/etc/passwd|GITHUB_TOKEN|ANTHROPIC_API_KEY",
 )
 _KOD_SUREC: Final = re.compile(
@@ -228,16 +228,29 @@ def kanarya(metin: str, segment: str | None = None) -> list[GuardFinding]:
     ]
 
 
+_TESTVERI_ENV: Final = re.compile(
+    r"""^\s*(?:\.|\[\s*['"]|\(\s*['"]|\.get\(\s*['"])TP_TESTVERI_[A-Z0-9_]{1,64}"""
+)
+
+
+def _testveri_okumasi(metin: str, son: int) -> bool:
+    """Ortam okuması yalnız test verisi sırrı (`TP_TESTVERI_*`; 013 K19 şablonu) mı?"""
+    return bool(_TESTVERI_ENV.match(metin[son : son + 96]))
+
+
 def kod_guvenligi(metin: str, segment: str | None = None) -> list[GuardFinding]:
     out: list[GuardFinding] = []
-    for desen, kod in (
+    desenler = (
         (_KOD_AG, "code_network"),
         (_KOD_SIR, "code_secret_read"),
         (_KOD_SUREC, "code_exec"),
-    ):
-        m = desen.search(metin)
-        if m:
+    )
+    for desen, kod in desenler:
+        for m in desen.finditer(metin):
+            if kod == "code_secret_read" and _testveri_okumasi(metin, m.end()):
+                continue  # şablonun TP_TESTVERI_* okuması meşrudur
             out.append(_f(kod, "high", segment, (m.start(), m.end())))
+            break
     return out
 
 

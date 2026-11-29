@@ -1394,6 +1394,13 @@ def taslak_calistir(
         messages = taslak_mesajlari(req, _onaylanan_sorular(s, req.id), acik_soru_yanitlari(s, req))
         replay_key = replay_key_for(req)
 
+    # AP Guard (v4.1 §5.4): gereksinim girdisi kararını okur (AP'ye gitmez).
+    from tp_core.features.requirements import guard_girdi
+
+    guard_engeli = guard_girdi.tuketici_engeli(engine, rid, gorulen)
+    if guard_engeli:
+        raise PermanentJobError(guard_engeli)
+
     gw = gateway or _gateway_factory(engine)
     result: CallResult = gw.call(
         PURPOSE,

@@ -333,6 +333,13 @@ def run_model_generation(
         neden = "gereksinim içeriği PO onayından sonra değişmiş"
         _fail(rid, neden)
         raise PermanentJobError(neden)
+    # AP Guard (v4.1 §5.4): gereksinim girdisi kararını okur (AP'ye gitmez).
+    from tp_core.features.requirements import guard_girdi
+
+    guard_engeli = guard_girdi.tuketici_engeli(engine, rid, str(gereksinim_hash or ""))
+    if guard_engeli:
+        _fail(rid, guard_engeli)
+        raise PermanentJobError(guard_engeli)
 
     from tp_core.features.cases import service as case_service
 

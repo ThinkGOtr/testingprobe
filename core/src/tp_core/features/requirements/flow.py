@@ -60,7 +60,7 @@ from sqlalchemy.orm import Session
 
 from tp_core.audit import audit_on_commit, chain_tip, content_hash
 from tp_core.events.bus import publish_tx
-from tp_core.features.requirements import services
+from tp_core.features.requirements import guard_girdi, services
 from tp_core.features.requirements.codetools import TOOL_SPECS, CodeTools
 from tp_core.features.requirements.content import (
     DESC,
@@ -118,7 +118,12 @@ from tp_core.models.requirements_feature import (
 )
 from tp_core.ports import AgentStep, ModelMessage
 from tp_core.proje import pid_param
-from tp_core.workflow.jobs import enqueue, idempotency_lock, start_workflow
+from tp_core.workflow.jobs import (
+    PermanentJobError,
+    enqueue,
+    idempotency_lock,
+    start_workflow,
+)
 from tp_core.workflow.service import (
     SYSTEM,
     Actor,
@@ -1004,6 +1009,20 @@ def run_pre_review(engine: Engine, job_id: uuid.UUID, yuk: dict[str, Any]) -> di
         return {"atlandi": "gereksinim incelemede değil"}
 
     gw = services.gateway(engine)
+    # AP Guard gereksinim girdisi kancası (v4.1 §5.4): engel → PermanentJobError, korumada AP
+    # erişilemezse GuardErtele (iş ertelenir). Karar replay anahtarına girmez.
+    guard_girdi.girdi_denetimi(
+        engine,
+        req_id=snap.id,
+        jira_key=snap.jira_key,
+        baslik=snap.baslik,
+        aciklama=snap.aciklama,
+        acs=snap.acs,
+        kaynak_hash=snap.hash,
+        yuk=yuk,
+        gateway_mode=gw.mode,
+        job_id=job_id,
+    )
     schema = load_schema(gw.rules_dir, "requirement_review")
     result = gw.call(
         "requirement_review",
@@ -1131,6 +1150,17 @@ def run_po_request(engine: Engine, job_id: uuid.UUID, yuk: dict[str, Any]) -> di
         return {"atlandi": "gereksinim PO teyidi beklemiyor ya da son hal değişti"}
     if istek.son_hal_hash != yuk.get("son_hal_hash"):
         return {"atlandi": "bu iş eski bir son hale ait"}
+    # AP Guard dış yazım kapısı (v4.1 §5.4): PO'ya Jira yorumu yazılmadan önce yalnız TP DB'si.
+    from tp_core.integrations.agent_probe.guard import kapi
+
+    guard_engeli = kapi.engel(
+        eylem="po_yorumu",
+        nesne=f"requirement:{req_id}",
+        workflow_id=_wf_id(yuk),
+        requirement_id=req_id,
+    )
+    if guard_engeli:
+        raise PermanentJobError(guard_engeli)
     yorum_id = post_po_request(engine, istek)
     return {"jira_comment_id": yorum_id, "degisen": sorted(istek.degisen)}
 
@@ -1421,6 +1451,9 @@ def run_consistency(engine: Engine, job_id: uuid.UUID, yuk: dict[str, Any]) -> d
     if snap is None:
         return {"atlandi": "gereksinim incelemede değil"}
 
+    engel = guard_girdi.tuketici_engeli(engine, req_id, snap.hash)
+    if engel:
+        raise PermanentJobError(engel)
     ayar = settings()
     forge = services.forge()
     sha = forge.head_sha(ayar.forge_ref)
