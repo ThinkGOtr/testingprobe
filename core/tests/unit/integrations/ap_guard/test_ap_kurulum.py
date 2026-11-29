@@ -219,3 +219,41 @@ def test_kurulum_okuma_hatasi_off() -> None:
         assert k.kurulum("p").state == "off"
     finally:
         k.kaynak_ayarla(None)
+
+
+def test_l5_home_tp_ap_kurulu_degil(monkeypatch: pytest.MonkeyPatch) -> None:
+    """L5 (Home + TP, AP kurulu değil): Home etkin config'inde `installs.ap` yok, AI sistemleri
+    listesinde tp-assistant yok. Legacy env'de AP anahtarları dolu olsa bile Home görünümü
+    kazanır: Guard `tp` (Temel güvenlik), ajan testi `yok`, asistan AP'ye bağlı değil."""
+    from types import SimpleNamespace
+
+    from tp_core.home_config import durum, installs
+    from tp_core.integrations.agent_probe import ajan_testi
+    from tp_core.integrations.agent_probe.guard.kip import guard_kipi
+
+    for ad in ("TP_AGENT_PROBE", "TP_DEMO_MODE"):
+        monkeypatch.delenv(ad, raising=False)
+    monkeypatch.setattr("tp_core.integrations.agent_probe.guard.kip.model_kipi", lambda: "live")
+    ham = _cfg(
+        None,
+        installs={"tp": {"state": "active"}},
+        values={"project.ai_systems": [{"id": "bayi-bot", "name": "Bayi", "kind": "http"}]},
+    )
+    monkeypatch.setattr(
+        durum, "etkin", lambda pid=None: SimpleNamespace(ham=ham, installs=ham["installs"])
+    )
+
+    class LegacyDolu:
+        def oku(self, pid: str) -> k.ApKurulum:
+            return k.ayristir(
+                pid,
+                _env(state="enforce", onay="1", url="https://ap.legacy", tp_asistan_bagli="1"),
+            )
+
+    g = k.HomeInstallsKaynagi(LegacyDolu()).oku("abcdef012345")
+    assert not g.ap_kurulu and g.state == "off" and not g.tp_assistant_bagli
+    assert [s.id for s in g.ai_systems] == ["bayi-bot"]
+    assert guard_kipi("abcdef012345", gateway_mode="live", ap=g) == "tp"
+    assert ajan_testi.kaynak("abcdef012345", ap=g) == "yok"
+    assert installs.installs_ap("abcdef012345")["kurulu"] is False
+    assert not installs.ap_etkin("abcdef012345")
