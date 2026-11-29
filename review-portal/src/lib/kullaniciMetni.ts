@@ -171,6 +171,7 @@ const OLAY_ETIKETI: Record<string, string> = {
   // Agent Probe
   "agent_probe.case_audit": "Agent Probe case denetimi",
   "agent_probe.case_audit_failed": "Agent Probe case denetimi başarısız",
+  "agent_probe.case_audit_yedek": "Agent Probe case denetimine ulaşılamadı; yerleşik denetim kullanıldı",
   "agent_probe.test_baslatildi": "Agent Probe testi başlatıldı",
   "agent_probe.test_durumu": "Agent Probe test durumu alındı",
   "agent_probe.sonuc_islendi": "Agent Probe sonucu işlendi",

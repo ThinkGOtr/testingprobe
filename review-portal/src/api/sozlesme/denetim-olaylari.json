@@ -5,6 +5,7 @@
   "admin.kimlik_bagi.kaldir",
   "agent_probe.case_audit",
   "agent_probe.case_audit_failed",
+  "agent_probe.case_audit_yedek",
   "agent_probe.sonuc_islendi",
   "agent_probe.test_baslatildi",
   "agent_probe.test_durumu",
