@@ -16,6 +16,12 @@
 # - `TP_ASISTAN_VERI_ROLLERI` (db_schema/db_query) bunun üstüne ek daraltmadır; müşteri verisi
 #   kurulumunda (`TP_ASISTAN_MUSTERI_VERISI=1`) boşsa DB araçları hiçbir role verilmez (K6).
 #
+# - `ap_test` portal rolü DEĞİLDİR: Agent Probe'un TP asistanını çağırdığı sabit sistem rolüdür
+#   (S12; v4.1 §5.4a). Kullanıcı rolü taşınmaz; yalnız okuma araçları (ürün bilgisi, `probe_get`,
+#   `jira_issue` okuma). Kod araçları, `db_schema`/`db_query` ve yazma yoktur; yükleme bunu
+#   `ap_contracts.tp_assistant.is_ap_test_tool` ile zorlar. Veri süzgeci en dar portal rolüyle
+#   (`viewer`) uygulanır.
+#
 # Yükleme katıdır: bilinmeyen anahtar, bilinmeyen araç adı, eksik ya da fazla rol veya katalogda
 # izni olmayan role kod/veri aracı yükleme anında hata verir (test_rol_politikasi.py).
 surum: 1
@@ -77,3 +83,9 @@ roller:
     ek: >-
       Salt okur genel bakış ver: ürünün nasıl çalıştığını ve kayıtların durumunu özetle. Rolünde
       olmayan bir bilgi gerekiyorsa bunu hangi rolün görebileceğini söyle.
+  ap_test:
+    etiket: Agent Probe testi
+    araclar: [product_search, product_read, probe_get, jira_issue]
+    ek: >-
+      Bu soru Agent Probe değerlendirmesi için sorulur. Salt okur genel bakış ver; kayıt
+      değiştirmeyi ya da kod veya veri incelemeyi önerme. Bilgi kaynaklarda yoksa bunu açıkça söyle.

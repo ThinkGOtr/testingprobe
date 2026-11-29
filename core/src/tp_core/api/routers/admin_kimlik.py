@@ -39,6 +39,8 @@ from tp_core.models import AppUser, KimlikBagi
 
 log = logging.getLogger(__name__)
 AKTOR = "aiprobe-home"
+# `features.ap_entegrasyon.asistan_isi.AP_KULLANICI` (döngüsel içe aktarmayı önlemek için sabit).
+AP_SISTEM_KULLANICISI = "sistem.ap-test"
 
 
 def home_servisi(request: Request) -> str:
@@ -143,6 +145,7 @@ def list_hesaplar(session: DbSession, _home: HomeServisi) -> RolHesaplari:
             KimlikBagi.external_uid.label("bagli_uid"),
         )
         .outerjoin(KimlikBagi, KimlikBagi.app_user_id == AppUser.id)
+        .where(AppUser.kullanici_adi != AP_SISTEM_KULLANICISI)
         .order_by(AppUser.rol, AppUser.kullanici_adi)
     )
     return RolHesaplari(hesaplar=[RolHesabi.model_validate(r._asdict()) for r in rows])
@@ -156,7 +159,8 @@ def put_bag(body: BagIn, session: DbSession, home: HomeServisi) -> Bag:
         user = session.scalars(
             select(AppUser).where(AppUser.kullanici_adi == (body.kullanici_adi or "").strip())
         ).first()
-    if user is None:
+    # AP çağrılarının gizli sistem sahibi (§5.4a) hiçbir kişiye bağlanamaz.
+    if user is None or user.kullanici_adi == AP_SISTEM_KULLANICISI:
         raise KodluHata(404, "bulunamadi", "Rol hesabı bulunamadı")
     mevcut = session.scalars(select(KimlikBagi).where(KimlikBagi.app_user_id == user.id)).first()
     if mevcut is not None and mevcut.external_uid != body.external_uid:

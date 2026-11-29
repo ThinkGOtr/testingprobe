@@ -42,6 +42,12 @@ POLITIKA_ROLLERI: Final[tuple[str, ...]] = (
     "developer",
     "viewer",
 )
+# Portal rolü OLMAYAN, sistemce atanan politika rolleri (kullanıcıya atanamaz; `app_user.rol`
+# CHECK kümesinde yoktur). `ap_test`: Agent Probe'un TP asistanını çağırdığı sabit rol (S12,
+# v4.1 §5.4a) — yalnız okuma araçları (`ap_contracts.tp_assistant.is_ap_test_tool`), kod/veri ve
+# yazma aracı yok.
+AP_TEST_ROLU: Final = "ap_test"
+SISTEM_ROLLERI: Final[tuple[str, ...]] = (AP_TEST_ROLU,)
 _UST_ANAHTARLAR: Final = frozenset({"surum", "roller"})
 _ROL_ANAHTARLARI: Final = frozenset({"araclar", "etiket", "ek"})
 
@@ -136,13 +142,15 @@ def politika_coz(veri: Any) -> RolPolitikasi:
             ek=ek,
             araclar=_araclar(kural["araclar"], yer, ARAC_ADLARI),
         )
-    eksik_rol = sorted(set(POLITIKA_ROLLERI) - set(roller))
+    beklenen = set(POLITIKA_ROLLERI) | set(SISTEM_ROLLERI)
+    eksik_rol = sorted(beklenen - set(roller))
     if eksik_rol:
         raise _hata(f"politika rolleri eksik: {eksik_rol}")
-    fazla_rol = sorted(set(roller) - set(POLITIKA_ROLLERI))
+    fazla_rol = sorted(set(roller) - beklenen)
     if fazla_rol:
         raise _hata(f"portal rolü olmayan politika rolü: {fazla_rol}")
     _katalogla_tutarli(roller)
+    _ap_test_salt_okur(roller[AP_TEST_ROLU])
     return RolPolitikasi(surum=SURUM, roller=MappingProxyType(roller))
 
 
@@ -156,6 +164,15 @@ def _katalogla_tutarli(roller: Mapping[str, RolKurali]) -> None:
             fazla = sorted(kural.araclar & set(araclar))
             if fazla and not izinli(ad, izin):
                 raise _hata(f"roller.{ad}.araclar katalogda {izin} izni olmadan {fazla} içeriyor")
+
+
+def _ap_test_salt_okur(kural: RolKurali) -> None:
+    """S12: `ap_test` yalnız sözleşmenin izin verdiği okuma araçlarını taşıyabilir."""
+    from tp_core.vendor.ap_contracts.tp_assistant import is_ap_test_tool
+
+    yasak = sorted(a for a in kural.araclar if not is_ap_test_tool(a))
+    if yasak:
+        raise _hata(f"roller.{AP_TEST_ROLU}.araclar yalnız okuma araçları olabilir: {yasak}")
 
 
 @lru_cache(maxsize=4)
@@ -200,7 +217,9 @@ def rol_eki(rol: str | None, *, rules_dir: Path | None = None) -> str:
 
 
 __all__ = [
+    "AP_TEST_ROLU",
     "POLITIKA_ROLLERI",
+    "SISTEM_ROLLERI",
     "VARSAYILAN_ROL",
     "RolKurali",
     "RolPolitikasi",

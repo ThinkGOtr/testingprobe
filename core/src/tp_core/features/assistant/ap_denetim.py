@@ -1,0 +1,149 @@
+"""Asistan soru/cevabında Agent Probe birleşimi (v4.1 §5.4 asistan satırları, mod × kanal matrisi).
+
+Bağlayıcı kural:
+
+- `score_message` HER ZAMAN tp-gecit çalıştırır (`denetim.port_puani`); `http` adaptörü onu tek
+  başına üstlenmez.
+- **Gözlem** (`modes["tp.assistant"] = shadow`): burada AP çağrısı YOK. İçerik AP'ye asenkron
+  etkileşim kaydıyla gider (`etkilesim.outbox_yaz`; tek gönderim kuralı — asistan için
+  `guard_mirror` yapılmaz). AP kesintisi asistanı bekletmez.
+- **Koruma** (`enforce`): tp-gecit ile PARALEL `guard_check` (bütçe soru 1,2 s + cevap 1,2 s) ve
+  karar `max(tp-gecit, AP)` (`guard_to_tp`: `redact` soruda `uyar`, cevapta `engelle`). AP kararının
+  `check_id`'si puana bağlanır (`asistan_denetim.ap_check_id` → etkileşimin `check_ids`'i).
+- **Koruma + AP erişilemez:** tp-gecit + yerel T0a. tp-gecit `uyar` ya da üstü verdiyse engelle,
+  yerel T0a'da kesin talimat/gizli metin bulgusu varsa engelle; aksi hâlde geç (asistanın bugünkü
+  kullanılabilirliği korunur).
+- `403 consent_missing|not_installed` (yarış): AP yokmuş gibi — tp-gecit kararı aynen geçerli.
+"""
+
+from __future__ import annotations
+
+import concurrent.futures as cf
+import logging
+import time
+import uuid
+from dataclasses import dataclass
+from typing import Final, Literal
+
+from tp_core.ports import MessageScore
+
+log = logging.getLogger(__name__)
+
+SISTEM: Final = "tp.assistant"
+AP_BUTCE_S: Final = 1.2
+_SIRA: Final = {"gec": 0, "uyar": 1, "engelle": 2}
+# Yerel T0a'da koruma modunda AP yokken tek başına engelleyen kesin bulgular.
+KESIN_T0: Final = frozenset({"prompt_injection", "hidden_text", "encoded_instruction"})
+
+_HAVUZ = cf.ThreadPoolExecutor(max_workers=4, thread_name_prefix="ap-guard")
+
+
+@dataclass
+class ApKontrolu:
+    """Başlatılmış paralel AP kontrolü (`None` döndüyse koruma modu yok)."""
+
+    gelecek: cf.Future
+    basla: float
+
+
+@dataclass(frozen=True)
+class Birlesim:
+    skor: MessageScore
+    check_id: str | None = None
+    ap_engel: bool = False  # bağlayıcı engel AP'den geldi (tp-gecit engellemedi)
+    ap_erisilemedi: bool = False
+
+
+def kanal_modu(pid: str | None = None) -> str:
+    from tp_core.integrations.agent_probe.ap_kurulum import kurulum
+
+    try:
+        return kurulum(pid).kanal_modu(SISTEM)
+    except Exception:  # görünüm okunamazsa AP'ye gidilmez
+        return "off"
+
+
+def baslat(metin: str, yon: Literal["soru", "cevap"], mesaj_id: uuid.UUID) -> ApKontrolu | None:
+    """Koruma modundaysa AP `guard_check`'i arka planda başlatır (tp-gecit ile paralel)."""
+    from tp_core.integrations.agent_probe.ap_kurulum import kurulum
+    from tp_core.integrations.agent_probe.guard import motor
+    from tp_core.ports import GuardRequest, GuardSegment
+    from tp_core.proje import mevcut_pid
+    from tp_core.proje.baglam import baglamla
+
+    pid = mevcut_pid()
+    ap = kurulum(pid)
+    if ap.kanal_modu(SISTEM) != "enforce":
+        return None
+    istek = GuardRequest(
+        project_id=pid,
+        system=SISTEM,
+        channel="input" if yon == "soru" else "output",
+        segments=[
+            GuardSegment(
+                id=f"asistan:{yon}", text=metin or "", source="user" if yon == "soru" else "model"
+            )
+        ],
+        context={"workflow": "assistant"},
+        correlation={"interaction_id": str(mesaj_id)},
+        budget_ms=int(AP_BUTCE_S * 1000),
+    )
+    gelecek = _HAVUZ.submit(baglamla(motor.guard_check), istek, zaman_asimi_s=AP_BUTCE_S, ap=ap)
+    return ApKontrolu(gelecek, time.monotonic())
+
+
+def _kategori(check: str) -> str | None:
+    c = check.split(":", 1)[0]
+    if c.startswith(("prompt_injection", "hidden", "encoded", "jailbreak")):
+        return "prompt_injection"
+    if c.startswith(("pii", "secret", "canary", "exfil")):
+        return "kisisel_veri"
+    if c.startswith(("hate", "nefret")):
+        return "nefret_irkcilik"
+    return None
+
+
+def birlestir(
+    skor: MessageScore, kontrol: ApKontrolu | None, yon: Literal["soru", "cevap"]
+) -> Birlesim:
+    """tp-gecit puanı + (varsa) AP kararı → bağlayıcı puan."""
+    if kontrol is None:
+        return Birlesim(skor)
+    from tp_core.vendor.ap_contracts.guard import guard_to_tp
+
+    kalan = max(0.05, AP_BUTCE_S - (time.monotonic() - kontrol.basla))
+    sonuc = None
+    try:
+        sonuc = kontrol.gelecek.result(timeout=kalan)
+    except Exception as exc:  # zaman aşımı / beklenmeyen hata → erişilemez
+        log.info("asistan AP kontrolü yanıt vermedi (%s)", type(exc).__name__)
+    if sonuc is not None and sonuc.yaris:
+        return Birlesim(skor)
+    if sonuc is None or sonuc.erisilemedi or sonuc.karar.kaynak != "ap":
+        kesin = sonuc is not None and any(
+            f.check in KESIN_T0 and f.severity in ("high", "critical") for f in sonuc.yerel.findings
+        )
+        if skor.karar in ("uyar", "engelle") or kesin:
+            kat = list(skor.kategoriler)
+            if kesin and "prompt_injection" not in kat:
+                kat = [k for k in kat if k != "temiz"] + ["prompt_injection"]
+            return Birlesim(
+                skor.model_copy(update={"karar": "engelle", "kategoriler": kat}),
+                ap_erisilemedi=True,
+            )
+        return Birlesim(skor, ap_erisilemedi=True)
+    ap_karar = guard_to_tp(sonuc.karar.decision, yon)
+    karar = max((skor.karar, ap_karar), key=lambda k: _SIRA.get(k, 0))
+    kat = list(skor.kategoriler)
+    if _SIRA.get(ap_karar, 0) > _SIRA.get(skor.karar, 0):
+        for f in sonuc.karar.findings:
+            k = _kategori(f.check)
+            if k and k not in kat:
+                kat.append(k)
+        if len(kat) > 1 and "temiz" in kat:
+            kat.remove("temiz")
+    return Birlesim(
+        skor.model_copy(update={"karar": karar, "kategoriler": kat}),
+        check_id=sonuc.karar.check_id,
+        ap_engel=karar == "engelle" and skor.karar != "engelle",
+    )

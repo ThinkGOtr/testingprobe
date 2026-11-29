@@ -165,9 +165,51 @@ def asistan_gunluk_usd(conn: Connection, gun: date | None = None) -> Decimal:
             _kurulum_geneli(
                 "SELECT COALESCE(SUM(maliyet), 0) FROM ai_call "
                 "WHERE olusturma >= :bas AND olusturma < :bit "
-                "AND amac IN ('assistant', 'assistant_deep', 'assistant_guard')"
+                "AND amac IN ('assistant', 'assistant_deep', 'assistant_guard') "
+                # AP kovası (v4.1 §5.4a) ayrıdır: AP çağrıları kullanıcıların payını tüketmez.
+                "AND COALESCE(ek->>'tetik', '') <> 'ap'"
             ),
             {"bas": bas, "bit": bit},
+        ).scalar_one()
+    )
+
+
+# ------------------------------------------------------------------ AP bütçe kovası (§5.4a)
+# `ai_call.ek.tetik='ap'`: proje başına günlük tavan (öneri karar: $5), kullanıcı haklarından
+# (günlük $1, soru başı, saatlik) düşmez; asistan şeridindeki global iş payının en çok %25'i.
+AP_TETIK: Final = "ap"
+AP_PROJE_GUNLUK_USD: Final = Decimal("5")
+AP_GLOBAL_PAY: Final = Decimal("0.25")
+
+
+def ap_proje_gunluk_usd(conn: Connection, gun: date | None = None) -> Decimal:
+    """Bağlamdaki projenin bugünkü AP kovası harcaması (`ek.tetik='ap'`)."""
+    bas, bit = _gun_araligi(gun)
+    return _dec(
+        conn.execute(
+            text(
+                "SELECT COALESCE(SUM(maliyet), 0) FROM ai_call WHERE project_id = :pid "
+                "AND olusturma >= :bas AND olusturma < :bit AND ek->>'tetik' = 'ap'"
+            ),
+            pid_param(bas=bas, bit=bit),
+        ).scalar_one()
+    )
+
+
+def ap_global_pay() -> int:
+    """AP işlerinin aynı anda tutabileceği asistan şeridi yuvası (en az 1)."""
+    return max(1, int(Decimal(global_sinir()) * AP_GLOBAL_PAY))
+
+
+def ap_bekleyen(conn: Connection) -> int:
+    """Bitmemiş AP tetikli `assistant.answer` işleri (kurulum geneli; şerit ortak)."""
+    return int(
+        conn.execute(
+            _kurulum_geneli(
+                "SELECT count(*) FROM job WHERE tur = :t AND durum IN ('queued','running','retry') "
+                "AND yuk->>'tetik' = 'ap'"
+            ),
+            {"t": ASISTAN_IS_TURU},
         ).scalar_one()
     )
 
@@ -410,6 +452,43 @@ class AsistanBudget(Budget):
                     KULLANICI_GUNLUK_USD,
                 ),
                 ("asistan günlük", asistan_gunluk_usd(conn), ASISTAN_GUNLUK_USD),
+                ("günlük", _dec(daily_spend_usd(conn)), self._genel_sinir()),
+            )
+        for kapsam, harcanan, tavan in olcumler:
+            if harcanan + tahmin >= tavan:
+                raise BudgetExceeded(kapsam, float(harcanan), float(tavan))
+
+    def charge(self, workflow_id: uuid.UUID | None, cost_usd: float) -> None:
+        """Bilerek boş: maliyet `ai_call.maliyet`'e satırla birlikte yazılır."""
+
+
+class ApBudget(Budget):
+    """AP çağrısının geçit bütçesi: proje AP günlük tavanı + genel günlük tavan.
+
+    Kullanıcı günlük, soru başı ve asistan günlük (kullanıcı payı) tavanları UYGULANMAZ ve AP
+    harcaması onlara sayılmaz (`ek.tetik='ap'`, gizli sistem hesabının `kullanici_id`'si)."""
+
+    def __init__(
+        self,
+        engine: Engine,
+        *,
+        kok_id: uuid.UUID | None = None,
+        genel_sinir_usd: Callable[[], Decimal] = genel_gunluk_sinir_usd,
+    ) -> None:
+        super().__init__(
+            workflow_cap_usd=float(AP_PROJE_GUNLUK_USD),
+            daily_cap_usd=float(AP_PROJE_GUNLUK_USD),
+            ledger=InMemorySpendLedger(),
+        )
+        self._engine = engine
+        self.kok_id = kok_id
+        self._genel_sinir = genel_sinir_usd
+
+    def check(self, workflow_id: uuid.UUID | None, estimate_usd: float = 0.0) -> None:
+        tahmin = _dec(estimate_usd)
+        with self._engine.connect() as conn:
+            olcumler = (
+                ("AP günlük", ap_proje_gunluk_usd(conn), AP_PROJE_GUNLUK_USD),
                 ("günlük", _dec(daily_spend_usd(conn)), self._genel_sinir()),
             )
         for kapsam, harcanan, tavan in olcumler:

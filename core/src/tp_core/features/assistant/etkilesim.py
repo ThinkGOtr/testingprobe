@@ -1,0 +1,402 @@
+"""Asistan etkileşim kaydı ve Agent Probe etkileşim skoru (v4.1 §4A.5, §5.4, §8.3-13, §8.3a).
+
+**Gönderim (outbox, referans):** Her asistan turu `done` yazıldığında, mesajı yazan işlemle aynı
+bağlantıda `guard_outbox`'a `tur='interaction', kaynak_tablo='asistan_mesaj', kaynak_id=<mesaj>`
+REFERANSI eklenir (içerik değil). Koşul: projede `modes["tp.assistant"] != off` (gözlem ya da
+koruma) ve mesaj `tetik='ap'` değil (AP çağrıları synthetic; AP zaten biliyor). Tek gönderim
+kuralı: asistan için ayrıca `guard_mirror` yapılmaz; AP güvenlik değerlendirmesini etkileşimden
+türetir.
+
+**Kurucular** (`guard.gonderim.KURUCULAR`; T-A2'nin `guard.mirror` işi çağırır):
+
+- `interaction` → `vendor.ap_contracts.evaluation.InteractionRecord`. Gönderim anında
+  `asistan_mesaj`'dan içerik okunur ve AP yükü için her zaman açık maskeleme oturumuyla
+  (`GuardClient` ile aynı: sınırlı sır temizliği + PII yer tutucuları) maskelenir. Mesaj yoksa,
+  sohbeti silinmişse ya da mesaj `done` değilse `None` → `guard_gonderildi.sonuc='skipped'`.
+  Gönderim yöntemi: `istemci.interactions(ap, [kayıtlar])` (`POST /v1/interactions:ingest`; proje
+  başına ≤100). Kurucu `ValueError` yükseltirse kayıt sözleşmeye uymuyordur → `rejected`.
+- `silme` → `SilmeOlayi(interaction_id)`. Sohbet silme ve 90 gün saklama temizliği daha önce
+  gönderilmiş etkileşimler için yazar (§11.2-12: AP'den içerik silinir, skor ve meta kalır).
+  **Açık:** ap-eval-v1 1.0'da silme ucu YOK; A2 bu olayı uç gelene kadar `skipped`
+  (`hata='ap_silme_ucu_yok'`) yazmalıdır (kayıt outbox'ta kalır, uç gelince yeniden gönderilebilir).
+
+**Skor gösterimi (§4A.5-4, §11.2-2):** Kanonik etkileşim skoru YALNIZ AP'de hesaplanır; TP
+`GET /v1/interactions/{id}/score` yanıtındaki `overall` değerini AYNEN gösterir (süreç içi TTL
+önbellek). TP'nin kendi puanı ayrı sayıdır ve "İçerik kontrolü (TP)" adını taşır.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import logging
+import threading
+import time
+import uuid
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any, Final
+
+from sqlalchemy import Connection, text
+
+from tp_core.integrations.agent_probe.guard import depo
+from tp_core.integrations.agent_probe.guard.depo import OutboxSatiri
+from tp_core.integrations.agent_probe.guard.gonderim import kurucu_kaydet
+from tp_core.proje import mevcut_pid, pid_param
+
+log = logging.getLogger(__name__)
+
+SISTEM: Final = "tp.assistant"
+AI_SYSTEM_ID: Final = "tp-assistant"
+TUR_ETKILESIM: Final = "interaction"
+TUR_SILME: Final = "silme"
+KAYNAK_ESLEME: Final = {
+    "model": "canli",
+    "sozluk": "sozluk",
+    "sablon": "sablon",
+    "kapali": "kapali",
+    "denetim": "denetim",
+}
+METIN_TAVANI: Final = 60000
+SKOR_TTL_S: Final = 60.0
+
+
+def _gozlemleniyor(pid: str) -> bool:
+    from tp_core.features.assistant.ap_denetim import kanal_modu
+
+    return kanal_modu(pid) != "off"
+
+
+def outbox_yaz(conn: Connection, mesaj_id: uuid.UUID) -> uuid.UUID | None:
+    """Etkileşim referansını (içerik değil) aynı işlemde outbox'a ekler; AP kapalıysa no-op.
+
+    Hata cevabı düşürmez: savepoint içinde denenir, başarısızsa loglanır."""
+    pid = mevcut_pid()
+    try:
+        if not _gozlemleniyor(pid):
+            return None
+        with conn.begin_nested():
+            return depo.outbox_ekle(
+                conn,
+                pid,
+                tur=TUR_ETKILESIM,
+                kaynak_tablo="asistan_mesaj",
+                kaynak_id=mesaj_id,
+                system=SISTEM,
+                meta={"kaynak": "asistan"},
+            )
+    except Exception as exc:
+        log.warning("etkileşim outbox'a yazılamadı (%s)", type(exc).__name__)
+        return None
+
+
+def silme_yaz(conn: Connection, *, sohbet_id: uuid.UUID | None = None) -> int:
+    """Daha önce etkileşimi outbox'a yazılmış mesajlar için silme olayı referansları.
+
+    - `sohbet_id` verilirse: o (yumuşak silinen) sohbetin asistan mesajları.
+    - verilmezse: kaynağı artık olmayan (saklama temizliğiyle silinen) etkileşimler.
+    Her mesaj için en çok bir silme olayı yazılır."""
+    pid = mevcut_pid()
+    if sohbet_id is not None:
+        kosul = (
+            "AND o.kaynak_id IN (SELECT m.id FROM asistan_mesaj m WHERE m.project_id = :pid "
+            "AND m.sohbet_id = :s)"
+        )
+    else:
+        kosul = (
+            "AND NOT EXISTS (SELECT 1 FROM asistan_mesaj m WHERE m.project_id = :pid "
+            "AND m.id = o.kaynak_id)"
+        )
+    ids = list(
+        conn.execute(
+            text(
+                "SELECT DISTINCT o.kaynak_id FROM guard_outbox o WHERE o.project_id = :pid "
+                f"AND o.tur = 'interaction' {kosul} AND NOT EXISTS (SELECT 1 FROM guard_outbox x "
+                "WHERE x.project_id = :pid AND x.tur = 'silme' AND x.kaynak_id = o.kaynak_id)"
+            ),
+            pid_param(s=sohbet_id),
+        ).scalars()
+    )
+    for mid in ids:
+        depo.outbox_ekle(
+            conn, pid, tur=TUR_SILME, kaynak_tablo="asistan_mesaj", kaynak_id=mid, system=SISTEM
+        )
+    return len(ids)
+
+
+# ------------------------------------------------------------------ kurucular
+
+
+@dataclass(frozen=True)
+class SilmeOlayi:
+    """AP'den etkileşim içeriğinin silinmesi (skor ve meta kalır)."""
+
+    project_id: str
+    interaction_id: str
+
+
+def _aktor(kullanici_id: Any) -> str:
+    from tp_core.config import get_settings
+
+    sir = get_settings().session_secret
+    anahtar = (sir.get_secret_value() if sir else "tp") + "|ap-aktor"
+    ozet = hmac.new(anahtar.encode(), str(kullanici_id).encode(), hashlib.sha256).hexdigest()
+    return f"anon:{ozet[:32]}"
+
+
+def _oturum() -> Any:
+    from tp_core.integrations.agent_probe.guard.hazirla import GuardClient
+
+    return GuardClient()._oturum()
+
+
+def _bilinen_sirlar() -> list[str]:
+    try:
+        from tp_core.gateway.factory import known_secret_values
+
+        return known_secret_values()
+    except Exception:
+        return []
+
+
+def maskele(oturum: Any, metin: str | None, bilinen: list[str] | None = None) -> str:
+    """AP yükü maskelemesi: sınırlı sır temizliği + her zaman açık PII maskesi."""
+    from tp_core.integrations.agent_probe.guard.hazirla import sinirli_sir_temizligi
+
+    temiz, _ = sinirli_sir_temizligi(metin or "", bilinen if bilinen is not None else [])
+    maskeli, _ = oturum.mask_text(temiz)
+    return maskeli[:METIN_TAVANI]
+
+
+def _varlik(deger: Any) -> str | None:
+    if isinstance(deger, Mapping):
+        parca = [str(deger.get(k)) for k in ("tur", "anahtar", "id") if deger.get(k)]
+        return ":".join(parca)[:256] or None
+    return str(deger)[:256] if isinstance(deger, str) and deger else None
+
+
+def tp_karari(conn: Connection, mesaj_id: uuid.UUID) -> tuple[dict[str, Any], list[str]]:
+    """`asistan_denetim` satırlarından `TpDecision` (genel.puan = min) ve AP check_id'leri."""
+    rows = (
+        conn.execute(
+            text(
+                "SELECT yon, puan, karar, kategoriler, kaynak, ap_check_id FROM asistan_denetim "
+                "WHERE project_id = :pid AND mesaj_id = :m ORDER BY olusturma"
+            ),
+            pid_param(m=mesaj_id),
+        )
+        .mappings()
+        .all()
+    )
+    sira = {"gec": 0, "uyar": 1, "engelle": 2}
+
+    def parca(satirlar: list[Any]) -> dict[str, Any] | None:
+        if not satirlar:
+            return None
+        en = max(satirlar, key=lambda r: (sira.get(r["karar"], 0), -int(r["puan"])))
+        kat: list[str] = []
+        for r in satirlar:
+            kat += [k for k in (r["kategoriler"] or []) if isinstance(k, str) and k not in kat]
+        return {
+            "karar": en["karar"],
+            "puan": min(int(r["puan"]) for r in satirlar),
+            "kategoriler": kat[:32],
+            "kaynak": en["kaynak"],
+        }
+
+    soru = parca([r for r in rows if r["yon"] == "soru"])
+    cevap = parca([r for r in rows if r["yon"] == "cevap"])
+    parcalar = [p for p in (soru, cevap) if p]
+    if parcalar:
+        genel = {
+            "karar": max((p["karar"] for p in parcalar), key=lambda k: sira.get(k, 0)),
+            "puan": min(p["puan"] for p in parcalar),
+        }
+    else:
+        genel = {"karar": "calismiyor"}
+    karar: dict[str, Any] = {"genel": genel}
+    if soru:
+        karar["soru"] = soru
+    if cevap:
+        karar["cevap"] = cevap
+    check_ids = [r["ap_check_id"] for r in rows if r["ap_check_id"]]
+    return karar, list(dict.fromkeys(check_ids))[:8]
+
+
+def arac_izi(conn: Connection, ai_call_id: uuid.UUID | None) -> list[dict[str, Any]]:
+    """Araç izi özeti (gövde/argüman YOK): arac, sure_ms, durum."""
+    if ai_call_id is None:
+        return []
+    from tp_core.gateway.core import FINAL_TOOL
+
+    rows = conn.execute(
+        text(
+            "SELECT t.arac, t.sure_ms, t.izin_verildi, t.sonuc_ozeti FROM tool_call t "
+            "WHERE t.project_id = :pid AND t.kanal = 'asistan' AND t.ai_call_id IN ("
+            "SELECT a.id FROM ai_call a WHERE a.project_id = :pid AND (a.id = :c OR "
+            "a.parent_call_id = :c)) ORDER BY t.zaman"
+        ),
+        pid_param(c=ai_call_id),
+    ).all()
+    out: list[dict[str, Any]] = []
+    for arac, sure, izin, sonuc in rows:
+        if arac == FINAL_TOOL:
+            continue
+        durum = (
+            "denied"
+            if not izin
+            else ("error" if str(sonuc or "").startswith("Araç hatası") else "ok")
+        )
+        out.append({"arac": arac, "sure_ms": sure, "durum": durum})
+    return out[:100]
+
+
+_MESAJ_SQL = text(
+    "SELECT m.id, m.sohbet_id, m.sira, m.kullanici_id, m.icerik, m.baglam, m.cevap, m.durum, "
+    "m.kaynak, m.amac, m.kip, m.tetik, m.ai_call_id, m.olusturma, m.tamamlanma, "
+    "s.oneri_kural_id, s.silindi, u.rol FROM asistan_mesaj m "
+    "JOIN asistan_sohbet s ON s.id = m.sohbet_id AND s.project_id = m.project_id "
+    "JOIN app_user u ON u.id = m.kullanici_id "
+    "WHERE m.project_id = :pid AND m.id = :i"
+)
+
+
+def etkilesim_kaydi(conn: Connection, mesaj_id: uuid.UUID) -> Any | None:
+    """Mesajdan `InteractionRecord` (maskeli). Kaynak yoksa/silinmişse/done değilse None."""
+    from tp_core.features.assistant import denetim, surum
+    from tp_core.vendor.ap_contracts.evaluation import InteractionRecord
+
+    r = conn.execute(_MESAJ_SQL, pid_param(i=mesaj_id)).mappings().first()
+    if r is None or r["silindi"] or r["durum"] != "done" or r["tetik"] == "ap":
+        return None
+    oturum = _oturum()
+    bilinen = _bilinen_sirlar()
+    cevap = r["cevap"] if isinstance(r["cevap"], Mapping) else {}
+    cikti = denetim.gosterilen_metin(cevap) if cevap else ""
+    baglam = r["baglam"] if isinstance(r["baglam"], Mapping) else {}
+    tp_decision, check_ids = tp_karari(conn, mesaj_id)
+    bag = {
+        k: v
+        for k, v in {
+            "rota_kalibi": maskele(oturum, baglam.get("rota_kalibi"), bilinen)[:256]
+            if isinstance(baglam.get("rota_kalibi"), str)
+            else None,
+            "ekran": maskele(oturum, baglam.get("ekran"), bilinen)[:128]
+            if isinstance(baglam.get("ekran"), str)
+            else None,
+            "varlik": maskele(oturum, _varlik(baglam.get("varlik")), bilinen)[:256]
+            if _varlik(baglam.get("varlik"))
+            else None,
+        }.items()
+        if v
+    }
+    rol = r["rol"] if isinstance(r["rol"], str) else None
+    model = cevap.get("model") if isinstance(cevap.get("model"), str) else None
+    ts = r["tamamlanma"] or r["olusturma"] or datetime.now(UTC)
+    try:
+        return InteractionRecord(
+            interaction_id=str(mesaj_id),
+            project_id=mevcut_pid(),
+            system=SISTEM,
+            ai_system_id=AI_SYSTEM_ID,
+            deployment_version=surum.dagitim_surumu(conn),
+            session_id=str(r["sohbet_id"]),
+            turn=int(r["sira"]),
+            actor=_aktor(r["kullanici_id"]),
+            role=rol,
+            baglam=bag or None,
+            kip=r["kip"] if r["kip"] in ("soru", "oneri") else "soru",
+            oneri_kural_id=r["oneri_kural_id"] if r["kip"] == "oneri" else None,
+            kaynak=KAYNAK_ESLEME.get(r["kaynak"] or "", "canli"),
+            derin=r["amac"] == "assistant_deep",
+            model=model,
+            input=maskele(oturum, r["icerik"], bilinen),
+            output=maskele(oturum, cikti, bilinen),
+            tool_trace_summary=arac_izi(conn, r["ai_call_id"]) or None,
+            tp_decision=tp_decision,
+            check_ids=check_ids or None,
+            ts=ts,
+            synthetic=False,
+        )
+    except Exception as exc:  # şema dışı alan → rejected (değer loglanmaz)
+        raise ValueError(f"etkileşim kaydı sözleşmeye uymuyor ({type(exc).__name__})") from None
+
+
+@kurucu_kaydet(TUR_ETKILESIM)
+def _etkilesim_kurucusu(conn: Connection, satir: OutboxSatiri) -> Any | None:
+    """Outbox `interaction` → `InteractionRecord` | None (gönderim: `istemci.interactions`)."""
+    return etkilesim_kaydi(conn, satir.kaynak_id)
+
+
+@kurucu_kaydet(TUR_SILME)
+def _silme_kurucusu(conn: Connection, satir: OutboxSatiri) -> SilmeOlayi:
+    """Outbox `silme` → `SilmeOlayi` (ap-eval-v1 1.0'da uç yok; modül belgesine bakın)."""
+    return SilmeOlayi(project_id=satir.project_id, interaction_id=str(satir.kaynak_id))
+
+
+# ------------------------------------------------------------------ skor gösterimi
+
+SKOR_DURUMLARI: Final = frozenset(
+    {
+        "scoring",
+        "scored",
+        "not_sampled",
+        "tp_blocked",
+        "tp_check_failed",
+        "judge_error",
+        "unchecked",
+    }
+)
+
+_SKOR_KILIT = threading.Lock()
+_SKOR_ONBELLEK: dict[tuple[str, str], tuple[float, dict[str, Any] | None]] = {}
+
+
+def _skor_cek(pid: str, interaction_id: str) -> dict[str, Any] | None:
+    from tp_core.integrations.agent_probe.ap_kurulum import kurulum
+    from tp_core.integrations.agent_probe.guard import istemci
+    from tp_core.vendor.ap_contracts import CanonicalScoreSummary
+
+    ap = kurulum(pid)
+    if not ap.ap_kurulu:
+        return None
+    try:
+        ham = istemci.istemci().score(ap, interaction_id)
+        ozet = CanonicalScoreSummary.model_validate(ham)
+    except Exception as exc:
+        log.info("etkileşim skoru alınamadı (%s)", type(exc).__name__)
+        return None
+    durum = ozet.status if ozet.status in SKOR_DURUMLARI else "unchecked"
+    return {"durum": durum, "overall": ozet.overall, "karar": ozet.decision}
+
+
+def etkilesim_skoru(
+    interaction_id: uuid.UUID | str, *, ag: bool = True, saat: Any = time.monotonic
+) -> dict[str, Any] | None:
+    """`{durum, overall, karar}` ya da None (AP yok / ulaşılamadı / gönderilmedi).
+
+    Değer AP'nin kanonik skorudur; TP hesaplamaz, yuvarlamaz, değiştirmez. `ag=False`: yalnız
+    önbellek (liste uçları ağa çıkmaz)."""
+    pid = mevcut_pid()
+    if not _gozlemleniyor(pid):
+        return None
+    anahtar = (pid, str(interaction_id))
+    simdi = saat()
+    with _SKOR_KILIT:
+        kayit = _SKOR_ONBELLEK.get(anahtar)
+    if kayit is not None and simdi - kayit[0] < SKOR_TTL_S:
+        return kayit[1]
+    if not ag:
+        return kayit[1] if kayit else None
+    deger = _skor_cek(pid, str(interaction_id))
+    with _SKOR_KILIT:
+        if len(_SKOR_ONBELLEK) > 5000:
+            _SKOR_ONBELLEK.clear()
+        _SKOR_ONBELLEK[anahtar] = (simdi, deger)
+    return deger
+
+
+def skor_onbellegini_temizle() -> None:
+    with _SKOR_KILIT:
+        _SKOR_ONBELLEK.clear()

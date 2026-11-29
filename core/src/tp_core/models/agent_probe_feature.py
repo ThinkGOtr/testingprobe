@@ -110,4 +110,6 @@ class AsistanDenetim(ProjeKapsamli, Base):
     talep_no: Mapped[str | None]
     ai_call_id: Mapped[uuid.UUID | None]
     sure_ms: Mapped[int | None] = mapped_column(Integer)
+    # 0055: Koruma modunda paralel AP guard_check kimliği (`APG-…`; etkileşimin `check_ids`'i).
+    ap_check_id: Mapped[str | None]
     olusturma: Mapped[datetime] = olusturma_col()

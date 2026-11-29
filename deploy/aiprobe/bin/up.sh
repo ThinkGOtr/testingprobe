@@ -52,6 +52,12 @@ if command -v docker >/dev/null 2>&1; then
     docker image prune -af >/dev/null 2>&1 || true
   fi
 fi
+# Dağıtım sürümü etiketi (AP etkileşim kaydı; core imajına build argümanı). Elle verilmemişse git
+# kısa sha'sı; izinli karakterler dışı atılır (etiket deseni `[A-Za-z0-9][A-Za-z0-9._+-]{0,63}`).
+if [ -z "${TP_BUILD_LABEL:-}" ]; then
+  TP_BUILD_LABEL="$(git describe --tags --always 2>/dev/null | tr -cd 'A-Za-z0-9._+-' | cut -c1-64)"
+fi
+export TP_BUILD_LABEL="${TP_BUILD_LABEL:-dev}"
 make up
 # Demo kipi: çalışan demo-app-web'i main'e eşitleyen host izleyicisi (systemd). Kırma/sıfırlama
 # sonrası yenileme isteğini bu uygular; yoksa triage locator kuralı ve onarım yolu çalışan

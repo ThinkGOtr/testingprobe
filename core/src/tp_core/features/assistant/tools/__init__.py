@@ -106,6 +106,7 @@ def arac_baglami(
     db: Callable[[], Session] | None = None,
     bitis: float | None = None,
     sir_degerleri: tuple[str, ...] | None = None,
+    politika_rolu: str | None = None,
 ) -> AracBaglami:
     """Mesaj başına bağlam; sır değerleri verilmezse ortamdan (`known_secret_values`)."""
     if db is None:
@@ -123,6 +124,7 @@ def arac_baglami(
         db=db,
         bitis=bitis,
         sir_degerleri=sir_degerleri,
+        politika_rolu=politika_rolu,
     )
 
 
@@ -341,7 +343,7 @@ def arac_seti(
         "db_query": veri_t.metot("db_query"),
     }
     izinli = izinli_arac_adlari(
-        baglam.rol,
+        baglam.politika_rolu or baglam.rol,
         veri_rol_listesi=veri_rol_listesi if veri_rol_listesi is not None else veri_rolleri(),
         musteri_verisi=(
             musteri_verisi if musteri_verisi is not None else musteri_verisi_kurulumu()

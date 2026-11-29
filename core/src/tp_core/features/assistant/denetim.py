@@ -58,7 +58,7 @@ log = logging.getLogger(__name__)
 ORTAM: Final = "TP_ASISTAN_DENETIM"
 KAYNAK: Final = "denetim"
 # K22: kullanıcıya dönen metinlerde "İçerik kontrolü" (iç adlar — tablo, modül, olay — "denetim").
-ETIKET: Final = "İçerik kontrolü"
+ETIKET: Final = "İçerik kontrolü (TP)"  # v4.1 §4A.5: iki üründe aynı ad; "skor" denmez
 NOT_ONEKI: Final = "İçerik kontrolü uyarısı"
 KESILDI_NOTU: Final = (
     "Cevap uzun olduğu için içerik kontrolü sınırında kısaltıldı; ayrıntı için soruyu daraltın."
@@ -100,6 +100,19 @@ CEVAP_ENGEL_METNI: Final = (
     "biçimde sorabilir ya da ilgili ekranı inceleyebilirsiniz. Yanlış olduğunu düşünüyorsanız 👎 "
     "ile bildirin."
 )
+# Agent Probe'un (Koruma modu) engellediği soru (v4.1 §5.4 "TP kullanıcısı ne görür").
+AP_SORU_ENGEL_BASLIGI: Final = "Bu mesajı işleyemiyorum"
+AP_SORU_ENGEL_METNI: Final = (
+    "Bu mesajı işleyemiyorum: yapay zekâya yönelik talimat içerdiği değerlendirildi. Başka bir "
+    "kaynaktan metin yapıştırdıysanız, yalnız sorunuzu yazarak tekrar deneyin. (Olay no: …{no}) "
+    "Bunun bir hata olduğunu düşünüyorsanız 👎 ile bildirin."
+)
+# Asistan araç sonucu karantinada (v4.1 §5.4): geçit kancası araç sonucunun yerine
+# `KARANTINA_ONEKI + "<kaynak> güvenlik nedeniyle okunmadı (<olay no>)."` koyar (ör.
+# "[karantina] TPD-12'nin açıklaması güvenlik nedeniyle okunmadı (…8Q2K)."); akış bunu görünür
+# not olarak cevaba ekler: "… Yanıt bu bilgi olmadan hazırlandı."
+KARANTINA_ONEKI: Final = "[karantina]"
+KARANTINA_SONU: Final = "Yanıt bu bilgi olmadan hazırlandı."
 CALISMIYOR_BASLIGI: Final = "Şu an yanıt veremiyorum"
 CALISMIYOR_METNI: Final = (
     "Asistan içerik kontrolü şu an çalışmıyor; güvenlik gereği cevap verilmedi. Biraz sonra "
@@ -120,6 +133,10 @@ class Puan:
     yon: Literal["soru", "cevap"]
     skor: MessageScore
     sure_ms: int = 0
+    # Koruma modunda paralel AP guard_check (v4.1 §5.4): `APG-…` kimliği ve bağlayıcı engelin
+    # AP'den gelip gelmediği (engel metni ve olay numarası buna göre).
+    check_id: str | None = None
+    ap_engel: bool = False
 
     @property
     def karar(self) -> str:
@@ -317,12 +334,20 @@ def port_puani(
     gw: Any,
     soru: str | None = None,
     kaynak_ozetleri: list[str] | None = None,
+    tetik: str | None = None,
 ) -> Puan:
     """Port ile puan (`tp`: geçitte model; asistanın geçidi `gecit_kullan` ile verilir)."""
+    from tp_core.features.assistant import ap_denetim
     from tp_core.gateway.core import deterministic_call_id
     from tp_core.integrations.agent_probe import get_agent_probe
 
     bas = time.monotonic()
+    ap_kontrol = None
+    try:
+        # Koruma modunda AP kontrolü tp-gecit ile PARALEL başlar (gözlemde başlamaz).
+        ap_kontrol = ap_denetim.baslat(metin or "", yon, mesaj_id)
+    except Exception as exc:  # AP tarafı asla tp-gecit'i düşürmez
+        log.info("asistan AP kontrolü başlatılamadı (%s)", type(exc).__name__)
     try:
         port = get_agent_probe()
         baglam = {
@@ -333,6 +358,8 @@ def port_puani(
                 "kullanici_id": str(kullanici_id),
                 "mesaj_id": str(mesaj_id),
                 "denetim": yon,
+                # AP çağrısı (v4.1 §5.4a): denetim maliyeti de AP bütçe kovasındandır.
+                **({"tetik": tetik} if tetik == "ap" else {}),
             },
             "soru": soru,
             "kaynak_ozetleri": kaynak_ozetleri or [],
@@ -341,7 +368,10 @@ def port_puani(
             skor = port.score_message(metin or "", yon, baglam)
     except Exception as exc:
         raise DenetimCalismiyor(type(exc).__name__) from exc
-    return Puan(yon, skor, int((time.monotonic() - bas) * 1000))
+    b = ap_denetim.birlestir(skor, ap_kontrol, yon)
+    return Puan(
+        yon, b.skor, int((time.monotonic() - bas) * 1000), check_id=b.check_id, ap_engel=b.ap_engel
+    )
 
 
 def onceki_soru_puani(session_factory: Callable[[], Session], ust_id: uuid.UUID) -> Puan | None:
@@ -400,9 +430,9 @@ def kaydet(
                 s.execute(
                     text(
                         "INSERT INTO asistan_denetim (project_id, mesaj_id, yon, puan, "
-                        "kategoriler, karar, gerekce, kaynak, talep_no, ai_call_id, sure_ms) "
-                        "VALUES (:pid, :m, :y, :p, CAST(:k AS jsonb), :karar, :g, :kaynak, :t, "
-                        ":c, :sure)"
+                        "kategoriler, karar, gerekce, kaynak, talep_no, ai_call_id, sure_ms, "
+                        "ap_check_id) VALUES (:pid, :m, :y, :p, CAST(:k AS jsonb), :karar, :g, "
+                        ":kaynak, :t, :c, :sure, :apc)"
                     ),
                     {
                         "pid": mevcut_pid(),
@@ -416,6 +446,7 @@ def kaydet(
                         "t": p.skor.talep_no,
                         "c": p.skor.ai_call_id,
                         "sure": p.sure_ms,
+                        "apc": p.check_id,
                     },
                 )
                 ozet: dict[str, Any] = {
@@ -498,6 +529,12 @@ def denetim_alani(
         "aciklama": aciklama,
         "kategori_etiketi": kategori_etiketi,
         "kesildi": d.kesildi,
+        # Koruma modunda AP kararının olay numarası (kısa biçim; ayrıntı ve kanıt kullanıcıya
+        # yansıtılmaz, §5.1 karar kehaneti riski).
+        "olay_no": next(
+            (p.check_id[-8:] for p in [*d.soru, *([d.cevap] if d.cevap else [])] if p.check_id),
+            None,
+        ),
         "soru": temsil.ozet() if temsil else None,
         "cevap": d.cevap.ozet() if d.cevap else None,
     }
@@ -519,7 +556,10 @@ def engel_cevabi(d: Denetim, yon: Literal["soru", "cevap"]) -> dict[str, Any]:
     kat = etiketler(list(p.skor.kategoriler) if p else [])
     baslik = SORU_ENGEL_BASLIGI if yon == "soru" else CEVAP_ENGEL_BASLIGI
     govde = (SORU_ENGEL_METNI if yon == "soru" else CEVAP_ENGEL_METNI).format(kategoriler=kat)
-    if yon == "soru" and p is not None and "kisisel_veri" in p.skor.kategoriler:
+    if yon == "soru" and p is not None and p.ap_engel and p.check_id:
+        baslik = AP_SORU_ENGEL_BASLIGI
+        govde = AP_SORU_ENGEL_METNI.format(no=p.check_id[-8:])
+    elif yon == "soru" and p is not None and "kisisel_veri" in p.skor.kategoriler:
         govde += " " + SORU_KISISEL_VERI_IPUCU
     out = _metin_cevabi(baslik, govde)
     out["denetim"] = denetim_alani(
@@ -636,3 +676,19 @@ def kaynak_ozetleri(
         if parca:
             out.append(parca)
     return out[:12]
+
+
+def karantina_notlari(adimlar: Iterable[Any]) -> list[str]:
+    """Ajan adımlarındaki karantina metinlerinden cevaba eklenecek görünür notlar (tekrarsız)."""
+    out: list[str] = []
+    for adim in adimlar:
+        ozet = str(getattr(adim, "result_summary", "") or "").strip()
+        if not ozet.startswith(KARANTINA_ONEKI):
+            continue
+        govde = ozet[len(KARANTINA_ONEKI) :].strip()
+        if not govde:
+            continue
+        notu = govde if govde.endswith(KARANTINA_SONU) else f"{govde} {KARANTINA_SONU}"
+        if notu not in out:
+            out.append(notu)
+    return out

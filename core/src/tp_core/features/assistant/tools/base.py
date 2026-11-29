@@ -79,6 +79,9 @@ class AracBaglami:
     bitis: float | None = None
     sir_degerleri: tuple[str, ...] = ()
     durum: dict[str, Any] = field(default_factory=dict)
+    # Araç izin listesinin politika rolü (vars. `rol`). AP çağrısında (`tetik='ap'`) `ap_test`:
+    # izin listesi `ap_test` politikasından, veri süzgeci en dar portal rolüyle (`rol=viewer`).
+    politika_rolu: str | None = None
 
     def kalan_s(self) -> float:
         """Kalan süre (sn); sınırsızsa `inf`, dolduysa 0."""
