@@ -10,6 +10,7 @@ from pydantic import BaseModel, ValidationError
 
 from tp_core import __version__, db
 from tp_core.api import errors, registry
+from tp_core.api.bakim import BakimKipi
 from tp_core.api.csrf import OriginGuard, parse_origins
 from tp_core.api.kimlik_kipi import KimlikKipiBasligi
 from tp_core.api.routers import (
@@ -85,6 +86,8 @@ PLATFORM_ROUTERS = [
 def create_app() -> FastAPI:
     app = FastAPI(title="Testing Probe Core", version=__version__, lifespan=lifespan)
     errors.install(app)
+    # L1/G10: Home yok + LKG 24 saatten eski → "AI Probe bekleniyor" (giriş/yazma 503; okuma açık).
+    app.add_middleware(BakimKipi)
     # CSRF: başka kaynaktan (aynı sitedeki diğer yerel portlar dahil) gelen güvensiz istekler 403.
     app.add_middleware(OriginGuard, allowed_origins=_izinli_kaynaklar())
     # AI Probe kipinde her yanıta `X-TP-Kimlik` (portal kipi öğrenir); `local`'de başlık yok.

@@ -123,6 +123,10 @@ IZINLER: Final[dict[str, frozenset[str]]] = {
     "decision_table.approve": _r(PO),
     "case.oracle_check": _r(ANALYST, TESTER),
     "fault_run.manage": _r(ADMIN, ENGINEER),
+    # AP-ÜRÜNLEŞTİRME G7: TP ürün ayarlarını (yalnız `tp.*`) AI Probe'da kullanıcı adına yazma. Asıl
+    # yetki Home'dadır (`editable_by`, kullanıcının Home rolleri); bu izin yalnız TP'de kimin isteği
+    # başlatabileceğini daraltır. Ortak ayarlar TP'de hiçbir rolle yazılmaz (AI Probe'da).
+    "settings.manage": _r(ADMIN, ANALYST, ENGINEER),
     # okuma
     "dashboard.read": _HEPSI,
     "requirement.read": _IS_ROLLERI,

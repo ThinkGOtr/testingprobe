@@ -79,6 +79,13 @@ x-core-env: &core-env
   # Ortam ve demo kipi (specs/012-rol-yetki): prod + demo kipi birlikte verilirse çekirdek başlamaz.
   TP_ORTAM: ${TP_ORTAM:-dev}
   TP_DEMO_MODE: ${TP_DEMO_MODE:-0}
+  # AP-ÜRÜNLEŞTİRME G10: TP_ORTAM=prod iken CONFIG_SOURCE=env yalnız bu açık istisnayla (ci|replay|eval).
+  # DEPLOYMENT_TIER yalnız TP_ORTAM tanımsızken okunur. L1: Home yokken LKG en çok TP_LKG_MAX_S (vars.
+  # 86400); açılış betiği daha eski LKG'de TP_BAKIM_KIPI=home_bekleniyor yazar ("AI Probe bekleniyor").
+  TP_CONFIG_ENV_ISTISNA: ${TP_CONFIG_ENV_ISTISNA:-}
+  DEPLOYMENT_TIER: ${DEPLOYMENT_TIER:-}
+  TP_LKG_MAX_S: ${TP_LKG_MAX_S:-}
+  TP_BAKIM_KIPI: ${TP_BAKIM_KIPI:-}
   # YALNIZ yalıtılmış kabul yığını (014 dil kabulü): `yakinda` + eval kanıtlı tam hat çiftlerini
   # üretime açar (ör. web/python,android/python). Yerel forge + demo kipi + prod değil şart;
   # diller.yaml'ı değiştirmez (dil_kapisi.kabul_kipinde_acik_mi). Boş = kapalı.

@@ -37,6 +37,8 @@ export const ROTA_DESENLERI: readonly string[] = [
   "/demo",
   "/test-verisi",
   "/otomasyon",
+  // AP-ÜRÜNLEŞTİRME G7: Ayarlar (yalnız tp.*; ortak ayarlar salt okunur).
+  "/ayarlar",
 ];
 
 /** `/gereksinimler/:id` → `^/gereksinimler/[^/]+$` (parametre tek yol parçası). */

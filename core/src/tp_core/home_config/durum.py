@@ -159,6 +159,8 @@ class Durum:
     reddedilen: list[str] = field(default_factory=list)
     kaldirilan: list[str] = field(default_factory=list)
     geri_cekilen: list[str] = field(default_factory=list)
+    # Config'in Home'dan son doğrulandığı an (epoch sn; LKG ile açılışta LKG'nin `alindi`'si).
+    dogrulandi: float | None = None
 
 
 _YAPI = _Yapi()
@@ -352,6 +354,8 @@ def _varsayilani_yenile(servis: str) -> Durum:
         sonuc = yk.yukle()
         _DURUM.hata = sonuc.hata
         _DURUM.kaynak = sonuc.kaynak
+        if sonuc.dogrulandi is not None or sonuc.kaynak == "reddedildi":
+            _DURUM.dogrulandi = sonuc.dogrulandi
         if sonuc.kaynak == "reddedildi":
             _reddedildi(sonuc.geri_cekilen)
             _gorunumu_ayarla(_varsayilan_pid() or "", None)
@@ -860,11 +864,41 @@ def org_proje(pid: str | None = None) -> tuple[Mapping[str, Any], Mapping[str, A
     return None if cfg is None else (cfg.org, cfg.proje)
 
 
+# ------------------------------------------------------------------ L1: LKG 24 saat / bakım kipi
+
+
+def bakim_nedeni(simdi: float | None = None) -> str | None:
+    """Bakım kipi "AI Probe bekleniyor" (AP-ÜRÜNLEŞTİRME L1, G10): giriş ve yazma kapalı, okuma ve
+    sağlık açık. Yalnız `CONFIG_SOURCE=home`. Neden kodu ya da `None`:
+
+    - `lkg_suresi_doldu`: Home'a ulaşılamıyor ve kullanılan LKG `TP_LKG_MAX_S`'den (24 sa) eski
+      (çalışma anında Home'un uzun kesintisi dahil; yaşı bilinmeyen LKG eski sayılır).
+    - `home_bekleniyor`: açılış betiği LKG'yi üst sınırdan eski bulup `TP_BAKIM_KIPI` yazdı ve bu
+      süreç açıldığından beri Home'dan hiç taze config alınmadı.
+    Home yeniden yanıt verince (`kaynak=home`) kip kendiliğinden kalkar."""
+    if y.kaynak() != "home":
+        return None
+    d = _DURUM
+    if d.kaynak == "home":
+        return None
+    if d.kaynak == "lkg" and d.cfg is not None:
+        if d.dogrulandi is None:
+            return "lkg_suresi_doldu"
+        yas = (time.time() if simdi is None else simdi) - d.dogrulandi
+        if yas > y.lkg_ust_sinir_s():
+            return "lkg_suresi_doldu"
+    if y.ayar(os.environ, y.BAKIM_ENV) == y.BAKIM_HOME_BEKLENIYOR and d.son_basari is None:
+        return "home_bekleniyor"
+    return None
+
+
 def ozet() -> dict[str, Any]:
     """Durum özeti (değer yok, yalnız ad ve zaman)."""
     d = _DURUM
     cfg = d.cfg
     return {
+        "bakim": bakim_nedeni(),
+        "dogrulandi": d.dogrulandi,
         "kaynak": y.kaynak() if y.kaynak() == "env" else d.kaynak,
         "proje": (cfg.proje.get("pid") if cfg else None),
         "etag": cfg.etag if cfg else None,

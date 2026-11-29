@@ -279,7 +279,8 @@ class _OrtamAyari(BaseSettings):
 
 
 def baslangic_denetimi(ayar: Settings | None = None) -> None:
-    """core-api ve core-worker açılışında koşar: üretimde demo kipi açık olamaz."""
+    """core-api ve core-worker açılışında koşar: üretimde demo kipi açık olamaz; üretimde
+    `CONFIG_SOURCE=env` (açık istisna yoksa) olamaz (AP-ÜRÜNLEŞTİRME G10)."""
     bayrak: Settings | _OrtamAyari
     if ayar is not None:
         bayrak = ayar
@@ -294,6 +295,11 @@ def baslangic_denetimi(ayar: Settings | None = None) -> None:
             "sıfırlama) üretim ortamında çalıştırılmaz. TP_DEMO_MODE=0 yapın ya da TP_ORTAM'ı "
             "düzeltin."
         )
+    from tp_core.home_config import yukleyici as home_yukleyici
+
+    ret = home_yukleyici.env_kipi_reddi()
+    if ret is not None:
+        raise RuntimeError(ret)
 
 
 class _AyarOnbellegi:
