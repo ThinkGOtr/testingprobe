@@ -180,6 +180,9 @@ const OLAY_ETIKETI: Record<string, string> = {
   "agent_probe.pid_uyusmazligi": "Agent Probe proje kimliği uyuşmazlığı (çağrı yapılmadı)",
   "guard.karar": "İçerik güvenlik kontrolü kararı",
   "guard.kapi_acildi": "Dış yazım kapısı yönetici tarafından açıldı",
+  "guard.inceleme_istegi": "Güvenlik kontrolü için inceleme istendi",
+  "guard.inceleme_sonucu": "Güvenlik kontrolü incelemesi sonuçlandı",
+  "guard.yeniden_kontrol": "Güvenlik kontrolü yeniden başlatıldı",
   // Kod üretimi
   "codegen.requested": "Kod üretimi istendi",
   "codegen.otomatik_hata": "Otomatik kod üretimi başarısız",
