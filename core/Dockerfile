@@ -32,6 +32,11 @@ RUN uv sync --frozen --no-dev --no-editable \
 # /github-artifacts: `tp_gh_artifacts` (GitHub koşu artefaktlarının yerel kopyası; core-worker rw,
 # core-api ro).
 
+# Dağıtım sürümü etiketi (v4.1 §4A.5): imaja build argümanıyla basılır; TP bunu `GET /api/surum`
+# ve Agent Probe etkileşim kaydının `deployment_version.label`'ı olarak yayınlar.
+ARG TP_BUILD_LABEL=dev
+ENV TP_BUILD_LABEL=${TP_BUILD_LABEL}
+
 USER 10001
 EXPOSE 8000
 CMD ["uvicorn", "tp_core.api.main:app", "--host", "0.0.0.0", "--port", "8000"]

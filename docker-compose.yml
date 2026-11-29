@@ -246,6 +246,9 @@ services:
     <<: *core-image
     build:
       context: ./core
+      # Dağıtım sürümü etiketi (AP etkileşim kaydı `deployment_version.label`, `GET /api/surum`).
+      args:
+        TP_BUILD_LABEL: ${TP_BUILD_LABEL:-dev}
     pull_policy: build
     command: ["alembic", "upgrade", "head"]
     environment:

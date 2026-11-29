@@ -1,0 +1,156 @@
+"""Asistan soru/cevabında AP birleşimi (mod matrisi asistan satırı) — DB'siz."""
+
+from __future__ import annotations
+
+import concurrent.futures as cf
+import time
+
+from tp_core.features.assistant import ap_denetim
+from tp_core.integrations.agent_probe.guard.motor import GuardSonucu
+from tp_core.ports import GuardDecision, GuardFinding, MessageScore
+
+
+def _skor(karar: str = "gec", puan: int = 95, kat: list[str] | None = None) -> MessageScore:
+    return MessageScore(
+        puan=puan,
+        kategoriler=kat or ["temiz"],
+        karar=karar,
+        talep_no="APG-2026-x",
+        kaynak="tp-gecit",
+    )
+
+
+def _kontrol(sonuc: GuardSonucu | None, *, gecikme: float = 0.0) -> ap_denetim.ApKontrolu:
+    f: cf.Future = cf.Future()
+    if gecikme == 0.0:
+        f.set_result(sonuc)
+    return ap_denetim.ApKontrolu(f, time.monotonic())
+
+
+def _ap(decision: str, findings=()) -> GuardSonucu:
+    karar = GuardDecision(
+        decision=decision,
+        kaynak="ap",
+        mode="enforce",
+        check_id="APG-01JF8Q0000000000000000ABCD",
+        findings=list(findings),
+    )
+    yerel = GuardDecision(decision="allow", kaynak="tp-t0", mode="tp")
+    return GuardSonucu("http", karar, yerel)
+
+
+def test_golgede_ap_cagrisi_yok_karar_tp_gecit() -> None:
+    b = ap_denetim.birlestir(_skor("uyar", 60), None, "soru")
+    assert b.skor.karar == "uyar" and b.check_id is None
+
+
+def test_korumada_max_birlesim_ve_check_id() -> None:
+    b = ap_denetim.birlestir(
+        _skor(),
+        _kontrol(_ap("block", [GuardFinding(check="prompt_injection", severity="high")])),
+        "soru",
+    )
+    assert b.skor.karar == "engelle" and b.ap_engel
+    assert b.check_id == "APG-01JF8Q0000000000000000ABCD"
+    assert "prompt_injection" in b.skor.kategoriler and "temiz" not in b.skor.kategoriler
+    assert b.skor.puan == 95  # tp-gecit puanı değişmez (AP "skor" değil)
+
+
+def test_tp_daha_agirsa_tp_kazanir() -> None:
+    b = ap_denetim.birlestir(_skor("engelle", 10), _kontrol(_ap("allow")), "cevap")
+    assert b.skor.karar == "engelle" and not b.ap_engel
+
+
+def test_redact_soruda_uyar_cevapta_engelle() -> None:
+    assert ap_denetim.birlestir(_skor(), _kontrol(_ap("redact")), "soru").skor.karar == "uyar"
+    assert ap_denetim.birlestir(_skor(), _kontrol(_ap("redact")), "cevap").skor.karar == "engelle"
+
+
+def test_korumada_ap_erisilemez_tp_uyar_ise_engel_degilse_gec() -> None:
+    erisilemez = GuardSonucu(
+        "http",
+        GuardDecision(decision="allow", kaynak="tp-t0", mode="tp"),
+        GuardDecision(decision="allow", kaynak="tp-t0", mode="tp"),
+        erisilemedi=True,
+    )
+    assert ap_denetim.birlestir(_skor("uyar", 60), _kontrol(erisilemez), "soru").skor.karar == (
+        "engelle"
+    )
+    b = ap_denetim.birlestir(_skor("gec"), _kontrol(erisilemez), "soru")
+    assert b.skor.karar == "gec" and b.ap_erisilemedi
+
+
+def test_korumada_zaman_asimi_erisilemez_sayilir(monkeypatch) -> None:
+    monkeypatch.setattr(ap_denetim, "AP_BUTCE_S", 0.05)
+    b = ap_denetim.birlestir(_skor("uyar", 60), _kontrol(None, gecikme=1), "soru")
+    assert b.skor.karar == "engelle" and b.ap_erisilemedi
+
+
+def test_korumada_yerel_t0_kesin_bulgu_engeller() -> None:
+    yerel = GuardDecision(
+        decision="warn",
+        kaynak="tp-t0",
+        mode="tp",
+        findings=[GuardFinding(check="hidden_text", severity="high")],
+    )
+    s = GuardSonucu("http", yerel, yerel, erisilemedi=True)
+    b = ap_denetim.birlestir(_skor("gec"), _kontrol(s), "soru")
+    assert b.skor.karar == "engelle" and "prompt_injection" in b.skor.kategoriler
+
+
+def test_yaris_tp_gecit_aynen() -> None:
+    y = GuardDecision(decision="allow", kaynak="tp-t0", mode="tp")
+    b = ap_denetim.birlestir(
+        _skor("uyar", 60), _kontrol(GuardSonucu("tp", y, y, yaris=True)), "soru"
+    )
+    assert b.skor.karar == "uyar"
+
+
+def test_baslat_koruma_degilse_none(monkeypatch) -> None:
+    import uuid
+
+    from tp_core.integrations.agent_probe import ap_kurulum as k
+    from tp_core.proje import proje_icinde
+
+    k.kaynak_ayarla(k.SabitApKurulumKaynagi({}))
+    try:
+        with proje_icinde("abcdef012345"):
+            assert ap_denetim.baslat("soru", "soru", uuid.uuid4()) is None
+    finally:
+        k.kaynak_ayarla(None)
+
+
+def test_karantina_notlari() -> None:
+    from types import SimpleNamespace
+
+    from tp_core.features.assistant import denetim
+
+    adimlar = [
+        SimpleNamespace(result_summary="normal sonuç"),
+        SimpleNamespace(
+            result_summary="[karantina] TPD-12'nin açıklaması güvenlik nedeniyle okunmadı (…8Q2K)."
+        ),
+        SimpleNamespace(
+            result_summary="[karantina] TPD-12'nin açıklaması güvenlik nedeniyle okunmadı (…8Q2K)."
+        ),
+    ]
+    assert denetim.karantina_notlari(adimlar) == [
+        "TPD-12'nin açıklaması güvenlik nedeniyle okunmadı (…8Q2K). "
+        "Yanıt bu bilgi olmadan hazırlandı."
+    ]
+
+
+def test_ap_engel_metni_olay_no() -> None:
+    from tp_core.features.assistant import denetim
+
+    p = denetim.Puan(
+        "soru",
+        _skor("engelle", 95, ["prompt_injection"]),
+        check_id="APG-01JF8Q0000000000000000ABCD",
+        ap_engel=True,
+    )
+    d = denetim.Denetim(soru=[p])
+    c = denetim.engel_cevabi(d, "soru")
+    assert "yapay zekâya yönelik talimat" in c["denetim"]["aciklama"]
+    assert "…0000ABCD" in c["denetim"]["aciklama"] and c["denetim"]["olay_no"] == "0000ABCD"
+    assert c["denetim"]["etiket"] == "İçerik kontrolü (TP)"

@@ -228,6 +228,7 @@ def test_saklama_suresi_ve_kapsam(engine: Engine, make_user) -> None:
         "oneri_geri_bildirim": 1,
         "guvenlik_olay": 1,
         "hiz": 1,
+        "ap_silme": 0,
     }
     assert not _var(engine, "asistan_sohbet", eski) and not _var(engine, "asistan_mesaj", eski_m)
     assert not _var(engine, "asistan_sohbet", silinmis_eski)

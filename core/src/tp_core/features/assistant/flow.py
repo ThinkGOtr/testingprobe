@@ -117,6 +117,12 @@ KAPALI_DURUM_CIPI: Final = "{anahtar} neden bekliyor?"
 KAPALI_DURUM_GENEL: Final = "<Jira anahtarı> neden bekliyor?"
 ONERI_KAPALI_METNI: Final = "Ek öneri için canlı model gerekir; kural önerileri yukarıda."
 
+# AP'nin asistanı çağırdığı mesajlar (`tetik='ap'`; v4.1 §5.4a): sabit `ap_test` rolü, AP bütçe
+# kovası (`ai_call.ek.tetik='ap'`), etkileşim kaydı gönderilmez (synthetic; AP zaten biliyor).
+AP_TETIK: Final = "ap"
+# AP çağrısında araçların veri süzgeci için portal rolü (en dar).
+AP_VERI_ROLU: Final = "viewer"
+
 SessionFactory = Callable[[], Session]
 GatewayFactory = Callable[..., Any]
 """`gateway_factory(budget=AsistanBudget) -> Gateway` (testler ve eval sahte sağlayıcılı geçit)."""
@@ -188,7 +194,11 @@ def _mesaj_oku(conn: Connection, mesaj_id: uuid.UUID) -> Mesaj:
         .mappings()
         .one()
     )
-    return Mesaj(**{k: r[k] for k in Mesaj.__dataclass_fields__})
+    alanlar = {k: r[k] for k in Mesaj.__dataclass_fields__}
+    if alanlar["tetik"] == AP_TETIK:
+        # S12: AP çağrısı sahibin (gizli sistem hesabı) rolünü değil sabit `ap_test` rolünü taşır.
+        alanlar["rol"] = rol_politikasi.AP_TEST_ROLU
+    return Mesaj(**alanlar)
 
 
 def _musteri_verisi(conn: Connection) -> bool:
@@ -208,6 +218,11 @@ def _adim(conn: Connection, m: Mesaj, kod: str) -> None:
 
 
 def _cevaplandi(conn: Connection, m: Mesaj, durum: str, *, derin_bekliyor: bool = False) -> None:
+    if durum == "done" and m.tetik != AP_TETIK:
+        # Etkileşim kaydı (v4.1 §4A.5): mesajı yazan işlemle aynı bağlantıda outbox'a REFERANS.
+        from tp_core.features.assistant import etkilesim
+
+        etkilesim.outbox_yaz(conn, m.id)
     publish_tx(
         conn,
         EV_ANSWERED,
@@ -296,7 +311,8 @@ def _baglam_metni(baglam: Any, alan: str) -> str | None:
 def _principal(m: Mesaj) -> Any:
     from tp_core.workflow.service import Principal
 
-    return Principal(m.kullanici_id, m.kullanici_adi, m.rol)
+    rol = AP_VERI_ROLU if m.tetik == AP_TETIK else m.rol
+    return Principal(m.kullanici_id, m.kullanici_adi, rol)
 
 
 # ------------------------------------------------------------------ ilk kullanıcı mesajı
@@ -829,7 +845,8 @@ def model_cevabini_yaz(
     Sızıntı cevabında None (rozet modeli göstermez)."""
     if model:
         cevap = {**cevap, "model": model}
-    tetik = otomatik_tetik(m, cevap, sinyaller)
+    # AP çağrısında derin yükseltme kapalı (§5.4a, `AP_BUDGET.deep_default=False`).
+    tetik = None if m.tetik == AP_TETIK else otomatik_tetik(m, cevap, sinyaller)
     kok: uuid.UUID | None = None
     kalan: asistan_budget.Kalanlar | None = None
     if tetik:
@@ -1159,7 +1176,15 @@ def cevapla(
 
         bitis = saat() + CANLI_SURE_S
         oturum = mesaj_oturumu(masker)
-        ab = arac_baglami(m.kullanici_id, m.rol, oturum, db=session_factory, bitis=bitis)
+        ap_cagrisi = m.tetik == AP_TETIK
+        ab = arac_baglami(
+            m.kullanici_id,
+            AP_VERI_ROLU if ap_cagrisi else m.rol,
+            oturum,
+            db=session_factory,
+            bitis=bitis,
+            politika_rolu=m.rol if ap_cagrisi else None,
+        )
         jira = _jira_adresleri()
         # Öneri sohbetinde sözlük/şablon yalnız öneri bağlamı gerçekten kurulabiliyorsa atlanır:
         # bayrak (`TP_ASISTAN_ONERI`) kapandıysa ya da kural artık geçersizse bağlam None olur
@@ -1224,7 +1249,11 @@ def cevapla(
             gecmis = sohbet_gecmisi(s.connection(), m)
             s.rollback()
         kural_onerileri = _kural_onerileri(session_factory, m) if m.kip == "oneri" else None
-        butce = asistan_budget.AsistanBudget(engine, kullanici_id=m.kullanici_id, kok_id=kok)
+        butce = (
+            asistan_budget.ApBudget(engine, kok_id=kok)
+            if ap_cagrisi
+            else asistan_budget.AsistanBudget(engine, kullanici_id=m.kullanici_id, kok_id=kok)
+        )
         gw = (gateway_factory or varsayilan_gecit_fabrikasi(engine))(budget=butce)
 
         # (5a) Denetim: soru asistan modeline gitmeden (derinde üst mesajın puanı kullanılır).
@@ -1242,7 +1271,12 @@ def cevapla(
             else:
                 try:
                     p = asistan_denetim.port_puani(
-                        m.icerik or "", "soru", mesaj_id=m.id, kullanici_id=m.kullanici_id, gw=gw
+                        m.icerik or "",
+                        "soru",
+                        mesaj_id=m.id,
+                        kullanici_id=m.kullanici_id,
+                        gw=gw,
+                        tetik=m.tetik,
                     )
                 except asistan_denetim.DenetimCalismiyor as exc:
                     return _denetim_calismiyor(session_factory, m, d, "soru", str(exc), engine, gw)
@@ -1303,7 +1337,12 @@ def cevapla(
                 call_id=cid,
                 tool_channel="asistan",
                 caller_user_id=m.kullanici_id,
-                ek={"kanal": "asistan", "kullanici_id": str(m.kullanici_id), "mesaj_id": str(m.id)},
+                ek={
+                    "kanal": "asistan",
+                    "kullanici_id": str(m.kullanici_id),
+                    "mesaj_id": str(m.id),
+                    **({"tetik": AP_TETIK} if ap_cagrisi else {}),
+                },
                 masking_session=oturum,
                 bitis=bitis,
                 should_stop=mesaj_durumu.durdurma_kontrolu(engine, m.id),
@@ -1342,6 +1381,10 @@ def cevapla(
                 rules_dir=rules_dir,
             )
             cevap = sonislem.isle(sonuc.output, sb)
+            # Karantinaya alınan araç sonucu (AP Guard kancası) cevapta görünür not olur.
+            karantina = asistan_denetim.karantina_notlari(sonuc.steps)
+            if karantina:
+                cevap = {**cevap, "notlar": [*(cevap.get("notlar") or []), *karantina]}
             # Kanarya / istem sızıntısı (specs/013 §6.3): cevabın bütün dizgeleri taranır; cevap
             # değişir, ciddi olay kök soruya yazılır (sızan cevabın kimliği ayrıntıda). Girdide
             # ya da araç sonucunda zaten geçen yabancı kanarya/iz alıntıdır, sızıntı değildir.
@@ -1395,6 +1438,7 @@ def cevapla(
                     gw=gw,
                     soru=m.icerik,
                     kaynak_ozetleri=asistan_denetim.kaynak_ozetleri(cevap, kanitlar),
+                    tetik=m.tetik,
                 )
             except asistan_denetim.DenetimCalismiyor as exc:
                 return _denetim_calismiyor(

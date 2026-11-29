@@ -33,3 +33,17 @@ def kurucu_kaydet(tur: str) -> Callable[[Kurucu], Kurucu]:
         return fn
 
     return kaydet
+
+
+# Kurucuyu kayıt eden modüller (içe aktarınca `kurucu_kaydet` çalışır).
+_KURUCU_MODULLERI: tuple[str, ...] = ("tp_core.features.assistant.etkilesim",)
+
+
+def kurucu(tur: str) -> Kurucu | None:
+    """`tur` için kurucu (kayıt modüllerini gerekirse yükler)."""
+    if tur not in KURUCULAR:
+        import importlib
+
+        for ad in _KURUCU_MODULLERI:
+            importlib.import_module(ad)
+    return KURUCULAR.get(tur)
