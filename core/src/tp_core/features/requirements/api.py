@@ -97,7 +97,7 @@ def _is(started: flow.Started | flow.Finalized | None, mesaj: str | None = None)
 
 @router.get("/requirements")
 def list_requirements(session: DbSession, _u: Okur) -> list[dict[str, Any]]:
-    return serialize.list_requirements(session)
+    return serialize.list_requirements(session, _u.rol)
 
 
 @router.post("/requirements/sync")
@@ -134,7 +134,7 @@ def free_text(body: SerbestMetin, session: DbSession, user: IceAktarir) -> dict[
 
 @router.get("/requirements/{req_id}")
 def detail(req_id: uuid.UUID, session: DbSession, _u: Okur) -> dict[str, Any]:
-    return serialize.requirement_detail(session, _req(session, req_id))
+    return serialize.requirement_detail(session, _req(session, req_id), _u.rol)
 
 
 @router.post("/requirements/{req_id}/review", status_code=202)
@@ -332,3 +332,34 @@ def bug_draft(draft_id: uuid.UUID, session: DbSession, user: BugOkur) -> dict[st
         raise HTTPException(404, "Bug taslağı bulunamadı")
 
     return bugs_serialize.bug_draft_view(session, b)
+
+
+class GuardKapiAc(BaseModel):
+    eylem: Literal["case_yayini", "bug_yayini", "codegen_pr", "codegen_merge", "po_yorumu"]
+    nesne: Annotated[str, Field(min_length=3, max_length=128, pattern=r"^[a-z_]+:[0-9a-f-]{36}$")]
+    gerekce: Annotated[str, Field(min_length=10, max_length=1000)]
+
+
+@router.post("/guard/kapi-ac", status_code=204)
+def guard_kapi_ac(body: GuardKapiAc, session: DbSession, user: Okur) -> Response:
+    """AP Guard dış yazım kapısını tek iş için açar (v4.1 §5.4; yalnız TP `admin` — owner).
+
+    İstisna DEĞİLDİR (istisna yalnız AP'de verilir): yalnız bu `(eylem, nesne)` için kapı
+    sorgusu açılışı görür; açılış gerekçesiyle append-only denetim zincirine yazılır."""
+    from tp_core.integrations.agent_probe.guard import kapi
+    from tp_core.proje import mevcut_pid
+
+    if user.rol != "admin":
+        raise KodluHata(403, "yetkisiz", "Kapıyı yalnız yönetici (admin) açabilir")
+    try:
+        kapi.kapiyi_ac(
+            session.connection(),
+            mevcut_pid(),
+            eylem=body.eylem,
+            nesne=body.nesne,
+            aktor=user.kullanici_adi,
+            gerekce=body.gerekce,
+        )
+    except ValueError as exc:
+        raise KodluHata(422, "gecersiz", str(exc)) from exc
+    return Response(status_code=204)
