@@ -1,5 +1,7 @@
 import { BaskaProjedeKayit } from "../components/BaskaProjedeKayit";
 import { OtomatikAkisRozeti } from "../components/OtomatikAkisRozeti";
+import { GuardDurumu, GuardRozeti } from "../components/GuardDurumu";
+import { GUARD_SIRADAKI } from "../lib/guard";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api/client";
@@ -203,6 +205,14 @@ export function GereksinimDetay() {
   );
 
   const siradaki = gereksinimSiradakiAdim(g, { uretimHatasi, ajanBagli });
+  // AP Guard (v4.1 §5.4): "Güvenlik kontrolünde durdu" portalda türetilen sanal durumdur.
+  const guardDurdu = g.guard?.durum === "durdu";
+  const guardGorunur =
+    !!g.guard &&
+    (g.guard.durum === "durdu" ||
+      g.guard.durum === "denetlenmedi" ||
+      g.guard.durum === "bekleniyor" ||
+      (g.guard.gozlem_olay_sayisi != null && (rol === "admin" || rol === "auditor")));
   // Kimi bekliyoruz (core `siradaki`, yoksa aynı tablo portalda: `siradakiAdim`).
   // Başarısız case üretimini Test Uzmanı yeniden dener (core `failed` → Analist yalnız denetim hatasında doğru).
   const siradakiRol = uretimHatasi ? { rol: "tester" as const, rol_etiketi: ROL_ETIKETLERI.tester } : siradakiAdim(g);
@@ -555,6 +565,7 @@ export function GereksinimDetay() {
           rozetler={
             <>
               <Cip ton={d.ton}>{d.etiket}</Cip>
+              <GuardRozeti guard={g.guard} />
               <OtomatikAkisRozeti akis={g.otomatik_akis} />
             </>
           }
@@ -566,6 +577,18 @@ export function GereksinimDetay() {
             </>
           }
           siradaki={
+            guardDurdu ? (
+              // v4.1 §5.4: engel durumdan bağımsızdır; sıradaki adım guard kaydından türetilir (DB durumu yok).
+              <span data-testid="guard-siradaki">
+                {g.guard?.sonraki_adim?.etiket ?? GUARD_SIRADAKI.etiket}{" "}
+                <span className="soluk" data-testid="siradaki-rol">
+                  {siradakiBekleyen(
+                    (g.guard?.sonraki_adim?.rol ?? GUARD_SIRADAKI.rol) as NonNullable<Detay["siradaki"]>["rol"],
+                    ROL_ETIKETLERI[(g.guard?.sonraki_adim?.rol ?? GUARD_SIRADAKI.rol) as keyof typeof ROL_ETIKETLERI] ?? "Analist",
+                  )}
+                </span>
+              </span>
+            ) : (
             <>
               {siradaki.metin}{" "}
               {siradakiRol.rol && (
@@ -577,6 +600,7 @@ export function GereksinimDetay() {
                 {GEREKSINIM_SEKME_ADI[siradaki.sekme]} →
               </Link>
             </>
+            )
           }
           // YD-05: kimi beklediğimiz yalnız Sıradaki adım satırında (rol + kişiler, tek ad); eylem alanında yalnız düğmeler.
           rolNotlari={false}
@@ -662,8 +686,9 @@ export function GereksinimDetay() {
       }
       serit={<AkisAdimlari kompakt adim={guncelAdim(g, kanit.veri ?? null, akisAdimi(g.durum, g.adim ?? hataAdimi(g.son_hata?.job_tur)))} kaynak={g.kaynak} />}
       ust={
-        (inceleme.hata || uretim.hata || (yenidenOnay && reviewAsamasi && caseUretilebilir) || (uretimFormu && caseUretilebilir) || g.son_hata || g.uyarilar.length > 0) && (
+        (guardGorunur || inceleme.hata || uretim.hata || (yenidenOnay && reviewAsamasi && caseUretilebilir) || (uretimFormu && caseUretilebilir) || g.son_hata || g.uyarilar.length > 0) && (
           <>
+          <GuardDurumu requirementId={g.id} guard={g.guard} jiraUrl={g.jira_url} degisti={tumunuYenile} />
           {inceleme.hata && <HataKutusu hata={inceleme.hata} kaynak={inceleme.hataNesnesi} />}
           {uretim.hata && <HataKutusu hata={uretim.hata} kaynak={uretim.hataNesnesi} />}
           {yenidenOnay && reviewAsamasi && caseUretilebilir && (

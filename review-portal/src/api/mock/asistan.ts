@@ -13,6 +13,7 @@ import type {
   AsistanMesaji,
   AsistanOnerisi,
   CevapKaynagiOgesi,
+  EtkilesimSkoru,
   GuvenGosterimi,
   Sohbet,
 } from "../asistan";
@@ -47,6 +48,10 @@ export interface AsistanMockAyar {
    * bu pencerede yeni soru 409 "Durdurulan cevap kapanıyor" alır (core `_bekleyen_var`). 0: yok.
    */
   kapanmaMs: number;
+  /** v4.1 §8.3a: projede Agent Probe kurulu (panel bilgilendirme notu). */
+  apKurulu: boolean;
+  /** v4.1 §4A.5: biten cevaplara yazılan Agent Probe etkileşim skoru (null: AP yok). */
+  etkilesimSkoru: EtkilesimSkoru | null;
 }
 
 function ilkAyar(): AsistanMockAyar {
@@ -63,6 +68,8 @@ function ilkAyar(): AsistanMockAyar {
     statusYok: false,
     butceDusuk: false,
     kapanmaMs: testModu ? 0 : 3000,
+    apKurulu: false,
+    etkilesimSkoru: null,
   };
 }
 
@@ -245,6 +252,7 @@ function durum(k: Kullanici): AsistanDurumu {
     paket_commit: "ornek-veri",
     kalan_soru: kalan,
     model_hazir: asistanMockAyar.etkin && asistanMockAyar.mod === "live",
+    ap_kurulu: asistanMockAyar.apKurulu,
   };
 }
 
@@ -469,6 +477,7 @@ function adimBitir(id: string): boolean {
   m.adim_kodu = null;
   m.tamamlanma = simdi();
   m.sure_ms = 1800;
+  if (asistanMockAyar.etkilesimSkoru) m.etkilesim_skoru = { ...asistanMockAyar.etkilesimSkoru };
   m.maliyet_usd = kaynak === "model" ? (amac === "assistant_deep" ? 0.089 : 0.0045) : null;
   // Otomatik yükseltme (§6.2): Haiku "Emin değil" → ayrı çocuk mesaj, tetik=otomatik.
   const s = sohbetler.find((x) => x.id === m.sohbet_id)!;

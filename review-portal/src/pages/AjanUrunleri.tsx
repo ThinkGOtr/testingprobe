@@ -6,7 +6,7 @@ import type { AjanUrunu } from "../api/types";
 import { BosDurum, Cip, HataKutusu, Kart, SayfaBasligi, SonrakiAdim, Yukleniyor } from "../components/ui";
 import { useVeri } from "../hooks";
 import { TabloSarici } from "../components/tasarim";
-import { SIMULASYON_ACIKLAMASI } from "../lib/ajanProbe";
+import { GENISLETILEBILIR_ACIKLAMASI, GENISLETILEBILIR_BASLIK, SIMULASYON_ACIKLAMASI, genisletilebilirMi } from "../lib/ajanProbe";
 
 export function AjanUrunleri() {
   const v = useVeri(() => api.ajanUrunleri(), []);
@@ -21,7 +21,7 @@ export function AjanUrunleri() {
               Test edilen ürün bir AI ajanıysa test Agent Probe'da koşar; Testing Probe sonuçlara göre süreci sürdürür.
             </span>
             {/* Simülasyon açıklaması sayfada yalnız burada (rozetin yanında) yazılır. */}
-            {(v.veri?.simulasyon ?? true) && (
+            {(v.veri?.simulasyon ?? true) && !genisletilebilirMi(v.veri) && (
               <span className="satir-ogeler">
                 <Cip ton="uyari">Simülasyon</Cip>
                 <span className="soluk kucuk" data-testid="simulasyon-aciklamasi">
@@ -36,6 +36,12 @@ export function AjanUrunleri() {
         <Yukleniyor />
       ) : v.hata && !v.veri ? (
         <HataKutusu hata={v.hata} kaynak={v.hataNesnesi} yenile={() => void v.yenile()} />
+      ) : genisletilebilirMi(v.veri) ? (
+        <Kart baslik="Ürünler">
+          <div data-testid="ap-genisletilebilir">
+            <BosDurum baslik={GENISLETILEBILIR_BASLIK}>{GENISLETILEBILIR_ACIKLAMASI}</BosDurum>
+          </div>
+        </Kart>
       ) : (
         <Kart baslik={`Ürünler (${urunler.length})`}>
           {urunler.length === 0 ? (

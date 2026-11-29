@@ -83,6 +83,7 @@ import { asistanMockSifirla, asistanRotalari } from "./asistan";
 import { modelUretimiBaslat, onayliModel, tasarimModeliRotalari, type ModelBaglami } from "./tasarimModeli";
 import { derinlestirmeRotalari, PLATFORM_REPLAY_MISS, platformGoldenAdi, platformGoldeni, uretimGovdesiniDogrula } from "./derinlestirme";
 import { AJAN_URUNU_CASE_YOK, ajanMockSifirla, ajanProbeRotalari, ajanUrunuBagli } from "./ajanProbe";
+import { guardGorunumu, guardMockSifirla, guardRotalari } from "./guard";
 import { KISITLI_CASE_ROLLERI, normalizeRol, rolIzinleri, type Izin } from "../../lib/yetki";
 import { bilinmeyenAtiflar, caseVerisi, otomasyonMockSifirla, otomasyonRotalari, otomatikKodAcik } from "./otomasyon";
 import { oneriKuleOlcumu, oneriMockSifirla, oneriRotalari } from "./oneri";
@@ -231,6 +232,7 @@ export function mockSifirla(): void {
   asistanMockSifirla();
   kurulumPrSifirla();
   ajanMockSifirla();
+  guardMockSifirla();
   oneriMockSifirla();
   kuleMockSifirla();
   otomasyonMockSifirla();
@@ -2730,6 +2732,8 @@ const ROTALAR: Rota[] = [
   ...oneriRotalari(girisGerekli, () => veri),
   // Agent Probe ajan ürünleri ve testleri (011 F6; simülasyon): api/mock/ajanProbe.ts.
   ...ajanProbeRotalari(izinGerekli, (id) => veri.gereksinimler.find((g) => g.id === id)),
+  // AP Guard gereksinim kararı (v4.1 §5.4): api/mock/guard.ts.
+  ...guardRotalari(izinGerekli),
   // 012/Ş8 ekilmiş hata koşusu (ANALIZ §4.6): api/mock/kule.ts.
   ...kuleRotalari(girisGerekli, izinGerekli),
   // TP UX IA-01/05/16: İşlerim, kayıt yeri ve insan sınıflandırması (api/mock/islerim.ts).
@@ -2760,7 +2764,8 @@ const ROTALAR: Rota[] = [
       return veri.gereksinimler.map((g) => {
         sayaclariGuncelle(g);
         const { on_inceleme: _o, kontrol_turu: _k, kontrol_turu_ust_sinir: _u, jira_url: _j, uyarilar: _w, ...ozet } = g;
-        return ozet;
+        const guard = guardGorunumu(g.id, mockOturumu());
+        return guard ? { ...ozet, guard } : ozet;
       });
     },
   ],
@@ -2787,6 +2792,7 @@ const ROTALAR: Rota[] = [
         ...g,
         elenen_bulgu: veri.bulgular.filter((b) => b.requirement_id === g.id && b.durum === "discarded").length,
         manuel_baz: manuelBaz(g.id),
+        guard: guardGorunumu(g.id, mockOturumu()),
       };
     },
   ],
