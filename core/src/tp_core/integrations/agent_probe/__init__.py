@@ -14,7 +14,7 @@ Yöntemler ayrı modüllerdedir ve ayrı şeritlerce yazılır:
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Literal
 from uuid import UUID
 
@@ -24,6 +24,10 @@ from tp_core.ports import (
     AgentTestTicket,
     CaseSetAuditRequest,
     CaseSetAuditResult,
+    GuardDecision,
+    GuardEvent,
+    GuardMirrorResult,
+    GuardRequest,
     MessageScore,
 )
 
@@ -36,6 +40,17 @@ class TpAgentProbe:
     """Varsayılan (``tp``): denetim ve puan Testing Probe geçidinde, ajan testleri simülatörde."""
 
     name = "tp"
+
+    def guard_check(self, istek: GuardRequest) -> GuardDecision:
+        """Kip çözümü projeye göre (`tp`: Temel paket yerel T0a; `http`: AP; REPLAY'de `sim`)."""
+        from tp_core.integrations.agent_probe.guard import motor
+
+        return motor.guard_check(istek).karar
+
+    def guard_mirror(self, olaylar: Sequence[GuardEvent]) -> GuardMirrorResult:
+        from tp_core.integrations.agent_probe.guard import motor
+
+        return motor.guard_mirror(olaylar)
 
     def audit_case_set(self, istek: CaseSetAuditRequest) -> CaseSetAuditResult:
         from tp_core.integrations.agent_probe import denetim

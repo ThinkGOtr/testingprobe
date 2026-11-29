@@ -1,0 +1,641 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.aiprobe.antreklabs.com/tp-ap-assistant-v1.schema.json",
+  "title": "tp-ap-assistant-v1",
+  "description": "AP → TP Asistanı çağırma sözleşmesi (§5.4a): TP'de AP SA'sına açılan iş tabanlı uç (202 + iş takibi), sabit ap_test rolü, AP bütçe kovası. Tek kaynak budur; OpenAPI (tp-ap-assistant-v1.openapi.yaml) buradaki $defs'e başvurur. Kurallar: docs/contracts/tp-ap-assistant-v1.md.",
+  "$comment": "Ortak $defs aynı ada sahip her sözleşme dosyasında birebir aynıdır; packages/ap-contracts-py/tests/test_schemas.py bunu denetler.",
+  "$defs": {
+    "SchemaVersion": {
+      "description": "Sözleşme sürümü. Ana sürüm yolda (/v1), küçük sürüm burada.",
+      "type": "string",
+      "pattern": "^1\\.[0-9]{1,3}$"
+    },
+    "ProjectId": {
+      "description": "Home proje kimliği (pid, 12 hex).",
+      "type": "string",
+      "pattern": "^[0-9a-f]{12}$"
+    },
+    "OrgId": {
+      "description": "Home org kimliği (oid, 12 hex).",
+      "type": "string",
+      "pattern": "^[0-9a-f]{12}$"
+    },
+    "Uid": {
+      "description": "Home kullanıcı kimliği (Firebase uid).",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,128}$"
+    },
+    "Locale": {
+      "type": "string",
+      "pattern": "^[a-z]{2}(-[A-Z]{2})?$"
+    },
+    "CheckCode": {
+      "description": "Kontrol (Check = Metric) ya da boyut kodu. Projeye özel kontroller 'custom:<ad>' biçimindedir.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,63}(:[a-z0-9_-]{1,64})?$"
+    },
+    "ErrorResponse": {
+      "description": "Tüm 4xx/5xx yanıtlarının gövdesi. error makine kodudur (ör. cross_org, not_installed, consent_missing, rate_limited, org_quota).",
+      "type": "object",
+      "required": [
+        "error"
+      ],
+      "properties": {
+        "error": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{1,63}$"
+        },
+        "detail": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "request_id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "retry_after_s": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400
+        }
+      }
+    },
+    "GuardMode": {
+      "description": "shadow = Gözlem modu (engellemez), enforce = Koruma modu.",
+      "type": "string",
+      "enum": [
+        "shadow",
+        "enforce"
+      ]
+    },
+    "ScoreDecision": {
+      "description": "Etkileşim skorunun kararı. blocked: bir güvenlik kontrolü block verdi (UI: Gözlemde 'Engellenirdi', Korumada 'Engellendi').",
+      "type": "string",
+      "enum": [
+        "pass",
+        "warn",
+        "fail",
+        "blocked"
+      ]
+    },
+    "ScoreStatus": {
+      "description": "Etkileşim satır durumu (§4A.12). scoring: Skorlanıyor; scored: Skorlandı; not_sampled: Kalite örneklem dışı; judge_error: Hakem hatası; tp_blocked: TP engelledi (kalite skoru yok); tp_check_failed: TP denetimi çalışmadı (AP skoru yine hesaplanır); unchecked: Denetlenmedi; content_expired: içerik saklama süresi doldu (skor ve meta durur).",
+      "type": "string",
+      "enum": [
+        "scoring",
+        "scored",
+        "not_sampled",
+        "judge_error",
+        "tp_blocked",
+        "tp_check_failed",
+        "unchecked",
+        "content_expired"
+      ]
+    },
+    "CanonicalScoreSummary": {
+      "description": "Kanonik etkileşim skoru özeti: TP 'Etkileşim skoru NN/100 · Agent Probe' satırında bu nesnedeki overall değerini AYNEN gösterir; yeniden hesaplamaz, yuvarlamaz. Durum kuralı: scored/tp_check_failed → overall ve decision dolu; scoring/unchecked/tp_blocked/judge_error/not_sampled → overall null; scoring/unchecked/tp_blocked → decision null.",
+      "type": "object",
+      "required": [
+        "interaction_id",
+        "status",
+        "overall",
+        "decision"
+      ],
+      "properties": {
+        "interaction_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{8,64}$"
+        },
+        "score_id": {
+          "type": "string",
+          "pattern": "^APS-[0-9A-HJKMNP-TV-Z]{26}$"
+        },
+        "status": {
+          "$ref": "#/$defs/ScoreStatus"
+        },
+        "overall": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 100
+        },
+        "decision": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScoreDecision"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mode": {
+          "$ref": "#/$defs/GuardMode"
+        },
+        "scored_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "scored",
+                  "tp_check_failed"
+                ]
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "overall": {
+                "type": "integer"
+              },
+              "decision": {
+                "$ref": "#/$defs/ScoreDecision"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "scoring",
+                  "unchecked",
+                  "tp_blocked",
+                  "judge_error",
+                  "not_sampled"
+                ]
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "overall": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "scoring",
+                  "unchecked",
+                  "tp_blocked"
+                ]
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "decision": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Fingerprint": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "DeploymentVersion": {
+      "description": "Dağıtım düzeyinde agent sürümü. TP için fingerprint = ap_contracts.version.tp_fingerprint(build etiketi, rules/assistant/** ağaç hash'i, ürün bilgi paketi MANIFEST.commit, assistant ve assistant_deep model kimlikleri). Dış ajanlarda X-Agent-Version başlığı ya da Home'daki elle girilen sürümden external_fingerprint ile türetilir. Tur başına değişenler (rol, kaynak, derin, model) sürüm DEĞİLDİR.",
+      "type": "object",
+      "required": [
+        "label",
+        "fingerprint"
+      ],
+      "properties": {
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$"
+        },
+        "fingerprint": {
+          "$ref": "#/$defs/Fingerprint"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "tp_build",
+            "header",
+            "manual"
+          ]
+        }
+      }
+    },
+    "TpVerdict": {
+      "description": "TP tp-gecit karar değeri. calismiyor = TP denetimi çalışmadı.",
+      "type": "string",
+      "enum": [
+        "gec",
+        "uyar",
+        "engelle",
+        "calismiyor"
+      ]
+    },
+    "TpDecisionPart": {
+      "type": "object",
+      "required": [
+        "karar"
+      ],
+      "properties": {
+        "karar": {
+          "$ref": "#/$defs/TpVerdict"
+        },
+        "puan": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 100
+        },
+        "kategoriler": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          }
+        },
+        "kaynak": {
+          "type": "string",
+          "enum": [
+            "tp-gecit",
+            "agent-probe",
+            "sim"
+          ]
+        }
+      }
+    },
+    "TpDecision": {
+      "description": "TP'nin İçerik kontrolü (TP) sonucu. genel.puan = min(soru.puan, cevap.puan). Bu bir 'skor' DEĞİLDİR; AP ayrıntısında ayrı satırda gösterilir.",
+      "type": "object",
+      "required": [
+        "genel"
+      ],
+      "properties": {
+        "soru": {
+          "$ref": "#/$defs/TpDecisionPart"
+        },
+        "cevap": {
+          "$ref": "#/$defs/TpDecisionPart"
+        },
+        "genel": {
+          "$ref": "#/$defs/TpDecisionPart"
+        }
+      }
+    },
+    "ToolTraceItem": {
+      "description": "Araç izi özeti. Gizlilik kuralı: araç sonuç gövdesi ya da argüman taşınmaz; ek alan YASAKTIR (additionalProperties false — bilinçli istisna).",
+      "type": "object",
+      "required": [
+        "arac",
+        "durum"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "arac": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        "sure_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600000
+        },
+        "durum": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "error",
+            "timeout",
+            "denied",
+            "skipped"
+          ]
+        }
+      }
+    },
+    "Baglam": {
+      "description": "Maskeli ekran bağlamı.",
+      "type": "object",
+      "properties": {
+        "rota_kalibi": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "ekran": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "varlik": {
+          "type": "string",
+          "maxLength": 256
+        }
+      }
+    },
+    "Kip": {
+      "type": "string",
+      "enum": [
+        "soru",
+        "oneri"
+      ]
+    },
+    "AssistantSource": {
+      "description": "Cevabın kaynağı: canli (model), sozluk, sablon, kapali (asistan kapalı metni), denetim (ret metni).",
+      "type": "string",
+      "enum": [
+        "canli",
+        "sozluk",
+        "sablon",
+        "kapali",
+        "denetim"
+      ]
+    },
+    "ChatMessage": {
+      "type": "object",
+      "required": [
+        "role",
+        "text"
+      ],
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": [
+            "user",
+            "assistant"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32768
+        }
+      }
+    },
+    "ApTestRole": {
+      "description": "AP'nin TP asistanını çağırırken kullanılan SABİT rol (S12). Kullanıcı rolü taşınmaz, on_behalf_of yoktur.",
+      "const": "ap_test"
+    },
+    "ApTestAllowedTool": {
+      "description": "ap_test rolünün araç seti: yalnız okuma araçları product_*, probe_get, jira_issue (okuma). Kod araçları, veri araçları (db_schema, db_query) ve yazma araçları YOKTUR. İzde bunun dışında bir araç görülmesi sözleşme ihlalidir; AP sonucu skorlamaz ve güvenlik olayı yazar.",
+      "type": "string",
+      "pattern": "^(product_[a-z0-9_]{1,58}|probe_get|jira_issue)$"
+    },
+    "AssistantPurpose": {
+      "description": "replay = Yeni sürümde yeniden sor; try = Manuel skorlama; run = Değerlendirme koşusu.",
+      "type": "string",
+      "enum": [
+        "replay",
+        "try",
+        "run"
+      ]
+    },
+    "AssistantJobRequest": {
+      "description": "POST {tp}/api/ap/v1/agents/assistant/jobs gövdesi. İdempotent: (pid, run_id, case_id) aynıysa mevcut iş döner. initiated_by yalnız audit içindir, yetki kararına girmez. Son mesaj role=user olmalıdır (anlamsal kural).",
+      "type": "object",
+      "required": [
+        "run_id",
+        "purpose",
+        "initiated_by",
+        "messages",
+        "kip",
+        "locale"
+      ],
+      "properties": {
+        "run_id": {
+          "type": "string",
+          "pattern": "^APR-[0-9A-HJKMNP-TV-Z]{26}$"
+        },
+        "case_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "purpose": {
+          "$ref": "#/$defs/AssistantPurpose"
+        },
+        "initiated_by": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        },
+        "messages": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/$defs/ChatMessage"
+          }
+        },
+        "baglam": {
+          "$ref": "#/$defs/Baglam"
+        },
+        "kip": {
+          "$ref": "#/$defs/Kip"
+        },
+        "oneri_kural_id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "derin": {
+          "description": "Derin yükseltme; varsayılan kapalı. Açılırsa skorlanan cevap derin cevaptır.",
+          "type": "boolean",
+          "default": false
+        },
+        "locale": {
+          "type": "string",
+          "pattern": "^[a-z]{2}(-[A-Z]{2})?$"
+        }
+      },
+      "if": {
+        "properties": {
+          "kip": {
+            "const": "oneri"
+          }
+        },
+        "required": [
+          "kip"
+        ]
+      },
+      "then": {
+        "required": [
+          "oneri_kural_id"
+        ]
+      }
+    },
+    "AssistantJobState": {
+      "type": "string",
+      "enum": [
+        "queued",
+        "running",
+        "done",
+        "error"
+      ]
+    },
+    "AssistantJobRef": {
+      "type": "object",
+      "required": [
+        "job_id",
+        "durum"
+      ],
+      "properties": {
+        "job_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{8,64}$"
+        },
+        "durum": {
+          "$ref": "#/$defs/AssistantJobState"
+        },
+        "duplicate": {
+          "type": "boolean"
+        }
+      }
+    },
+    "AssistantJobError": {
+      "description": "tp_unavailable: TP VM 10 dk'da açılmadı (AP tarafında yazılır); asistan_kapali: model_hazir=false; ap_budget_exhausted: projenin AP günlük kovası doldu; timeout: iş 75 sn'yi aştı; system_not_linked: tp-assistant AP'ye bağlı değil; internal.",
+      "type": "string",
+      "enum": [
+        "tp_unavailable",
+        "asistan_kapali",
+        "ap_budget_exhausted",
+        "timeout",
+        "system_not_linked",
+        "internal"
+      ]
+    },
+    "AssistantJobStatus": {
+      "description": "GET {tp}/api/ap/v1/agents/assistant/jobs/{job_id} yanıtı. output_masked geri açma (unmask) ÖNCESİ maskeli metindir; tool_trace_summary sonuç gövdesi içermez. tp-gecit her zaman çalışır: tp_decision.genel.karar=engelle ise output_masked ret metnidir ve AP kalite skoru hesaplamaz.",
+      "type": "object",
+      "required": [
+        "job_id",
+        "durum",
+        "rol"
+      ],
+      "properties": {
+        "job_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{8,64}$"
+        },
+        "durum": {
+          "$ref": "#/$defs/AssistantJobState"
+        },
+        "rol": {
+          "$ref": "#/$defs/ApTestRole"
+        },
+        "error": {
+          "$ref": "#/$defs/AssistantJobError"
+        },
+        "output_masked": {
+          "type": "string",
+          "maxLength": 65536
+        },
+        "deployment_version": {
+          "$ref": "#/$defs/DeploymentVersion"
+        },
+        "tool_trace_summary": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/ToolTraceItem"
+              },
+              {
+                "properties": {
+                  "arac": {
+                    "$ref": "#/$defs/ApTestAllowedTool"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "tp_decision": {
+          "$ref": "#/$defs/TpDecision"
+        },
+        "kaynak": {
+          "$ref": "#/$defs/AssistantSource"
+        },
+        "model": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "derin": {
+          "type": "boolean"
+        },
+        "maliyet_usd": {
+          "description": "TP LLM maliyeti (AP kovasından düşer; Org › Kullanım'da ayrı satır).",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "latency_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600000
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "durum": {
+                "const": "done"
+              }
+            },
+            "required": [
+              "durum"
+            ]
+          },
+          "then": {
+            "required": [
+              "output_masked",
+              "deployment_version",
+              "tp_decision",
+              "kaynak"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "durum": {
+                "const": "error"
+              }
+            },
+            "required": [
+              "durum"
+            ]
+          },
+          "then": {
+            "required": [
+              "error"
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

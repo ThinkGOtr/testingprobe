@@ -91,6 +91,8 @@ class AsistanSohbet(ProjeKapsamli, Base):
     oneri_kural_id: Mapped[str | None]
     silindi: Mapped[bool] = mapped_column(Boolean, server_default=false(), default=False)
     silinme: Mapped[datetime | None]
+    # 0054: AP çağrısı sohbeti (gizli sahip; kullanıcının sohbet listesinde görünmez, §5.4a).
+    gizli: Mapped[bool] = mapped_column(Boolean, server_default=false(), default=False)
     olusturma: Mapped[datetime] = olusturma_col()
     guncelleme: Mapped[datetime] = guncelleme_col()
 
@@ -113,7 +115,8 @@ class AsistanMesaj(ProjeKapsamli, Base):
             nullable=True,
         ),
         CheckConstraint(
-            "tetik = 'kullanici' OR (ust_mesaj_id IS NOT NULL AND amac = 'assistant_deep')",
+            "tetik IN ('ap', 'kullanici') "
+            "OR (ust_mesaj_id IS NOT NULL AND amac = 'assistant_deep')",
             name="asistan_mesaj_tetik_ck",
         ),
         UniqueConstraint("sohbet_id", "sira", name=MESAJ_SIRA_UQ),

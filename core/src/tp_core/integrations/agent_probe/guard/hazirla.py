@@ -1,0 +1,292 @@
+"""`GuardClient.prepare()` — TP→AP yükünün TEK hazırlama yolu (§5.4 "Veri akışı ve maskeleme").
+
+Sıra (bağlayıcı):
+1. **Kayıt pid değişmezliği (1c):** başlıktaki pid gönderilen kaydın `project_id`'sidir; bağlamdaki
+   proje ile eşit değilse çağrı yapılmaz (`PidUyusmazligi`; çağıran `agent_probe.pid_uyusmazligi`
+   denetim olayı yazar).
+2. **Yerel T0a (1a) HAM metinde** — sonuçlar yalnız `signals` olarak gider (değer yok).
+3. **Ayrı ve her zaman açık maskeleme oturumu** (araç sonuçları dahil). Geçidin `TP_PII_MASKING`
+   ayarı ve LLM'e giden mesajlar DEĞİŞMEZ (replay anahtarları korunur). Tanıyıcılar AP'nin o proje
+   için yayımladığı ek desenlerle beslenebilir (`ek_tanimayicilar`; §5.4-2).
+4. **Sınırlı sır temizliği:** bilinen sır değerleri + tam biçimli eşleşmeler; desen başına ≤512
+   karakter, END satırı olmayan özel anahtar bloğu ≤4 KB (bugünkü `masking.py` deseni END yoksa
+   metnin sonuna kadar siler — AP yükünde bu sınır uygulanır).
+5. Sinyaller: `redaction_heavy` (temizlenen+maskelenen > %20 ya da > 1 KB), `pii_masked{counts}`,
+   `llm_masking{on|off}`. Kanarya/istem parmak izi değerleri gönderilmez, yalnız sinyal.
+6. Güvenilen segmentler (şablon) yalnız hash taşır.
+
+AP hiçbir zaman geri açılmış çıktı görmez: çağıranlar zaten maskeli/ham metni verir; buradaki
+oturumun eşlemesi AP'ye gitmez ve atılır.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Final
+
+from tp_core.gateway.masking import RECOGNIZERS, MaskingSession, Recognizer, find_secret_patterns
+from tp_core.integrations.agent_probe.guard import t0
+from tp_core.ports import GuardEvent, GuardRequest, GuardSegment
+from tp_core.vendor.ap_contracts import guard as wire
+
+DESEN_TAVANI: Final = 512
+OZEL_ANAHTAR_TAVANI: Final = 4096
+AGIR_ORAN: Final = 0.20
+AGIR_BAYT: Final = 1024
+SIR_MASKESI: Final = "***"
+_SINYAL_ID: Final = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+_SEGMENT_ID: Final = re.compile(r"[^\S]+")
+_KAYNAK: Final = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+
+
+class PidUyusmazligi(RuntimeError):
+    """Gönderilen kaydın projesi bağlamdaki projeyle eşit değil (§5.4-1c)."""
+
+
+@dataclass
+class Hazirlanmis:
+    """AP'ye gidecek tel yükü + yerel T0a sonucu (çağıran yerel kararda kullanır)."""
+
+    istek: wire.GuardCheckRequest
+    t0: t0.T0Sonucu
+    pid: str
+
+
+class _ApOturumu(MaskingSession):
+    """AP yükü için her zaman açık oturum; ek (AP'nin onayladığı) tanıyıcılarla."""
+
+    ek: tuple[Recognizer, ...] = ()
+
+    def mask_text(self, text: str) -> tuple[str, list[dict[str, str]]]:
+        masked, found = super().mask_text(text)
+        for rec in self.ek:
+
+            def repl(m: re.Match[str], rec: Recognizer = rec) -> str:
+                placeholder = self._placeholder(rec.kind, m.group(0))
+                found.append({"type": rec.kind, "placeholder": placeholder})
+                return placeholder
+
+            masked = rec.pattern.sub(repl, masked)
+        return masked, found
+
+
+def pid_dogrula(kayit_pid: str) -> str:
+    """Başlık pid'i = kaydın pid'i; bağlam varsa eşit olmalı."""
+    from tp_core.proje.baglam import varsa
+
+    b = varsa()
+    if not kayit_pid or (b is not None and b.pid != kayit_pid):
+        raise PidUyusmazligi(f"kayıt projesi {kayit_pid!r} ≠ bağlam {getattr(b, 'pid', None)!r}")
+    return kayit_pid
+
+
+def sinirli_sir_temizligi(metin: str, bilinen: Iterable[str] = ()) -> tuple[str, int]:
+    """(temizlenmiş metin, temizlenen karakter sayısı). Desen başına üst uzunluk uygulanır."""
+    if not metin:
+        return metin, 0
+    araliklar: list[list[int]] = []
+    for f in find_secret_patterns(metin, bilinen):
+        if f.name.startswith("known_value"):
+            son = f.end
+        elif f.name == "private_key" and "-----END" not in metin[f.start : f.end]:
+            son = min(f.end, f.start + OZEL_ANAHTAR_TAVANI)
+        else:
+            son = min(f.end, f.start + DESEN_TAVANI)
+        if araliklar and f.start <= araliklar[-1][1]:
+            araliklar[-1][1] = max(araliklar[-1][1], son)
+        else:
+            araliklar.append([f.start, son])
+    if not araliklar:
+        return metin, 0
+    parcalar, konum, silinen = [], 0, 0
+    for bas, son in araliklar:
+        parcalar.append(metin[konum:bas])
+        parcalar.append(SIR_MASKESI)
+        silinen += son - bas
+        konum = son
+    parcalar.append(metin[konum:])
+    return "".join(parcalar), silinen
+
+
+def _seg_id(sid: str) -> str:
+    return _SEGMENT_ID.sub("_", sid.strip())[:256] or "segment"
+
+
+def _hash(metin: str) -> str:
+    return "sha256:" + hashlib.sha256(metin.encode("utf-8")).hexdigest()
+
+
+def _llm_maskeleme() -> str:
+    try:
+        from tp_core.gateway.config import GatewaySettings
+
+        return "on" if GatewaySettings().pii_masking else "off"
+    except Exception:
+        return "off"
+
+
+def _bilinen_sirlar() -> list[str]:
+    try:
+        from tp_core.gateway.factory import known_secret_values
+
+        return known_secret_values()
+    except Exception:
+        return []
+
+
+class GuardClient:
+    """Hazırlama (maskeleme/sinyal/pid). Ağ istemcisi `istemci.HttpAgentProbe` bunu kullanır."""
+
+    def __init__(
+        self,
+        *,
+        ek_tanimayicilar: Sequence[Recognizer] = (),
+        bilinen_sirlar: Iterable[str] | None = None,
+        llm_maskeleme: str | None = None,
+        izinli_hostlar: Sequence[str] = (),
+    ) -> None:
+        self.ek_tanimayicilar = tuple(ek_tanimayicilar)
+        self._bilinen = None if bilinen_sirlar is None else tuple(bilinen_sirlar)
+        self._llm = llm_maskeleme
+        self.izinli_hostlar = tuple(izinli_hostlar)
+
+    def _oturum(self) -> _ApOturumu:
+        o = _ApOturumu(enabled=True)
+        o.ek = self.ek_tanimayicilar
+        return o
+
+    def _segmentler(
+        self, segmentler: Sequence[GuardSegment], kanal: str, *, kod: bool = False
+    ) -> tuple[list[wire.Segment], list[wire.Signal], t0.T0Sonucu]:
+        bilinen = self._bilinen if self._bilinen is not None else tuple(_bilinen_sirlar())
+        ham = [(_seg_id(s.id), s.text or "") for s in segmentler if s.trust == "untrusted"]
+        yerel = t0.tara(
+            ham, kanal, kod=kod, izinli_hostlar=self.izinli_hostlar, bilinen_sirlar=bilinen
+        )  # type: ignore[arg-type]
+        oturum = self._oturum()
+        tel: list[wire.Segment] = []
+        pii: dict[str, int] = {}
+        sinyaller: list[wire.Signal] = []
+        for s in segmentler:
+            sid = _seg_id(s.id)
+            kaynak = s.source if s.source and _KAYNAK.match(s.source) else None
+            if s.trust == "trusted":
+                tel.append(
+                    wire.Segment(
+                        id=sid, trust="trusted", source=kaynak, hash=s.hash or _hash(s.text or sid)
+                    )
+                )
+                continue
+            metin = s.text or ""
+            temiz, silinen = sinirli_sir_temizligi(metin, bilinen)
+            maskeli, bulunan = oturum.mask_text(temiz)
+            for b in bulunan:
+                pii[b["type"]] = pii.get(b["type"], 0) + 1
+            maskelenen = sum(len(oturum._reverse.get(b["placeholder"], "")) for b in bulunan)
+            toplam = silinen + maskelenen
+            if metin and (toplam / len(metin) > AGIR_ORAN or toplam > AGIR_BAYT):
+                sinyaller.append(
+                    wire.Signal(
+                        id="redaction_heavy",
+                        ratio=round(min(1.0, toplam / len(metin)), 3),
+                        segment=sid,
+                    )
+                )
+            hidden = [
+                (f.span[0], f.span[1])
+                for f in yerel.findings
+                if f.segment == sid and f.hidden and f.span
+            ]
+            tel.append(
+                wire.Segment(
+                    id=sid,
+                    trust="untrusted",
+                    source=kaynak,
+                    text=maskeli,
+                    hidden_spans=hidden or None,
+                )
+            )
+        for kod_ad in yerel.sinyaller:
+            if _SINYAL_ID.match(kod_ad):
+                sinyaller.append(wire.Signal(id=kod_ad))
+        sinyaller.append(wire.Signal(id="pii_masked", counts=pii or None, count=sum(pii.values())))
+        sinyaller.append(wire.Signal(id="llm_masking", value=self._llm or _llm_maskeleme()))
+        for sid in yerel.atlanan:
+            sinyaller.append(wire.Signal(id="t0_skipped_size", segment=sid))
+        return tel, sinyaller[:64], yerel
+
+    def prepare(self, istek: GuardRequest, *, kod: bool = False) -> Hazirlanmis:
+        pid = pid_dogrula(istek.project_id)
+        segler, sinyaller, yerel = self._segmentler(istek.segments, istek.channel, kod=kod)
+        return Hazirlanmis(
+            istek=wire.GuardCheckRequest(
+                system=istek.system,
+                channel=istek.channel,
+                segments=segler,
+                signals=sinyaller,
+                context=_baglam(istek.context),
+                correlation=_korelasyon(istek.correlation),
+                budget_ms=istek.budget_ms,
+            ),
+            t0=yerel,
+            pid=pid,
+        )
+
+    def prepare_event(self, olay: GuardEvent) -> wire.GuardEvent:
+        pid = pid_dogrula(olay.project_id)
+        segler, sinyaller, _ = self._segmentler(olay.segments, olay.channel)
+        ld = olay.local_decision
+        return wire.GuardEvent(
+            event_id=olay.event_id,
+            project_id=pid,
+            occurred_at=olay.occurred_at,
+            system=olay.system,
+            channel=olay.channel,
+            segments=segler,
+            signals=sinyaller,
+            context=_baglam(olay.context),
+            correlation=_korelasyon(olay.correlation),
+            local_decision=wire.LocalDecision(**ld) if ld else None,
+            reason=olay.reason,
+        )
+
+
+_BAGLAM_ALANLARI: Final = (
+    "actor",
+    "workflow",
+    "locale",
+    "content_author",
+    "content_editors",
+    "session_id",
+    "turn",
+)
+_KORELASYON_ALANLARI: Final = (
+    "call_id",
+    "job_id",
+    "content_hash",
+    "interaction_id",
+    "requirement_ref",
+)
+
+
+def _baglam(ham: Mapping[str, Any]) -> wire.GuardContext | None:
+    secili = {k: ham[k] for k in _BAGLAM_ALANLARI if ham.get(k) is not None}
+    return wire.GuardContext(**secili) if secili else None
+
+
+def _korelasyon(ham: Mapping[str, Any]) -> wire.Correlation | None:
+    secili = {k: str(ham[k]) for k in _KORELASYON_ALANLARI if ham.get(k) is not None}
+    return wire.Correlation(**secili) if secili else None
+
+
+__all__ = [
+    "RECOGNIZERS",
+    "GuardClient",
+    "Hazirlanmis",
+    "PidUyusmazligi",
+    "pid_dogrula",
+    "sinirli_sir_temizligi",
+]

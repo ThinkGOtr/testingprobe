@@ -24,6 +24,7 @@ import os
 import re
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 import yaml
 from sqlalchemy import Engine
@@ -138,6 +139,9 @@ def build_provider(settings: GatewaySettings) -> Provider:
     return AnthropicProvider(api_key=key, workspace_id=workspace)
 
 
+VARSAYILAN_GUARD: Any = object()
+
+
 def build_gateway(
     recorder: CallRecorder,
     *,
@@ -150,6 +154,7 @@ def build_gateway(
     mode_override: EffectiveMode | None = None,
     replay_fallback: bool | None = None,
     budget: Budget | None = None,
+    guard: Any = VARSAYILAN_GUARD,
 ) -> Gateway:
     """Ortamdan geçit kurar.
 
@@ -160,6 +165,9 @@ def build_gateway(
     - `replay_fallback`: Kriter 7 yedeğini açıkça açar/kapatır (None: ortamdan; kip geçersiz
       kılındıysa geçersiz kılınan kibe göre).
     - `budget`: hazır bütçe (ör. `AsistanBudget`); verilirse `ledger`/ortam tavanları kullanılmaz.
+    - `guard`: AP Guard kancası (v4.1 §5.4). Varsayılan üretim kancası
+      (`integrations.agent_probe.guard.kancalar.gateway_kancasi()`); eval koşuları `guard=None`
+      verir (Guard `off`). REPLAY kipinde kanca hiç çalışmaz.
     Hepsinin varsayılanı eski davranıştır.
     """
     settings = settings or GatewaySettings()
@@ -197,7 +205,15 @@ def build_gateway(
         secret_values=known_secret_values(),
         # Kriter 7: `auto` kipinde canlı çağrı düşerse REPLAY golden'ıyla (etiketli) devam.
         replay_fallback=_replay_fallback(settings, mode_override, replay_fallback),
+        guard=_guard_kancasi() if guard is VARSAYILAN_GUARD else guard,
     )
+
+
+def _guard_kancasi() -> Any:
+    """Üretim kancası (geç içe aktarma: geçit entegrasyon katmanına bağımlı değildir)."""
+    from tp_core.integrations.agent_probe.guard.kancalar import gateway_kancasi
+
+    return gateway_kancasi()
 
 
 def _replay_fallback(

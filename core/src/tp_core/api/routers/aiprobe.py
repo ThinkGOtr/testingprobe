@@ -334,7 +334,7 @@ def callback(
     if not hmac.compare_digest(devir.state, state):
         audit_on_commit(session, aiprobe.AKTOR, "auth.aiprobe_rejected", None, {"neden": "state"})
         return hata(400, "durum_uyusmuyor", "Giriş isteği doğrulanamadı; yeniden deneyin")
-    if not aiprobe.izinli_org(devir.org):
+    if not aiprobe.izinli_org(devir.org, devir.org_status, devir.org_products_allowed):
         audit_on_commit(
             session, aiprobe.AKTOR, "auth.aiprobe_rejected", f"kimlik:{devir.uid}", {"neden": "org"}
         )

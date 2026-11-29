@@ -1,0 +1,382 @@
+openapi: 3.1.0
+info:
+  title: Agent Probe Evaluation (ap-eval-v1)
+  version: "1.0"
+  description: |
+    Etkileşim kaydı + kanonik etkileşim skoru, değerlendirme koşuları, Manuel skorlama, ajan testi,
+    case denetimi ve veri seti uçları. Şemaların tek kaynağı `ap-eval-v1.schema.json`'dır.
+    Kurallar (kanonik skor tanımı, sürüm, yetki): `docs/contracts/ap-eval-v1.md`.
+
+    Kimlik: servisten servise uçlar (TP → AP) ap-guard-v1 ile aynı OIDC kimliğini ve başlıkları kullanır.
+    AP UI uçları AP oturumu (aiprobe-auth-py çerezi + X-CSRF-Token) ister ve rol bazlı maskeleme uygular.
+servers:
+  - url: https://agent.aiprobe.antreklabs.com
+paths:
+  /v1/interactions:ingest:
+    post:
+      tags: [interactions]
+      operationId: ingestInteractions
+      summary: Etkileşim kaydı (toplu ≤100, en az bir kez)
+      description: |
+        TP (OIDC) ya da müşteri uygulaması (Guard kapsamlı anahtar + interactions:ingest kapsamı).
+        AP interaction_id ile tekilleştirir; her kaydın project_id'si X-Aiprobe-Project ile aynı olmalıdır.
+        Asistan için bu kayıt asenkron guard_mirror gönderiminin YERİNİ ALIR (tek gönderim kuralı).
+        Skorlanan her etkileşim 1 AP kullanım birimidir (bağlı Guard kontrolleri dahil).
+      security:
+        - googleOidc: []
+        - projectApiKey: []
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Org"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "./ap-eval-v1.schema.json#/$defs/InteractionIngestBatch"}
+      responses:
+        "202":
+          description: Alındı
+          content:
+            application/json:
+              schema: {$ref: "./ap-eval-v1.schema.json#/$defs/BatchAck"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "429": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /v1/interactions:
+    get:
+      tags: [interactions]
+      operationId: listInteractions
+      summary: Etkileşimler (AP UI)
+      security:
+        - apSession: []
+      parameters:
+        - {name: ai_system_id, in: query, schema: {$ref: "./ap-eval-v1.schema.json#/$defs/AiSystemId"}}
+        - {name: version_label, in: query, schema: {type: string, maxLength: 64}}
+        - {name: fingerprint, in: query, schema: {$ref: "./ap-eval-v1.schema.json#/$defs/Fingerprint"}}
+        - {name: score_lt, in: query, schema: {type: integer, minimum: 0, maximum: 101}}
+        - {name: score_gte, in: query, schema: {type: integer, minimum: 0, maximum: 100}}
+        - {name: status, in: query, schema: {$ref: "./ap-eval-v1.schema.json#/$defs/ScoreStatus"}}
+        - {name: role, in: query, schema: {type: string, pattern: "^[a-z][a-z0-9_]{0,31}$"}}
+        - {name: kaynak, in: query, schema: {$ref: "./ap-eval-v1.schema.json#/$defs/AssistantSource"}}
+        - {name: derin, in: query, schema: {type: boolean}}
+        - {name: synthetic, in: query, schema: {type: boolean}}
+        - {name: question_key, in: query, schema: {type: string, pattern: "^qk1:[0-9a-f]{64}$"}}
+        - {name: from, in: query, schema: {type: string, format: date-time}}
+        - {name: to, in: query, schema: {type: string, format: date-time}}
+        - {name: page_token, in: query, schema: {type: string, maxLength: 512}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+      responses:
+        "200":
+          description: Sayfa
+          content:
+            application/json:
+              schema: {$ref: "./ap-eval-v1.schema.json#/$defs/InteractionList"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /v1/interactions/{interaction_id}:
+    get:
+      tags: [interactions]
+      operationId: getInteraction
+      summary: Etkileşim ayrıntısı (rol bazlı maskeleme)
+      security:
+        - apSession: []
+      parameters:
+        - $ref: "#/components/parameters/InteractionId"
+      responses:
+        "200":
+          description: Etkileşim
+          content:
+            application/json:
+              schema: {$ref: "./ap-eval-v1.schema.json#/$defs/Interaction"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /v1/interactions/{interaction_id}/score:
+    get:
+      tags: [interactions]
+      operationId: getInteractionScore
+      summary: Kanonik etkileşim skoru (TP gösterimi)
+      description: |
+        TP Kontrol ayrıntısındaki "Etkileşim skoru NN/100 · Agent Probe" bu yanıttaki overall değeridir
+        (feed'deki interaction.scored ile aynı nesne). Skor yoksa status=scoring, overall=null.
+      security:
+        - googleOidc: []
+        - apSession: []
+      parameters:
+        - $ref: "#/components/parameters/InteractionId"
+        - $ref: "#/components/parameters/ProjectOptional"
+        - $ref: "#/components/parameters/Org"
+      responses:
+        "200":
+          description: Skor özeti
+          content:
+            application/json:
+              schema: {$ref: "./ap-eval-v1.schema.json#/$defs/CanonicalScoreSummary"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /v1/ai-systems/{ai_system_id}/versions:
+    get:
+      tags: [interactions]
+      operationId: listDeploymentVersions
+      summary: Dağıtım sürümleri (ilk/son görülme)
+      security:
+        - apSession: []
+      parameters:
+        - {name: ai_system_id, in: path, required: true, schema: {$ref: "./ap-eval-v1.schema.json#/$defs/AiSystemId"}}
+      responses:
+        "200":
+          description: Sürümler (yeniden eskiye)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: "./ap-eval-v1.schema.json#/$defs/DeploymentVersionRecord"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /v1/runs:
+    post:
+      tags: [runs]
+      operationId: createRun
+      summary: Yeniden sor (replay) / yeniden puanla (rescore)
+      description: |
+        Rol: user ve üstü. replay her case için TP asistan işini başlatır (tp-ap-assistant-v1, ap_test rolü);
+        özgün skor hiçbir zaman değişmez, yeni skorlar yeni InteractionScore satırıdır.
+      security:
+        - apSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "./ap-eval-v1.schema.json#/$defs/RunCreateRequest"}
+      responses:
+        "202":
+          description: Koşu kuyruğa alındı
+          content:
+            application/json:
+              schema: {$ref: "./ap-eval-v1.schema.json#/$defs/RunRef"}
+        "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+        "429": {$ref: "#/components/responses/Error"}
+  /v1/runs/{run_id}:
+    get:
+      tags: [runs]
+      operationId: getRun
+      security:
+        - apSession: []
+      parameters:
+        - {name: run_id, in: path, required: true, schema: {$ref: "./ap-eval-v1.schema.json#/$defs/RunId"}}
+      responses:
+        "200":
+          description: Koşu
+          content:
+            application/json:
+              schema: {$ref: "./ap-eval-v1.schema.json#/$defs/Run"}
+        "404": {$ref: "#/components/responses/Error"}
+  /v1/try:
+    post:
+      tags: [runs]
+      operationId: tryScore
+      summary: Manuel skorlama (SSE)
+      security:
+        - apSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "./ap-eval-v1.schema.json#/$defs/TryRequest"}
+      responses:
+        "200":
+          description: |
+            text/event-stream; her `data:` satırı bir TryEvent JSON'udur. Sıra: agent.reply → dim.result* → score → done
+            (hata: error). judge_model yalnız bu deneme için geçerlidir ve Anthropic modeli olmalıdır.
+          content:
+            text/event-stream:
+              schema: {$ref: "./ap-eval-v1.schema.json#/$defs/TryEvent"}
+        "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /v1/agent-tests:
+    post:
+      tags: [agent-tests]
+      operationId: createAgentTest
+      summary: TP gereksinimi → AP ajan testi
+      description: |
+        AP arka planda type=requirement bir Değerlendirme koşusu açar. İdempotent (bkz. şema açıklaması).
+      security:
+        - googleOidc: []
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Org"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "./ap-eval-v1.schema.json#/$defs/AgentTestCreateRequest"}
+      responses:
+        "200":
+          description: Aynı anahtarla mevcut bilet
+          content:
+            application/json:
+              schema: {$ref: "./ap-eval-v1.schema.json#/$defs/AgentTestTicket"}
+        "202":
+          description: Yeni bilet
+          content:
+            application/json:
+              schema: {$ref: "./ap-eval-v1.schema.json#/$defs/AgentTestTicket"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "429": {$ref: "#/components/responses/Error"}
+  /v1/agent-tests/{ticket_id}:
+    get:
+      tags: [agent-tests]
+      operationId: getAgentTest
+      security:
+        - googleOidc: []
+      parameters:
+        - {name: ticket_id, in: path, required: true, schema: {type: string, pattern: "^APT-[0-9A-HJKMNP-TV-Z]{26}$"}}
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Org"
+      responses:
+        "200":
+          description: Bilet
+          content:
+            application/json:
+              schema: {$ref: "./ap-eval-v1.schema.json#/$defs/AgentTestTicket"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+  /v1/eval/case-audit:
+    post:
+      tags: [case-audit]
+      operationId: caseAudit
+      summary: Case denetimi (K12)
+      description: Case seti başına 1 AP kullanım birimi. AP erişilemezse TP yerleşik denetime düşer (denetim_kaynagi=tp_yedek).
+      security:
+        - googleOidc: []
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Org"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "./ap-eval-v1.schema.json#/$defs/CaseAuditRequest"}
+      responses:
+        "200":
+          description: Denetim sonucu
+          content:
+            application/json:
+              schema: {$ref: "./ap-eval-v1.schema.json#/$defs/CaseAuditResult"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "429": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /v1/datasets/{dataset_id}/imports:
+    post:
+      tags: [datasets]
+      operationId: importDataset
+      summary: CSV/XLSX/JSON yükleme (≤20 MB) → taslak sürüm
+      security:
+        - apSession: []
+      parameters:
+        - {name: dataset_id, in: path, required: true, schema: {type: string, maxLength: 64}}
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, mapping]
+              properties:
+                file: {type: string, contentMediaType: application/octet-stream}
+                mapping: {type: string, description: "Sütun eşleme JSON'u (soru zorunlu)"}
+                pii_action: {type: string, enum: [mask, drop_rows, abort]}
+      responses:
+        "201":
+          description: Taslak sürüm
+          content:
+            application/json:
+              schema: {$ref: "./ap-eval-v1.schema.json#/$defs/DatasetImportResult"}
+        "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /v1/datasets/{dataset_id}/generate:
+    post:
+      tags: [datasets]
+      operationId: generateDataset
+      summary: Sentetik soru üretimi (öneri olarak döner)
+      security:
+        - apSession: []
+      parameters:
+        - {name: dataset_id, in: path, required: true, schema: {type: string, maxLength: 64}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "./ap-eval-v1.schema.json#/$defs/DatasetGenerateRequest"}
+      responses:
+        "202":
+          description: Üretim işi
+          content:
+            application/json:
+              schema: {$ref: "./ap-eval-v1.schema.json#/$defs/JobRef"}
+        "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+components:
+  securitySchemes:
+    googleOidc:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Google OIDC ID token; aud = "agent-probe", email = kayıtlı çağıran SA (ap-guard-v1 ile aynı).
+    projectApiKey:
+      type: http
+      scheme: bearer
+      description: Guard kapsamlı proje anahtarı (`Bearer ap-…`) + interactions:ingest kapsamı; yalnız sunucu tarafı.
+    apSession:
+      type: apiKey
+      in: cookie
+      name: __Host-ap_session
+      description: AP oturumu (aiprobe-auth-py). Durum değiştiren isteklerde X-CSRF-Token + Origin kontrolü.
+  parameters:
+    Project:
+      name: X-Aiprobe-Project
+      in: header
+      required: true
+      schema: {$ref: "./ap-eval-v1.schema.json#/$defs/ProjectId"}
+    ProjectOptional:
+      name: X-Aiprobe-Project
+      in: header
+      required: false
+      description: OIDC yolunda zorunlu; oturum yolunda etkin proje kullanılır.
+      schema: {$ref: "./ap-eval-v1.schema.json#/$defs/ProjectId"}
+    Org:
+      name: X-Aiprobe-Org
+      in: header
+      required: false
+      description: OIDC yolunda zorunlu; Home project_index ile karşılaştırılır (403 cross_org).
+      schema: {$ref: "./ap-eval-v1.schema.json#/$defs/OrgId"}
+    InteractionId:
+      name: interaction_id
+      in: path
+      required: true
+      schema: {$ref: "./ap-eval-v1.schema.json#/$defs/InteractionId"}
+  responses:
+    Error:
+      description: |
+        Hata gövdesi. Kodlar: invalid_request, unsupported_schema_version, payload_too_large (ingest gövdesi > 4 MiB),
+        invalid_caller, cross_org, not_installed, consent_missing, project_mismatch, scope_missing, forbidden_role,
+        unknown_interaction, unknown_ai_system, content_expired, run_in_progress, rate_limited, org_quota, unavailable.
+      content:
+        application/json:
+          schema: {$ref: "./ap-eval-v1.schema.json#/$defs/ErrorResponse"}

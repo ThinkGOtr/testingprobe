@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -45,6 +45,10 @@ from tp_core.ports import (
     AgentTestTicket,
     CaseSetAuditRequest,
     CaseSetAuditResult,
+    GuardDecision,
+    GuardEvent,
+    GuardMirrorResult,
+    GuardRequest,
     MessageScore,
 )
 
@@ -653,6 +657,15 @@ class SimAgentProbe:
     @property
     def testler(self) -> SimAjanTestleri:
         return self._testler or _varsayilan()
+
+    def guard_check(self, istek: GuardRequest) -> GuardDecision:
+        """Deterministik yerel T0 (model ve ağ yok)."""
+        from tp_core.integrations.agent_probe.guard import motor
+
+        return motor.yerel_karar(istek, sim=True)
+
+    def guard_mirror(self, olaylar: Sequence[GuardEvent]) -> GuardMirrorResult:
+        return GuardMirrorResult(accepted=len(olaylar))
 
     def audit_case_set(self, istek: CaseSetAuditRequest) -> CaseSetAuditResult:
         return sim_audit(istek)

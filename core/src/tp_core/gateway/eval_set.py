@@ -986,7 +986,7 @@ def main(argv: list[str] | None = None) -> int:
     if version != data["version"]:
         print(f"HATA: set v{data['version']}, prompt v{version}; seti yenileyin", file=sys.stderr)
         return 2
-    gw = build_gateway(InMemoryCallRecorder(), settings=settings)
+    gw = build_gateway(InMemoryCallRecorder(), settings=settings, guard=None)
     model = gw.models.purpose(str(data["purpose"])).model
     results = run_set(gw, rules_dir, data)
     report = write_report(

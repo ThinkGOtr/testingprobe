@@ -323,9 +323,92 @@ class AgentTestTicket(BaseModel):
     guncelleme: datetime | None = None
 
 
+# ------------------------------------------------------------------ Guard (AP v4.1 §5.1, §5.4)
+# TP tarafındaki Guard tipleri. Çağıran ham (maskelenmemiş) segmentleri verir; `http` adaptörü
+# AP'ye göndermeden önce HER ZAMAN `GuardClient.prepare()` uygular (maskeleme + sır temizliği +
+# yerel T0a sinyalleri + kayıt pid değişmezliği). Tel biçimi `tp_core.vendor.ap_contracts.guard`.
+
+GuardKanal = Literal["input", "output", "tool_result", "tool_call"]
+GuardDecisionValue = Literal["allow", "allow_quoted", "warn", "redact", "block"]
+GuardKaynak = Literal["ap", "tp-t0", "sim"]
+
+
+class GuardSegment(BaseModel):
+    id: str  # ör. "jira:TPD-12:description", "asistan:soru", "tool:jira_issue"
+    text: str | None = None  # HAM metin (güvenilmeyen); maskeleme adaptörde
+    trust: Literal["trusted", "untrusted"] = "untrusted"
+    source: str | None = None  # jira | github | db | ci | app | user | model
+    hash: str | None = None  # trusted segmentler (şablon) için "sha256:…"
+
+
+class GuardRequest(BaseModel):
+    """`guard_check` girdisi. `project_id` gönderilen kaydın projesidir (§5.4-1c)."""
+
+    project_id: str
+    system: str  # "tp.<amaç>" (ör. tp.requirement_review, tp.assistant, tp.case_review)
+    channel: GuardKanal
+    segments: list[GuardSegment]
+    context: Mapping[str, Any] = Field(default_factory=dict)
+    correlation: Mapping[str, Any] = Field(default_factory=dict)
+    budget_ms: int | None = None
+
+
+class GuardFinding(BaseModel):
+    check: str
+    severity: Literal["info", "low", "medium", "high", "critical"]
+    segment: str | None = None
+    span: tuple[int, int] | None = None
+    hidden: bool | None = None
+    tier: str | None = None
+
+
+class GuardDecision(BaseModel):
+    """`guard_check` çıktısı. `kaynak='ap'` ise `check_id` AP'nin `APG-…` kimliğidir."""
+
+    decision: GuardDecisionValue
+    kaynak: GuardKaynak
+    mode: Literal["shadow", "enforce", "tp", "sim"]
+    check_id: str | None = None
+    policy_version: str | None = None
+    scores: dict[str, float] = Field(default_factory=dict)
+    findings: list[GuardFinding] = Field(default_factory=list)
+    degraded: bool = False
+    degraded_reason: str | None = None
+
+    @property
+    def kesin_bulgu(self) -> bool:
+        """Yüksek/kritik ciddiyette bulgu var mı (T0 kesin bulgu)."""
+        return any(f.severity in ("high", "critical") for f in self.findings)
+
+
+class GuardEvent(BaseModel):
+    """`guard_mirror` öğesi (asenkron yansıtma; en az bir kez teslim, `event_id` ile tekil)."""
+
+    event_id: str
+    project_id: str
+    occurred_at: datetime
+    system: str
+    channel: GuardKanal
+    segments: list[GuardSegment]
+    context: Mapping[str, Any] = Field(default_factory=dict)
+    correlation: Mapping[str, Any] = Field(default_factory=dict)
+    local_decision: Mapping[str, Any] | None = None  # {decision, source, puan?}
+    reason: Literal["mirror", "telafi", "sample"] = "mirror"
+
+
+class GuardMirrorResult(BaseModel):
+    accepted: int = 0
+    duplicates: int = 0
+    rejected: list[str] = Field(default_factory=list)  # event_id'ler
+
+
 @runtime_checkable
 class AgentProbePort(Protocol):
     name: str
+
+    def guard_check(self, istek: GuardRequest) -> GuardDecision: ...
+
+    def guard_mirror(self, olaylar: Sequence[GuardEvent]) -> GuardMirrorResult: ...
 
     def audit_case_set(self, istek: CaseSetAuditRequest) -> CaseSetAuditResult: ...
 

@@ -163,6 +163,12 @@ class Settings(BaseSettings):
     # /admin/kimlik-bagi'yi çağırabilecek tek servis hesabı (aiprobe-home) ve beklenen `aud`.
     aiprobe_home_sa: str = Field(default="", validation_alias="AIPROBE_HOME_SA")
     aiprobe_tp_audience: str = Field(default="", validation_alias="AIPROBE_TP_AUDIENCE")
+    # CONTRACT v1.7: TP'ye gelen ürünler arası çağrılar (AP → `/api/ap/v1/agents/assistant/jobs`)
+    # için kabul edilen AP servis hesabı (Home SA `AIPROBE_HOME_SA` ile birlikte SA listesi).
+    aiprobe_ap_sa: str = Field(default="", validation_alias="AIPROBE_AP_SA")
+    # CONTRACT v1.7 org kaydı kapısı: `env` (geçiş: env listesi VE varsa org kaydı) | `record`
+    # (yalnız org kaydı: kaydı/alanı olmayan reddedilir).
+    aiprobe_org_gate: str = Field(default="env", validation_alias="AIPROBE_ORG_GATE")
     aiprobe_session_check_s: int = Field(default=60, validation_alias="AIPROBE_SESSION_CHECK_S")
     aiprobe_idle_s: int = Field(default=30 * 60, validation_alias="AIPROBE_IDLE_S")
     aiprobe_absolute_s: int = Field(default=8 * 3600, validation_alias="AIPROBE_ABSOLUTE_S")

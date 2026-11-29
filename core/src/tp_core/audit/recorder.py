@@ -226,7 +226,35 @@ def record_ai_call(
             },
             project_id=pid,
         )
+        _guard_outbox(conn, pid, values)
     return values["id"]
+
+
+def _guard_outbox(conn: Connection, pid: str, values: Mapping[str, Any]) -> None:
+    """AP Guard asenkron yansıtma (v4.1 §5.4): çıktı kancası satırın `ek.guard_mirror`'ına işaret
+    koyduysa outbox'a **referans** (içerik değil) aynı bağlantıyla, aynı işlemde eklenir."""
+    ek = values.get("ek")
+    if isinstance(ek, str):
+        try:
+            ek = json.loads(ek)
+        except ValueError:
+            return
+    isaret = ek.get("guard_mirror") if isinstance(ek, Mapping) else None
+    if not isinstance(isaret, Mapping) or not isaret.get("system"):
+        return
+    from tp_core.integrations.agent_probe.guard import depo
+
+    depo.outbox_ekle(
+        conn,
+        pid,
+        tur="guard_event",
+        kaynak_tablo="ai_call",
+        kaynak_id=values["id"],
+        system=str(isaret["system"]),
+        channel=str(isaret.get("channel") or "output"),
+        reason=str(isaret.get("reason") or "mirror"),
+        meta={k: v for k, v in isaret.items() if k in ("workflow_id", "karar", "kaynak")},
+    )
 
 
 def record_tool_call(

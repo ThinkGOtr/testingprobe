@@ -1,0 +1,107 @@
+openapi: 3.1.0
+info:
+  title: Testing Probe Assistant for Agent Probe (tp-ap-assistant-v1)
+  version: "1.0"
+  description: |
+    TP'de AP servis kimliğine açılan TEK gelen uç (§5.4a). TP asistanı kuyruğa dayalıdır: 202 + iş takibi,
+    iş süresi ≤75 sn. Asistan her AP çağrısında sabit `ap_test` rolüyle çalışır (S12): yalnız okuma araçları
+    (product_*, probe_get, jira_issue), kod/veri/yazma aracı yok, çıktı maskeli. Bütçe: ayrı AP kovası
+    (ek.tetik='ap'), proje başına günlük $5, kullanıcı haklarından düşmez, global asistan payının ≤%25'i,
+    düşük öncelik. Kurallar: `docs/contracts/tp-ap-assistant-v1.md`.
+servers:
+  - url: https://testing.aiprobe.antreklabs.com
+    description: TP portalı (proje VM'i). VM kapalıysa AP önce Home start API'siyle uyandırır.
+security:
+  - apOidc: []
+paths:
+  /api/ap/v1/agents/assistant/jobs:
+    post:
+      operationId: createAssistantJob
+      summary: TP asistanına AP adına soru sor (ap_test rolü)
+      description: |
+        İdempotent: (pid, run_id, case_id) aynıysa mevcut iş `200 duplicate:true` ile döner.
+        TP denetim zincirine asistan.ap_cagrisi{run_id, initiated_by, purpose, rol: ap_test} yazılır;
+        aktör ap:<run_id>, synthetic=true. Sohbet tetik='ap' ve gizli sahiple açılır (kullanıcı listesinde görünmez).
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Org"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "./tp-ap-assistant-v1.schema.json#/$defs/AssistantJobRequest"}
+      responses:
+        "200":
+          description: Aynı anahtarla mevcut iş
+          content:
+            application/json:
+              schema: {$ref: "./tp-ap-assistant-v1.schema.json#/$defs/AssistantJobRef"}
+        "202":
+          description: İş kuyruğa alındı
+          content:
+            application/json:
+              schema: {$ref: "./tp-ap-assistant-v1.schema.json#/$defs/AssistantJobRef"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "429":
+          description: "ap_budget_exhausted (projenin AP günlük kovası doldu) | rate_limited (AP payı %25 dolu)"
+          headers:
+            Retry-After:
+              schema: {type: integer}
+          content:
+            application/json:
+              schema: {$ref: "./tp-ap-assistant-v1.schema.json#/$defs/ErrorResponse"}
+        "503":
+          description: "asistan_kapali (model_hazir=false) | maintenance (TP bakım kipi)"
+          content:
+            application/json:
+              schema: {$ref: "./tp-ap-assistant-v1.schema.json#/$defs/ErrorResponse"}
+  /api/ap/v1/agents/assistant/jobs/{job_id}:
+    get:
+      operationId: getAssistantJob
+      summary: İş durumu ve sonucu
+      description: Yalnız işi açan proje görebilir (başka pid → 404).
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema: {type: string, pattern: "^[A-Za-z0-9_-]{8,64}$"}
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Org"
+      responses:
+        "200":
+          description: İş
+          content:
+            application/json:
+              schema: {$ref: "./tp-ap-assistant-v1.schema.json#/$defs/AssistantJobStatus"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+components:
+  securitySchemes:
+    apOidc:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Google OIDC ID token; aud = AIPROBE_TP_AUDIENCE, email ∈ TP'nin kabul ettiği SA listesi (Home SA + AP SA).
+        Doğrulama sırası: (1) OIDC email+aud, (2) Home proje kontrolü: ap ∈ installs, onay verilmiş, tp-assistant
+        AP'ye bağlı, X-Aiprobe-Org = proje org'u, (3) X-Aiprobe-Project → TP projesi → ProjeBaglami.
+  parameters:
+    Project:
+      name: X-Aiprobe-Project
+      in: header
+      required: true
+      schema: {$ref: "./tp-ap-assistant-v1.schema.json#/$defs/ProjectId"}
+    Org:
+      name: X-Aiprobe-Org
+      in: header
+      required: true
+      schema: {$ref: "./tp-ap-assistant-v1.schema.json#/$defs/OrgId"}
+  responses:
+    Error:
+      description: "invalid_request | invalid_caller | cross_org | not_installed | consent_missing | system_not_linked | unknown_job"
+      content:
+        application/json:
+          schema: {$ref: "./tp-ap-assistant-v1.schema.json#/$defs/ErrorResponse"}
