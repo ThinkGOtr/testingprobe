@@ -255,6 +255,19 @@ class HttpAgentProbe:
         ham = self._istek(ap, "POST", "/v1/interactions:ingest", govde=_tel(batch))
         return wire.BatchAck.model_validate(ham)
 
+    def interactions_delete_content(
+        self, ap: ApKurulum, istek: ev.InteractionContentDeleteRequest
+    ) -> ev.InteractionContentDeleteAck:
+        """`POST /v1/interactions:delete-content` (ap-eval-v1 1.1; idempotent). İçerik silinir,
+        skor ve meta AP'de kalır."""
+        if istek.project_id != ap.pid:
+            raise ValueError("silme isteği bağlamdaki projeye ait olmalı")
+        ham = self._istek(ap, "POST", "/v1/interactions:delete-content", govde=_tel(istek))
+        try:
+            return ev.InteractionContentDeleteAck.model_validate(ham)
+        except Exception as exc:
+            raise ApSozlesmeHatasi("InteractionContentDeleteAck şemaya uymuyor") from exc
+
     def score(self, ap: ApKurulum, interaction_id: str) -> dict[str, Any]:
         return self._istek(ap, "GET", f"/v1/interactions/{interaction_id}/score") or {}
 

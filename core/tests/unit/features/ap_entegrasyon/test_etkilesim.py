@@ -175,3 +175,110 @@ def test_skor_aynen_gosterilir(engine: Engine, hex_proje, monkeypatch) -> None:
     finally:
         istemci.istemci_ayarla(None)
         etkilesim.skor_onbellegini_temizle()
+
+
+def _silme_istemcisi(yanit):
+    import httpx
+
+    from tp_core.integrations.agent_probe.guard import istemci
+
+    istekler: list[dict] = []
+
+    def h(r: httpx.Request) -> httpx.Response:
+        govde = json.loads(r.content)
+        istekler.append({"yol": r.url.path, "govde": govde, "pid": r.headers["x-aiprobe-project"]})
+        return yanit(govde)
+
+    istemci.istemci_ayarla(
+        istemci.HttpAgentProbe(
+            token=lambda a: "t", transport=httpx.MockTransport(h), devre_acildi=lambda p: None
+        )
+    )
+    return istekler
+
+
+def test_silme_outbox_ap_delete_content_ucuna_gider(engine: Engine, hex_proje, make_user) -> None:
+    """ap-eval-v1 1.1: sohbet silme ve saklama temizliği olayları `POST
+    /v1/interactions:delete-content`'e nedene göre gider; sonuç `accepted` (idempotent)."""
+    import httpx
+
+    from tp_core.features.ap_guard import mirror
+    from tp_core.integrations.agent_probe.guard import istemci
+
+    user = make_user()
+    sid, mid = _mesaj(engine, user, icerik="s", cevap_metni="c")
+    _sid2, mid2 = _mesaj(engine, user, icerik="s2", cevap_metni="c2")
+    with engine.begin() as c:
+        etkilesim.outbox_yaz(c, mid)
+        etkilesim.outbox_yaz(c, mid2)
+        # interaction satırları zaten gönderilmiş sayılır (yalnız silmeyi sınarız).
+        for o in depo.bekleyenler(c, PID):
+            depo.gonderildi_yaz(c, PID, [(o.id, "accepted", None)])
+        assert etkilesim.silme_yaz(c, sohbet_id=sid) == 1
+        c.execute(text("DELETE FROM asistan_mesaj WHERE id = :m"), {"m": mid2})
+        assert etkilesim.silme_yaz(c) == 1  # saklama temizliği
+    istekler = _silme_istemcisi(
+        lambda g: httpx.Response(
+            200,
+            json={
+                "deleted": g["interaction_ids"][:1],
+                "already_deleted": [],
+                "not_found": g["interaction_ids"][1:],
+                "skipped_legacy": 0,
+            },
+        )
+    )
+    try:
+        sonuc = mirror.TurSonucu(kip="http")
+        mirror.outbox_bosalt(engine, k.kurulum(PID), sonuc)
+    finally:
+        istemci.istemci_ayarla(None)
+    assert {i["yol"] for i in istekler} == {"/v1/interactions:delete-content"}
+    nedenler = {i["govde"]["reason"]: i["govde"]["interaction_ids"] for i in istekler}
+    assert nedenler == {"tp_conversation_deleted": [str(mid)], "tp_retention_expired": [str(mid2)]}
+    assert all(i["govde"]["schema_version"] == "1.1" and i["pid"] == PID for i in istekler)
+    assert all("tp_ref" not in i["govde"] for i in istekler)
+    assert sonuc.gonderilen == 2 and sonuc.atlanan == 0 and sonuc.hata is None
+    with engine.connect() as c:
+        sonuclar = (
+            c.execute(
+                text(
+                    "SELECT g.sonuc FROM guard_gonderildi g "
+                    "JOIN guard_outbox o ON o.id = g.outbox_id "
+                    "WHERE o.tur = 'silme'"
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert sorted(sonuclar) == ["accepted", "accepted"]
+
+
+def test_silme_400_reddedilir_401_turu_durdurur(engine: Engine, hex_proje, make_user) -> None:
+    import httpx
+
+    from tp_core.integrations.agent_probe.guard import istemci
+
+    ap = k.kurulum(PID)
+    olay = etkilesim.SilmeOlayi(project_id=PID, interaction_id=str(uuid.uuid4()))
+    _silme_istemcisi(lambda g: httpx.Response(400, json={"error": "invalid_request"}))
+    try:
+        ack = gonderim.GONDERICILER["silme"](ap, [olay])
+        assert [r.id for r in ack.rejected] == [olay.interaction_id]
+        _silme_istemcisi(lambda g: httpx.Response(401, json={"error": "invalid_caller"}))
+        with pytest.raises(istemci.ApYapilandirmaHatasi):
+            gonderim.GONDERICILER["silme"](ap, [olay])
+    finally:
+        istemci.istemci_ayarla(None)
+
+
+def test_silme_istegi_tam_olarak_bir_hedef() -> None:
+    from tp_core.vendor.ap_contracts.evaluation import InteractionContentDeleteRequest, TpRef
+
+    with pytest.raises(ValueError):
+        InteractionContentDeleteRequest(project_id=PID)
+    with pytest.raises(ValueError):
+        InteractionContentDeleteRequest(
+            project_id=PID, interaction_ids=["a" * 10], tp_ref=TpRef(session_id="s1")
+        )
+    assert InteractionContentDeleteRequest(project_id=PID, tp_ref=TpRef(session_id="s1")).tp_ref

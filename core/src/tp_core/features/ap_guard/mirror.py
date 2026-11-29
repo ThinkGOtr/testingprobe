@@ -211,7 +211,7 @@ def _gonder_parti(
                     sonuc.bekleyen_tursuz += len(ciftler)
                     continue
                 ack = gonderici(ap, [k for _, k in ciftler])
-                if ack is None:  # AP'de karşılık gelen uç yok (ör. silme, ap-eval-v1 1.0)
+                if ack is None:  # AP'de karşılık gelen uç yok (gönderici None döndürür)
                     yazilacak += [(o.id, "skipped", f"ap_{tur}_ucu_yok") for o, _ in ciftler]
                     continue
         except PidUyusmazligi as exc:

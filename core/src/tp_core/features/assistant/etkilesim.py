@@ -15,10 +15,12 @@ türetir.
   sohbeti silinmişse ya da mesaj `done` değilse `None` → `guard_gonderildi.sonuc='skipped'`.
   Gönderim yöntemi: `istemci.interactions(ap, [kayıtlar])` (`POST /v1/interactions:ingest`; proje
   başına ≤100). Kurucu `ValueError` yükseltirse kayıt sözleşmeye uymuyordur → `rejected`.
-- `silme` → `SilmeOlayi(interaction_id)`. Sohbet silme ve 90 gün saklama temizliği daha önce
-  gönderilmiş etkileşimler için yazar (§11.2-12: AP'den içerik silinir, skor ve meta kalır).
-  **Açık:** ap-eval-v1 1.0'da silme ucu YOK; A2 bu olayı uç gelene kadar `skipped`
-  (`hata='ap_silme_ucu_yok'`) yazmalıdır (kayıt outbox'ta kalır, uç gelince yeniden gönderilebilir).
+- `silme` → `SilmeOlayi(interaction_id, neden)`. Sohbet silme (`tp_conversation_deleted`) ve 90
+  gün saklama temizliği (`tp_retention_expired`) daha önce gönderilmiş etkileşimler için yazar
+  (§11.2-12: AP'den içerik silinir, skor ve meta kalır). Gönderim: ap-eval-v1 1.1
+  `POST /v1/interactions:delete-content` (`interaction_ids`, nedene göre gruplu, ≤500; uç
+  idempotent). `deleted`, `already_deleted` ve `not_found` kimlikleri tamamlanmış sayılır
+  (`accepted`); 400 `invalid_request` satırları `rejected`; 401/403 tur hatasıdır (satır bekler).
 
 **Skor gösterimi (§4A.5-4, §11.2-2):** Kanonik etkileşim skoru YALNIZ AP'de hesaplanır; TP
 `GET /v1/interactions/{id}/score` yanıtındaki `overall` değerini AYNEN gösterir (süreç içi TTL
@@ -51,6 +53,10 @@ SISTEM: Final = "tp.assistant"
 AI_SYSTEM_ID: Final = "tp-assistant"
 TUR_ETKILESIM: Final = "interaction"
 TUR_SILME: Final = "silme"
+NEDEN_SOHBET_SILINDI: Final = "tp_conversation_deleted"
+NEDEN_SAKLAMA_DOLDU: Final = "tp_retention_expired"
+_NEDENLER: Final = frozenset({NEDEN_SOHBET_SILINDI, NEDEN_SAKLAMA_DOLDU, "user_request"})
+SILME_PARTISI: Final = 500
 KAYNAK_ESLEME: Final = {
     "model": "canli",
     "sozluk": "sozluk",
@@ -118,9 +124,16 @@ def silme_yaz(conn: Connection, *, sohbet_id: uuid.UUID | None = None) -> int:
             pid_param(s=sohbet_id),
         ).scalars()
     )
+    neden = NEDEN_SOHBET_SILINDI if sohbet_id is not None else NEDEN_SAKLAMA_DOLDU
     for mid in ids:
         depo.outbox_ekle(
-            conn, pid, tur=TUR_SILME, kaynak_tablo="asistan_mesaj", kaynak_id=mid, system=SISTEM
+            conn,
+            pid,
+            tur=TUR_SILME,
+            kaynak_tablo="asistan_mesaj",
+            kaynak_id=mid,
+            system=SISTEM,
+            meta={"neden": neden},
         )
     return len(ids)
 
@@ -134,6 +147,7 @@ class SilmeOlayi:
 
     project_id: str
     interaction_id: str
+    neden: str = "tp_conversation_deleted"
 
 
 def _aktor(kullanici_id: Any) -> str:
@@ -331,8 +345,13 @@ def _etkilesim_kurucusu(conn: Connection, satir: OutboxSatiri) -> Any | None:
 
 @kurucu_kaydet(TUR_SILME)
 def _silme_kurucusu(conn: Connection, satir: OutboxSatiri) -> SilmeOlayi:
-    """Outbox `silme` → `SilmeOlayi` (ap-eval-v1 1.0'da uç yok; modül belgesine bakın)."""
-    return SilmeOlayi(project_id=satir.project_id, interaction_id=str(satir.kaynak_id))
+    """Outbox `silme` → `SilmeOlayi` (neden satır meta'sından; eski satırlarda sohbet silme)."""
+    neden = (satir.meta or {}).get("neden")
+    return SilmeOlayi(
+        project_id=satir.project_id,
+        interaction_id=str(satir.kaynak_id),
+        neden=neden if neden in _NEDENLER else NEDEN_SOHBET_SILINDI,
+    )
 
 
 # ------------------------------------------------------------------ skor gösterimi
@@ -410,7 +429,60 @@ def _etkilesim_gondericisi(ap: Any, kayitlar: list[Any]) -> Any:
     return istemci().interactions(ap, kayitlar)
 
 
+@dataclass(frozen=True)
+class _Ret:
+    id: str
+
+
+@dataclass
+class SilmeAck:
+    """`guard.mirror`'ın beklediği ack biçimi (`rejected[].id`)."""
+
+    accepted: int = 0
+    duplicates: int = 0
+    rejected: list[_Ret] | None = None
+
+    def __post_init__(self) -> None:
+        if self.rejected is None:
+            self.rejected = []
+
+
 @gonderici_kaydet(TUR_SILME)
-def _silme_gondericisi(ap: Any, kayitlar: list[Any]) -> None:
-    """ap-eval-v1 1.0'da silme ucu yok: `None` → satırlar `skipped` (`ap_silme_ucu_yok`)."""
-    return None
+def _silme_gondericisi(ap: Any, kayitlar: list[Any]) -> SilmeAck:
+    """`SilmeOlayi` listesi → AP `POST /v1/interactions:delete-content` (ap-eval-v1 1.1).
+
+    Nedene göre gruplanır, ≤500'lük partiler. Uç idempotenttir: `deleted`, `already_deleted`,
+    `not_found` tamamlanmış sayılır (yeniden gönderim gerekmez). 400 `invalid_request` →
+    partinin satırları `rejected` (sonsuz yeniden deneme yok); diğer hatalar (401/403, 5xx,
+    ağ) yükselir ve `guard.mirror` turu durdurur, satırlar outbox'ta bekler."""
+    from tp_core.integrations.agent_probe.guard.hazirla import PidUyusmazligi
+    from tp_core.integrations.agent_probe.guard.istemci import ApYapilandirmaHatasi, istemci
+    from tp_core.vendor.ap_contracts.evaluation import InteractionContentDeleteRequest
+
+    if any(k.project_id != ap.pid for k in kayitlar):
+        raise PidUyusmazligi("silme olayı bağlamdaki projeye ait değil")
+    ack = SilmeAck()
+    gruplar: dict[str, list[str]] = {}
+    for k in kayitlar:
+        gruplar.setdefault(k.neden, []).append(k.interaction_id)
+    for neden, kimlikler in gruplar.items():
+        tekil = list(dict.fromkeys(kimlikler))
+        for i in range(0, len(tekil), SILME_PARTISI):
+            parti = tekil[i : i + SILME_PARTISI]
+            try:
+                istek = InteractionContentDeleteRequest(
+                    project_id=ap.pid, interaction_ids=parti, reason=neden
+                )
+                yanit = istemci().interactions_delete_content(ap, istek)
+            except ApYapilandirmaHatasi as exc:
+                if exc.durum != 400:
+                    raise
+                log.warning("AP içerik silme isteğini reddetti (400 %s)", exc.kod)
+                ack.rejected += [_Ret(x) for x in parti]  # type: ignore[operator]
+                continue
+            except ValueError:  # sözleşmeye uymayan kimlik (şema): parti reddedilir
+                ack.rejected += [_Ret(x) for x in parti]  # type: ignore[operator]
+                continue
+            ack.accepted += len(yanit.deleted)
+            ack.duplicates += len(yanit.already_deleted) + len(yanit.not_found)
+    return ack

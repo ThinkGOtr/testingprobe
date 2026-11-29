@@ -148,6 +148,45 @@ class InteractionIngestBatch(WireModel):
         return [i.interaction_id for i in self.interactions if i.project_id != header_pid]
 
 
+# ------------------------------------------------------------------ içerik silme (ap-eval-v1 1.1)
+# YEREL EK (entegrasyon, 2026-11-29): AP `agent_probe` (int-ap) `ap_contracts/evaluation.py` ile
+# birebir. Kaynak depo (aiprobe-platform contracts) 1.1'i işleyince yeniden vendor'lanacak; PIN'e
+# bakın. JSON şemaları (contracts/, SHA256SUMS) bu ekte DEĞİŞMEDİ.
+
+
+class TpRef(WireModel):
+    """TP'deki silinen sohbetin kimliği: o oturumun (session_id) tüm etkileşimleri."""
+
+    session_id: SessionId
+
+
+ContentDeleteReason = Literal["tp_conversation_deleted", "tp_retention_expired", "user_request"]
+
+
+class InteractionContentDeleteRequest(WireModel):
+    """`POST /v1/interactions:delete-content` (yalnız TP SA'sı, aynı proje). İçerik silinir; skor
+    ve meta kalır. `interaction_ids` ya da `tp_ref` alanlarından TAM OLARAK biri verilir."""
+
+    schema_version: SchemaVersion = "1.1"
+    project_id: ProjectId
+    interaction_ids: list[ItemId] | None = Field(default=None, min_length=1, max_length=500)
+    tp_ref: TpRef | None = None
+    reason: ContentDeleteReason = "tp_conversation_deleted"
+
+    @model_validator(mode="after")
+    def _exactly_one(self) -> InteractionContentDeleteRequest:
+        if (self.interaction_ids is None) == (self.tp_ref is None):
+            raise ValueError("interaction_ids ya da tp_ref alanlarından tam olarak biri verilmeli")
+        return self
+
+
+class InteractionContentDeleteAck(WireModel):
+    deleted: list[ItemId] = Field(max_length=10000)
+    already_deleted: list[ItemId] = Field(max_length=10000)
+    not_found: list[ItemId] = Field(max_length=500)
+    skipped_legacy: int = Field(default=0, ge=0)
+
+
 # ------------------------------------------------------------------ skor
 
 DimensionKind = Literal["quality", "security"]

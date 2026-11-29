@@ -5,3 +5,6 @@ dal: feat/apu-c-sozlesme
 sha: bafc334784c2869adcc0be8dce6bd95486205f30
 paket: packages/ap-contracts-py/ap_contracts (1.0.0)
 sozlesmeler: contracts/ (fikstürler hariç; SHA256SUMS ile doğrulanır; tests/unit/integrations/test_ap_contracts_vendor.py)
+yerel_ek: ap-eval-v1 1.1 içerik silme modelleri (TpRef, InteractionContentDeleteRequest,
+  InteractionContentDeleteAck) evaluation.py'ye elle eklendi (int-ap ap_contracts ile birebir);
+  kaynak depo 1.1'i işleyince yeniden vendor'lanacak ve bu satır kalkacak.
