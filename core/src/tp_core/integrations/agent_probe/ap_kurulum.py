@@ -179,7 +179,7 @@ def ayristir(pid: str, degerler: Mapping[str, str | None], org_id: str | None = 
         modes=modes,
         on_unavailable="defer_then_open" if on_unav == "defer_then_open" else "defer_then_close",
         onay=onay,
-        ap_url=(degerler.get(ANAHTAR_URL) or "").strip().rstrip("/") or None,
+        ap_url=_kok(degerler.get(ANAHTAR_URL), "/v1/guard"),
         audience=(degerler.get(ANAHTAR_AUDIENCE) or "").strip() or "agent-probe",
         org_id=(org_id or (degerler.get(ANAHTAR_ORG) or "").strip() or None),
         ai_systems=tuple(sistemler),

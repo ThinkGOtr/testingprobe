@@ -110,7 +110,7 @@ def guard_jira_etiket(ctx: JobContext) -> dict[str, Any]:
     with session_scope() as s:
         req = s.get(Requirement, rid)
         anahtar = req.jira_key if req is not None else None
-        onceki = jira_etiketi.eklendi_mi(s.connection(), pid, str(rid)) if kaldir else None
+        onceki = jira_etiketi.etiket_acik_mi(s.connection(), pid, str(rid)) if kaldir else None
     if not anahtar:
         return {"durum": "atlandi", "neden": "jira_anahtari_yok"}
     if kaldir:

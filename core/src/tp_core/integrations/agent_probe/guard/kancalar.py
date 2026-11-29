@@ -291,10 +291,9 @@ class GuardGatewayKancasi:
             )
             if karantina:
                 olay = k.check_id or "yerel denetim"
-                return (
-                    f"[{tool} sonucu güvenlik nedeniyle okunmadı ({olay}). Yanıtı bu bilgi "
-                    "olmadan hazırla ve kullanıcıya bu kaynağın okunmadığını belirt.]"
-                )
+                # Biçim `features.assistant.denetim.KARANTINA_ONEKI` ile sabit: akış bunu
+                # cevaba görünür not olarak ekler ("… Yanıt bu bilgi olmadan hazırlandı.").
+                return f"[karantina] {tool} sonucu güvenlik nedeniyle okunmadı ({olay})."
             return None
         yerel = motor.yerel_karar(istek)
         _bulgu_yaz(

@@ -184,7 +184,7 @@ def _gonder_parti(
     olaylar: dict[str, list[tuple[depo.OutboxSatiri, Any]]] = {}
     with engine.connect() as conn:
         for o in satirlar:
-            kurucu = gonderim.KURUCULAR.get(o.tur)
+            kurucu = gonderim.kurucu(o.tur)
             if kurucu is None:
                 sonuc.bekleyen_tursuz += 1
                 continue
@@ -211,6 +211,9 @@ def _gonder_parti(
                     sonuc.bekleyen_tursuz += len(ciftler)
                     continue
                 ack = gonderici(ap, [k for _, k in ciftler])
+                if ack is None:  # AP'de karşılık gelen uç yok (ör. silme, ap-eval-v1 1.0)
+                    yazilacak += [(o.id, "skipped", f"ap_{tur}_ucu_yok") for o, _ in ciftler]
+                    continue
         except PidUyusmazligi as exc:
             _denetim(engine, pid, "agent_probe.pid_uyusmazligi", {"tur": tur, "hata": str(exc)})
             yazilacak += [(o.id, "rejected", "pid_uyusmazligi") for o, _ in ciftler]
@@ -230,8 +233,9 @@ def _gonder_parti(
             devam = False
             break
         reddedilen = {r.id for r in ack.rejected}
-        for o, _ in ciftler:
-            if str(o.id) in reddedilen:
+        for o, k in ciftler:
+            kimlik = getattr(k, "event_id", None) or getattr(k, "interaction_id", None)
+            if str(o.id) in reddedilen or (kimlik is not None and str(kimlik) in reddedilen):
                 yazilacak.append((o.id, "rejected", "ap_reddi"))
                 sonuc.reddedilen += 1
             else:

@@ -76,6 +76,12 @@ _KOD_SUREC: Final = re.compile(
     r"\beval\s*\(|\bexec\s*\(",
 )
 
+# TP'nin kendi `<untrusted … id="<16 hex>">` sarmalayıcıları (araç sonuçları geçitte sarılmıştır;
+# içerikteki etiketler `wrap_untrusted` ile `&lt;` olarak kaçırılır; ham etiket yalnız TP'nindir).
+# Tüm kanallarda atılır (geçit mesajları da sarılıdır). Ham girdideki taklit etiket T0'dan kaçsa da
+# zararsızdır: geçit sararken onu kaçırır; sınır kimliği içerikten türediği için tahmin edilemez.
+_TP_SARMALAYICI: Final = re.compile(r"<\s*/?\s*untrusted\b[^<>]*\bid=\"[0-9a-f]{16}\"[^<>]*>", re.I)
+
 SEGMENT_TAVANI: Final = 32 * 1024  # bu boyuttan büyük içerik T0 dışında (skipped_reason)
 
 
@@ -269,6 +275,7 @@ def tara(
     for sid, metin in segmentler:
         if not metin:
             continue
+        metin = _TP_SARMALAYICI.sub(" ", metin)
         if len(metin) > SEGMENT_TAVANI:
             atlanan.append(sid)
             metin = metin[:SEGMENT_TAVANI]

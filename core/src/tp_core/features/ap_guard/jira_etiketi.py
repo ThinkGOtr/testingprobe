@@ -86,6 +86,24 @@ def eklendi_mi(conn: Connection, pid: str, requirement_id: str) -> str | None:
     ).scalar()
 
 
+def etiket_acik_mi(conn: Connection, pid: str, requirement_id: str) -> str | None:
+    """Son tamamlanan etiket işlemi ekleme mi (etiket hâlâ duruyor mu)? Öyleyse `check_id`.
+    Engel kalkınca kaldırma yalnız bu durumda kuyruğa alınır (yinelenen "Kontrol tamamlandı"
+    yorumu yazılmaz)."""
+    r = conn.execute(
+        text(
+            "SELECT COALESCE((yuk ->> 'kaldir')::boolean, false) AS kaldir, "
+            "yuk ->> 'check_id' AS check_id FROM job WHERE project_id = :pid AND tur = :t "
+            "AND durum = 'done' AND (yuk ->> 'requirement_id') = :r "
+            "AND (sonuc ->> 'durum') IN ('eklendi', 'kaldirildi') ORDER BY bitis DESC LIMIT 1"
+        ),
+        {"pid": pid, "t": JOB_JIRA_ETIKET, "r": requirement_id},
+    ).first()
+    if r is None or r.kaldir:
+        return None
+    return r.check_id or ""
+
+
 def uygula(
     jira: Any,
     jira_key: str,

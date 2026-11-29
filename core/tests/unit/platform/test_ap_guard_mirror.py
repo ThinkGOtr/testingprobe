@@ -135,7 +135,16 @@ def test_iki_projeden_karisik_outbox_proje_basina_ayri_istek(engine: Engine, ap:
     assert _bekleyen(engine, P1) == 0 and _bekleyen(engine, P2) == 0
 
 
-def test_silinmis_kaynak_skipped_kurucusuz_tur_bekler(engine: Engine, ap: SahteAp) -> None:
+def test_silinmis_kaynak_skipped_kurucusuz_tur_bekler(
+    engine: Engine, ap: SahteAp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tp_core.integrations.agent_probe.guard import gonderim
+
+    # `interaction` kurucusu T-B'de kayıtlı; kurucusuz tür davranışı için gizlenir.
+    gercek = gonderim.kurucu
+    monkeypatch.setattr(
+        gonderim, "kurucu", lambda tur: None if tur == "interaction" else gercek(tur)
+    )
     with proje_icinde(P1), engine.begin() as c:
         depo.outbox_ekle(
             c,

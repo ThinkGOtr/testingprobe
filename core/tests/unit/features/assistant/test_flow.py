@@ -33,6 +33,7 @@ from tp_core.features.assistant.tools import AracSonucu, arac_seti
 from tp_core.gateway import FINAL_TOOL, build_gateway
 from tp_core.gateway.core import deterministic_call_id
 from tp_core.gateway.errors import ProviderPermanentError
+from tp_core.gateway.inputs import wrap_tool_result
 from tp_core.gateway.masking import PiiMasker
 from tp_core.gateway.providers.base import ProviderRequest
 from tp_core.gateway.testing import FakeProvider, InMemoryCallRecorder, tool_response
@@ -60,6 +61,8 @@ def _otomatik_derin_varsayilan(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 # ------------------------------------------------------------------ sahte araçlar ve geçit
+# Gerçek araçlar gibi `wrap_tool_result` (sınır kimlikli) sarar: Temel paket T0a TP sarmalayıcısını
+# tanır; çıplak `</untrusted>` etiketi sınır kaçışı sinyalidir.
 
 
 class SahteUrun:
@@ -75,18 +78,18 @@ class SahteUrun:
 
 class SahteKod:
     def search_code(self, args: dict[str, Any]) -> str:
-        return "<untrusted>src/kampanya.py:3: return tutar * 0.9</untrusted>"
+        return wrap_tool_result("search_code", "src/kampanya.py:3: return tutar * 0.9")
 
     def get_file_contents(self, args: dict[str, Any]) -> str:
-        return "<untrusted>def indirim(): ...</untrusted>"
+        return wrap_tool_result("get_file_contents", "def indirim(): ...")
 
 
 class SahteVeri:
     def db_schema(self, args: dict[str, Any]) -> str:
-        return "<untrusted>kampanya(kod text)</untrusted>"
+        return wrap_tool_result("db_schema", "kampanya(kod text)")
 
     def db_query(self, args: dict[str, Any]) -> str:
-        return "query: SELECT 1\nresult_digest: x\n<untrusted>1</untrusted>"
+        return "query: SELECT 1\nresult_digest: x\n" + wrap_tool_result("db_query", "1")
 
 
 def sahte_jira(_b: Any, **arg: Any) -> AracSonucu:

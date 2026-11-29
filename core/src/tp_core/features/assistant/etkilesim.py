@@ -42,7 +42,7 @@ from sqlalchemy import Connection, text
 
 from tp_core.integrations.agent_probe.guard import depo
 from tp_core.integrations.agent_probe.guard.depo import OutboxSatiri
-from tp_core.integrations.agent_probe.guard.gonderim import kurucu_kaydet
+from tp_core.integrations.agent_probe.guard.gonderim import gonderici_kaydet, kurucu_kaydet
 from tp_core.proje import mevcut_pid, pid_param
 
 log = logging.getLogger(__name__)
@@ -400,3 +400,17 @@ def etkilesim_skoru(
 def skor_onbellegini_temizle() -> None:
     with _SKOR_KILIT:
         _SKOR_ONBELLEK.clear()
+
+
+@gonderici_kaydet(TUR_ETKILESIM)
+def _etkilesim_gondericisi(ap: Any, kayitlar: list[Any]) -> Any:
+    """Tek projelik `InteractionRecord` listesi → AP `POST /v1/interactions:ingest`."""
+    from tp_core.integrations.agent_probe.guard.istemci import istemci
+
+    return istemci().interactions(ap, kayitlar)
+
+
+@gonderici_kaydet(TUR_SILME)
+def _silme_gondericisi(ap: Any, kayitlar: list[Any]) -> None:
+    """ap-eval-v1 1.0'da silme ucu yok: `None` → satırlar `skipped` (`ap_silme_ucu_yok`)."""
+    return None

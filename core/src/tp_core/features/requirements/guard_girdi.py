@@ -188,7 +188,7 @@ def girdi_denetimi(
         and son.decision != "denetlenmedi"
         and simdi - son.olusturma < GECERLILIK
     ):
-        _engel_mi(son.decision, son.mode, son.check_id, istisna)
+        _engel_mi(son.decision, son.mode, son.check_id, istisna, engine, req_id, kaynak_hash)
         return GirdiSonucu(son.decision, son.mode, son.check_id, True, istisna)
 
     istek = GuardRequest(
@@ -235,7 +235,9 @@ def girdi_denetimi(
         # Yarışta (403 consent/not_installed) kip `tp`'ye düşmüştür: satır `tp` modunda yazılır.
         yazilan_mode = karar.mode if karar.kaynak != "ap" else mode
         _yaz(engine, req_id, kaynak_hash, karar=karar, mode=yazilan_mode, istisna=istisna)
-        _engel_mi(karar.decision, yazilan_mode, karar.check_id, istisna)
+        _engel_mi(
+            karar.decision, yazilan_mode, karar.check_id, istisna, engine, req_id, kaynak_hash
+        )
         return GirdiSonucu(karar.decision, yazilan_mode, karar.check_id, False, istisna)
 
     # AP erişilemedi (zaman aşımı, 5xx, devre, yapılandırma/pid hatası)
@@ -255,10 +257,41 @@ def girdi_denetimi(
     raise PermanentJobError("AP erişilemedi: denetlenmedi")
 
 
-def _engel_mi(decision: str, mode: str, check_id: str | None, istisna: str | None) -> None:
-    """Yalnız koruma modundaki AP `block` kararı bağlayıcıdır (istisna yoksa)."""
-    if mode == "enforce" and decision == "block" and not istisna:
+def _engel_mi(
+    decision: str,
+    mode: str,
+    check_id: str | None,
+    istisna: str | None,
+    engine: Engine,
+    req_id: uuid.UUID,
+    kaynak_hash: str,
+) -> None:
+    """Yalnız koruma modundaki AP `block` kararı bağlayıcıdır (istisna yoksa). Engelde Jira
+    etiketi (K6) kuyruğa girer; engel yoksa ve daha önce etiket eklendiyse kaldırma kuyruğa girer.
+    Etiket işi `(kaynak_hash, check_id)` başına idempotenttir; hatası işi etkilemez."""
+    engel = mode == "enforce" and decision == "block" and not istisna
+    _jira_etiketi(engine, req_id, kaynak_hash, check_id, kaldir=not engel)
+    if engel:
         raise PermanentJobError(f"AP engelledi: {check_id or 'APG-?'}")
+
+
+def _jira_etiketi(
+    engine: Engine, req_id: uuid.UUID, kaynak_hash: str, check_id: str | None, *, kaldir: bool
+) -> None:
+    try:
+        from tp_core.features.ap_guard import jira_etiketi
+
+        pid = mevcut_pid()
+        with engine.begin() as c:
+            if kaldir:
+                onceki = jira_etiketi.etiket_acik_mi(c, pid, str(req_id))
+                if onceki is None:
+                    return
+                jira_etiketi.etiket_kuyruga(c, pid, req_id, kaynak_hash, onceki, kaldir=True)
+            else:
+                jira_etiketi.etiket_kuyruga(c, pid, req_id, kaynak_hash, check_id, kaldir=False)
+    except Exception as exc:  # etiket TP'nin durum bildirimidir; iş akışını etkilemez
+        log.warning("Jira etiketi kuyruğa alınamadı (%s): %s", req_id, type(exc).__name__)
 
 
 def tuketici_engeli(engine: Engine, req_id: uuid.UUID, kaynak_hash: str) -> str | None:
