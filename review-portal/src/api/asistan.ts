@@ -20,6 +20,8 @@ export interface AsistanDurumu {
   kalan_soru?: number | null;
   /** Model hazır mı (öneri "Başka ne yapabilirim?" ve "Daha ayrıntılı incele" için); yoksa `mod==="live"`. */
   model_hazir?: boolean | null;
+  /** Projede Agent Probe kurulu ve etkileşim kaydı açık (v4.1 §8.3a): panel bilgilendirme notu. */
+  ap_kurulu?: boolean | null;
 }
 
 export interface Sohbet {
@@ -59,6 +61,13 @@ export interface CevapDenetimi {
   /** Cevap içerik kontrolü sınırında kısaltıldı (açıklama notu `notlar`'da). */
   kesildi?: boolean;
 }
+/** Agent Probe etkileşim skoru (kanonik sayı; TP hesaplamaz). */
+export interface EtkilesimSkoru {
+  durum: "scoring" | "scored" | "not_sampled" | "tp_blocked" | "tp_check_failed" | "judge_error" | "unchecked";
+  overall: number | null;
+  karar: "pass" | "warn" | "fail" | "blocked" | null;
+}
+
 export type AsistanAmaci = "assistant" | "assistant_deep";
 
 export type BlokTuru = "baslik" | "paragraf" | "liste" | "kod";
@@ -155,6 +164,8 @@ export interface AsistanMesaji {
   geri_bildirim: -1 | 1 | null;
   olusturma: string;
   tamamlanma: string | null;
+  /** Kanonik etkileşim skoru (AP'de hesaplanır, TP aynen gösterir; v4.1 §4A.5). AP yoksa null/yok. */
+  etkilesim_skoru?: EtkilesimSkoru | null;
   // Core `mesaj_ozeti` adım kodu ve "başladı" bilgisi yazmaz: adım yalnız `assistant.step`
   // olayıyla gelir, başlama `durum === "running"` ile anlaşılır.
 }

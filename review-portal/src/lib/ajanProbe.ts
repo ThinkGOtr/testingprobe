@@ -15,6 +15,16 @@ export const AJAN_TESTI_BITMEDI: ReadonlySet<AjanTestiDurumu> = new Set(["queued
 /** Ajan ürününe bağlı gereksinimde case üretim/review/yayın düğmelerinin pasiflik nedeni. */
 export const AJAN_URUNU_NEDENI = "Ajan ürünü — test Agent Probe'da koşar";
 
+/** v4.1 §5.4d (L5): projede Agent Probe kurulu değil — ürün listesi yok, simülasyon üretimde çalışmaz. */
+export const GENISLETILEBILIR_BASLIK = "Agent Probe ile genişletilebilir";
+export const GENISLETILEBILIR_ACIKLAMASI =
+  "Bu projede Agent Probe kurulu değil. AI ajan ürünlerini test etmek için Agent Probe AI Probe'da proje yöneticisi tarafından etkinleştirilir; ajan ürünleri projenin AI sistemlerinden gelir.";
+
+/** Ürün listesi AP kurulu olmadığı için boş mu (`kaynak: "yok"` ya da `genisletilebilir`). */
+export function genisletilebilirMi(y: { kaynak?: string; genisletilebilir?: boolean } | null | undefined): boolean {
+  return !!y && (y.kaynak === "yok" || y.genisletilebilir === true);
+}
+
 export const SIMULASYON_ACIKLAMASI =
   "Agent Probe bu sürümde simüle edilir; yalnız Agent Probe'da ön tanımları tamamlanmış ürünler görünür. Sonuçlar temsilidir.";
 

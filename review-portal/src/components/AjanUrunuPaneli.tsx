@@ -7,7 +7,7 @@ import { api } from "../api/client";
 import { ApiError } from "../api/http";
 import type { AjanTestiGorunumu, AjanTestiTalebi } from "../api/types";
 import { useVeri, type VeriDurumu } from "../hooks";
-import { AJAN_TESTI_BITMEDI, AJAN_TESTI_DURUMU, SIMULASYON_ACIKLAMASI } from "../lib/ajanProbe";
+import { AJAN_TESTI_BITMEDI, AJAN_TESTI_DURUMU, GENISLETILEBILIR_ACIKLAMASI, GENISLETILEBILIR_BASLIK, SIMULASYON_ACIKLAMASI, genisletilebilirMi } from "../lib/ajanProbe";
 import { tarih } from "../lib/format";
 import { useIzin } from "../auth";
 import { useBildirim } from "./Bildirim";
@@ -203,6 +203,11 @@ export function AjanUrunuPaneli({
             <p className="soluk kucuk">
               Test edilen ürün bir AI ajanıysa gereksinimi Agent Probe'daki ürünüyle bağlayın: test Agent Probe'da koşar, case üretilmez.
             </p>
+            {genisletilebilirMi(urunler.veri) ? (
+              <p data-testid="ap-genisletilebilir-panel">
+                <strong>{GENISLETILEBILIR_BASLIK}.</strong> <span className="soluk kucuk">{GENISLETILEBILIR_ACIKLAMASI}</span>
+              </p>
+            ) : (
             <div className="alan alan-satir">
               <label htmlFor={`${govdeId}-urun`}>Ajan ürünü</label>
               <select id={`${govdeId}-urun`} value={secim} onChange={(e) => setSecim(e.target.value)}>
@@ -224,6 +229,7 @@ export function AjanUrunuPaneli({
                 Ürün AI ajanı olarak bağla
               </IslemDugmesi>
             </div>
+            )}
           </div>
         )}
       </Kart>

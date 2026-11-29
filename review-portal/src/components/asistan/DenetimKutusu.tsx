@@ -3,7 +3,10 @@
 // Kullanıcıya puan gösterilmez: geçen cevapta işaret yok; uyarı/engelde kısa başlık + kategori,
 // puan/gerekçe/kaynak <details> içindeki ayrıntıda (dokunmatik ve klavyeyle açılır). Engel ve uyarı
 // açıklama metni backend'dedir (cevap bloğu / "Denetim uyarısı" notu); kutu aynı açıklamayı tekrar yazmaz.
-import type { CevapDenetimi, DenetimOzeti } from "../../api/asistan";
+// AP ürünleştirme v4.1 §4A.5: TP'nin kendi puanının adı "İçerik kontrolü (TP)"dir ve hiçbir yerde "skor"
+// diye anılmaz. Kanonik "Etkileşim skoru" yalnız Agent Probe'dan gelir (TP hesaplamaz) ve yalnız
+// "Kontrol ayrıntısı" bölümünde görünür; cevabın yanında rozet yoktur (§11.2-2).
+import type { CevapDenetimi, DenetimOzeti, EtkilesimSkoru } from "../../api/asistan";
 import { DENETIM_KAYNAGI, kategoriEtiketi } from "../../lib/ajanProbe";
 import { Cip } from "../ui";
 
@@ -49,14 +52,41 @@ export function DenetimRozeti({ denetim }: { denetim: CevapDenetimi }) {
   );
 }
 
-function Ayrinti({ denetim }: { denetim: CevapDenetimi }) {
+/** "Kontrol ayrıntısı"ndaki Etkileşim skoru satırı (AP kanonik skoru aynen; yoksa null). */
+export function etkilesimSkoruMetni(s: EtkilesimSkoru | null | undefined): string | null {
+  if (!s) return null;
+  switch (s.durum) {
+    case "scored":
+      return s.overall == null ? "Skorlanıyor…" : `Etkileşim skoru ${s.overall}/100 · Agent Probe`;
+    case "scoring":
+      return "Skorlanıyor…";
+    case "not_sampled":
+      return "Kalite skorlanmadı (örneklem)";
+    case "tp_blocked":
+      return "TP engelledi";
+    case "tp_check_failed":
+      return "TP denetimi çalışmadı";
+    case "judge_error":
+      return "Etkileşim skoru alınamadı · Agent Probe";
+    default:
+      return null;
+  }
+}
+
+function Ayrinti({ denetim, skor }: { denetim: CevapDenetimi | null; skor?: EtkilesimSkoru | null }) {
   const yonler: [string, DenetimOzeti][] = [];
-  if (denetim.soru) yonler.push(["Soru", denetim.soru]);
-  if (denetim.cevap) yonler.push(["Cevap", denetim.cevap]);
-  if (yonler.length === 0) return null;
+  if (denetim?.soru) yonler.push(["Soru", denetim.soru]);
+  if (denetim?.cevap) yonler.push(["Cevap", denetim.cevap]);
+  const skorMetni = etkilesimSkoruMetni(skor);
+  if (yonler.length === 0 && !skorMetni) return null;
   return (
     <details className="asistan-denetim-ayrinti" data-testid="denetim-ayrinti">
       <summary>Kontrol ayrıntısı</summary>
+      {skorMetni && (
+        <p className="asistan-etkilesim-skoru" data-testid="etkilesim-skoru">
+          {skorMetni}
+        </p>
+      )}
       <dl>
         {yonler.map(([yon, o]) => {
           const kat = anlamliKategoriler(o).map(kategoriEtiketi);
@@ -64,7 +94,7 @@ function Ayrinti({ denetim }: { denetim: CevapDenetimi }) {
             <div key={yon}>
               <dt>{yon}</dt>
               <dd>
-                {KARAR_METNI[o.karar] ?? o.karar} · puan {o.puan}/100 · {kat.length ? kat.join(", ") : "Temiz"}
+                İçerik kontrolü (TP): {KARAR_METNI[o.karar] ?? o.karar} · puan {o.puan}/100 · {kat.length ? kat.join(", ") : "Temiz"}
                 {o.gerekce && <div>Gerekçe: {o.gerekce}</div>}
                 <div className="soluk">Kaynak: {DENETIM_KAYNAGI[o.kaynak] ?? o.kaynak}</div>
               </dd>
@@ -97,13 +127,22 @@ export function DenetimKutusu({
   denetim,
   notlar = [],
   bloklardaAciklama = false,
+  etkilesimSkoru,
+  hataBildir,
 }: {
   denetim: CevapDenetimi | null | undefined;
   notlar?: string[];
   /** Cevap blokları açıklamayı zaten taşıyor (D4 engel/çalışmıyor cevabı). */
   bloklardaAciklama?: boolean;
+  /** Agent Probe etkileşim skoru (mesaj alanı); yalnız ayrıntıda gösterilir. */
+  etkilesimSkoru?: EtkilesimSkoru | null;
+  /** Engelde "Bunun bir hata olduğunu düşünüyorum" → mevcut geri bildirim akışı (Faydasız, -1). */
+  hataBildir?: () => void;
 }) {
-  if (!denetim) return null;
+  if (!denetim) {
+    // İçerik kontrolü kapalı ama AP skoru var: yalnız ayrıntı.
+    return etkilesimSkoruMetni(etkilesimSkoru) ? <Ayrinti denetim={null} skor={etkilesimSkoru} /> : null;
+  }
   if (denetim.karar === "calismiyor") {
     return (
       <div className="uyari-kutusu uyari-hata asistan-denetim" role="alert" data-testid="denetim-kutusu">
@@ -120,7 +159,14 @@ export function DenetimKutusu({
       <div className="uyari-kutusu uyari-uyari asistan-denetim" role="note" data-testid="denetim-kutusu">
         <strong>{denetimBasligi(denetim)}</strong>
         <Kategoriler etiketler={denetim.kategori_etiketi ? [denetim.kategori_etiketi] : anlamliKategoriler(o).map(kategoriEtiketi)} />
-        <Ayrinti denetim={denetim} />
+        {hataBildir && (
+          <div>
+            <button type="button" className="dugme dugme-hayalet dugme-kucuk" data-testid="denetim-hata-bildir" onClick={hataBildir}>
+              Bunun bir hata olduğunu düşünüyorum
+            </button>
+          </div>
+        )}
+        <Ayrinti denetim={denetim} skor={etkilesimSkoru} />
       </div>
     );
   }
@@ -138,9 +184,10 @@ export function DenetimKutusu({
             <Kategoriler etiketler={kat} />
           </>
         )}
-        <Ayrinti denetim={denetim} />
+        <Ayrinti denetim={denetim} skor={etkilesimSkoru} />
       </div>
     );
   }
-  return null;
+  // Geçen cevapta kutu ve işaret yok; AP skoru varsa yalnız katlanmış ayrıntı.
+  return etkilesimSkoruMetni(etkilesimSkoru) ? <Ayrinti denetim={denetim} skor={etkilesimSkoru} /> : null;
 }

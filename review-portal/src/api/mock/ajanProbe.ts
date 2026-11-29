@@ -61,7 +61,11 @@ let baglantilar: Record<string, Baglanti> = {};
 let talepler: MockTalep[] = [];
 let sayac = 0;
 
+/** Mock davranış ayarı: `apYok` → ürün listesi `kaynak: "yok"`. */
+export const ajanMockAyar = { apYok: false };
+
 export function ajanMockSifirla(): void {
+  ajanMockAyar.apYok = false;
   baglantilar = {};
   talepler = [];
   sayac = 0;
@@ -161,9 +165,13 @@ export function ajanProbeRotalari(
       /^\/agent-probe\/products$/,
       () => {
         izinGerekli("requirement.read");
+        // v4.1 §5.4d: AP kurulu değilken ürün listesi yok ("Agent Probe ile genişletilebilir").
+        if (ajanMockAyar.apYok) return { kip: "tp", simulasyon: false, kaynak: "yok", genisletilebilir: true, urunler: [] };
         return {
           kip: "sim",
           simulasyon: true,
+          kaynak: "sim",
+          genisletilebilir: false,
           urunler: MOCK_AJAN_URUNLERI.filter((u) => u.hazir).map((u) => ({ ...urunOzeti(u), bagli_gereksinimler: bagliGereksinimler(u.kod, gereksinimBul) })),
         };
       },
