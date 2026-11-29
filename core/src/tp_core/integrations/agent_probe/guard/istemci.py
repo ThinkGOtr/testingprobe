@@ -70,6 +70,12 @@ class _Devre:
 TokenSaglayici = Callable[[str], str]
 
 
+def _varsayilan_bildirim(pid: str) -> None:
+    from tp_core.integrations.agent_probe.guard import bildirim
+
+    bildirim.devre_acildi(pid)
+
+
 def _varsayilan_token(audience: str) -> str:
     from tp_core.auth import aiprobe
 
@@ -86,8 +92,11 @@ class HttpAgentProbe:
         transport: httpx.BaseTransport | None = None,
         saat: Callable[[], float] = time.monotonic,
         zaman_asimi_s: float = ZAMAN_ASIMI_S,
+        devre_acildi: Callable[[str], None] | None = None,
     ) -> None:
         self._token = token or _varsayilan_token
+        # Devre açılınca (proje başına) çağrılır: Home bildirim merkezi (`bildirim.devre_acildi`).
+        self._devre_acildi = devre_acildi if devre_acildi is not None else _varsayilan_bildirim
         self._client = httpx.Client(
             transport=transport, timeout=zaman_asimi_s, follow_redirects=False
         )
@@ -114,8 +123,15 @@ class HttpAgentProbe:
             if d.hata >= DEVRE_ESIGI and d.acik_until <= self._saat():
                 d.acik_until = self._saat() + DEVRE_SURESI_S
                 d.hata = 0
-                return True
-            return False
+                acildi = True
+            else:
+                acildi = False
+        if acildi:
+            try:
+                self._devre_acildi(pid)
+            except Exception:  # bildirim hatası çağrıyı etkilemez
+                log.warning("devre bildirimi yazılamadı (proje %s)", pid)
+        return acildi
 
     # ------------------------------------------------------------ çekirdek istek
 
@@ -206,7 +222,23 @@ class HttpAgentProbe:
         if since:
             params["since"] = since
         ham = self._istek(ap, "GET", "/v1/guard/feed", params=params)
-        return wire.FeedResponse.model_validate(ham)
+        if not isinstance(ham, Mapping) or not isinstance(ham.get("events"), list):
+            raise ApSozlesmeHatasi("FeedResponse şemaya uymuyor")
+        # Zehirli olay feed'i kilitlemesin: şemaya uymayan olay atlanır (imleç yine ilerler).
+        olaylar = []
+        for ham_olay in ham["events"]:
+            try:
+                olaylar.append(wire.FeedEvent.model_validate(ham_olay))
+            except Exception:
+                log.warning("feed olayı sözleşmeye uymuyor; atlandı (proje %s)", ap.pid)
+        try:
+            return wire.FeedResponse(
+                events=olaylar,
+                next_cursor=ham.get("next_cursor"),
+                has_more=bool(ham.get("has_more")),
+            )
+        except Exception as exc:
+            raise ApSozlesmeHatasi("FeedResponse şemaya uymuyor") from exc
 
     def feedback(self, ap: ApKurulum, istek: wire.GuardFeedback) -> wire.FeedbackAck:
         ham = self._istek(ap, "POST", "/v1/guard/feedback", govde=_tel(istek))

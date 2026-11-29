@@ -176,6 +176,12 @@ const OLAY_ETIKETI: Record<string, string> = {
   "agent_probe.sonuc_islendi": "Agent Probe sonucu işlendi",
   "agent_probe.urun_baglandi": "Agent Probe ürünü bağlandı",
   "agent_probe.urun_baglantisi_kaldirildi": "Agent Probe ürün bağlantısı kaldırıldı",
+  "agent_probe.guard_dusus": "Agent Probe bağlantı yapılandırması hatalı",
+  "agent_probe.pid_uyusmazligi": "Agent Probe proje uyuşmazlığı engellendi",
+  "guard.karar": "Güvenlik kontrolü kararı",
+  "guard.inceleme_istegi": "Güvenlik kontrolü için inceleme istendi",
+  "guard.inceleme_sonucu": "Güvenlik kontrolü incelemesi sonuçlandı",
+  "guard.yeniden_kontrol": "Güvenlik kontrolü yeniden başlatıldı",
   // Kod üretimi
   "codegen.requested": "Kod üretimi istendi",
   "codegen.otomatik_hata": "Otomatik kod üretimi başarısız",
