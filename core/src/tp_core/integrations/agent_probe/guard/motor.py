@@ -5,6 +5,13 @@
 - `http`: `GuardClient.prepare()` + AP. Yerel T0a her durumda ayrıca çalışır (derin savunma) ve
   sonucu `GuardSonucu.yerel`'dedir. `403 consent_missing|not_installed` → yarış: o çağrı `tp`
   kipine düşer, denetim olayı yazılmaz.
+- **`degraded` (kod-tur2 Ö2, §5.3):** koruma modundaki kanalda AP'nin `degraded` yanıtı bağlayıcı
+  `allow` SAYILMAZ. Bütün kanallar (asistan, codegen, gateway ön kontrolü, asistan araç sonucu,
+  gereksinim girdisi, telafi) bu tek noktadan geçer: sonuç `erisilemedi=True` + `degraded=<neden>`
+  olur; kanal kendi "AP erişilemez, koruma" kuralını uygular (toplu: fail-defer; asistan: tp-gecit
+  uyar+ ya da kesin T0 → engel; codegen: PR açılmaz; araç sonucu: kesin T0 → karantina).
+  `degraded_reason=quota` ayrıca `kota=True`'dur: kanalın `on_degraded`'ı uygulanır (asistan ve
+  asistan aracı: engel; toplu: bekletme ve kapatma — `defer_then_open` uygulanmaz).
 
 `guard_check` kararı replay anahtarına girmez, record kipinde replay kaydına yazılmaz.
 """
@@ -38,8 +45,15 @@ class GuardSonucu:
     kip: GuardKipi
     karar: GuardDecision  # bağlayıcı adayı (http'de AP, diğerlerinde yerel)
     yerel: GuardDecision  # yerel T0a (her zaman)
-    erisilemedi: bool = False  # http istendi ama AP'ye ulaşılamadı
+    erisilemedi: bool = False  # http istendi ama AP'ye ulaşılamadı (ya da koruma + degraded)
     yaris: bool = False  # 403 consent_missing/not_installed
+    degraded: str | None = None  # koruma modunda bağlayıcı sayılmayan degraded yanıtın nedeni
+    ap_karar: GuardDecision | None = None  # degraded'da AP'nin (bağlayıcı olmayan) yanıtı
+
+    @property
+    def kota(self) -> bool:
+        """Aktör/proje kotası kaynaklı degraded (§5.3: `on_degraded` uygulanır)."""
+        return self.degraded == "quota"
 
 
 def _segment_ciftleri(istek: GuardRequest) -> list[tuple[str, str]]:
@@ -142,7 +156,28 @@ def guard_check(
         log.info("AP erişilemedi (proje %s): %s", istek.project_id, exc)
         y = yerel_karar(istek, kod=kod)
         return GuardSonucu(kip, y, y, erisilemedi=True)
-    return GuardSonucu(kip, karar, yerel)
+    return bagli_sonuc(GuardSonucu(kip, karar, yerel), ap.kanal_modu(istek.system))
+
+
+def bagli_sonuc(sonuc: GuardSonucu, kanal_modu: str) -> GuardSonucu:
+    """Koruma modunda `degraded` AP yanıtı bağlayıcı `allow` değildir (Ö2): erişilemez kuralına
+    çevrilir (`erisilemedi=True`, `degraded=<neden>`; kota → `kota`). Gözlemde aynen döner (karar
+    zaten bağlayıcı değildir; gereksinim girdisi satırı `degraded` işaretiyle yazar)."""
+    k = sonuc.karar
+    if sonuc.erisilemedi or k.kaynak != "ap" or not k.degraded or kanal_modu != "enforce":
+        return sonuc
+    neden = k.degraded_reason or "budget"
+    log.info(
+        "AP degraded yanıtı (%s) koruma modunda bağlayıcı sayılmadı (check %s)", neden, k.check_id
+    )
+    return GuardSonucu(
+        sonuc.kip,
+        sonuc.yerel,
+        sonuc.yerel,
+        erisilemedi=True,
+        degraded=neden,
+        ap_karar=k,
+    )
 
 
 def guard_mirror(

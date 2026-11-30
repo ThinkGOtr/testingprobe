@@ -11,12 +11,16 @@ Mod × kanal (gereksinim girdisi satırı):
 - `tp` / `sim` (Temel paket, REPLAY; kanal modu `off` da `tp`'dir): yerel T0a bulgusu yalnız
   uyarıdır; iş durmaz. İstisna: `TP_AP_SIM_MODE=enforce` ile sim provası koruma gibi davranır
   (kesin T0 bulgusu → `block` → `failed` + rozet; kod-tur1 Ö5).
-- Gözlem: AP senkron (3 s) çağrılır ama bağlayıcı değildir; erişilemezse iş hemen sürer ve
-  karar `denetlenmedi` yazılır (telafi T-A2).
+- Gözlem: AP **senkron beklenmez** (mimar Y-Ö3; gözlem TP'yi bloklamaz): yerel T0a çalışır,
+  satır `mode='shadow'`, `kaynak='tp-t0'` yazılır ve içerik asenkron aynayla (`guard_icerik` +
+  outbox) AP'ye gider; AP bulgusu feed'den `guard_bulgu`'ya döner (bağlayıcı değil).
 - Koruma: AP kararı bağlayıcıdır (`block` → `PermanentJobError('AP engelledi: APG-…')`). İstek
-  `budget_ms=15000` taşır; istemci ≈17 sn bekler (E1). Kota dışı `degraded` yanıt bağlayıcı
-  sayılmaz, ertelenir ve önbelleğe alınmaz (Ö1). Erişilemezse fail-defer: `GuardErtele`
-  1/5/15 dk, toplam >30 dk → `on_unavailable`.
+  `budget_ms=15000` taşır; istemci ≈17 sn bekler (E1). `degraded` yanıt bağlayıcı sayılmaz,
+  ertelenir ve önbelleğe alınmaz (Ö1, kod-tur2 Ö2; `motor.bagli_sonuc`). Erişilemezse fail-defer:
+  `GuardErtele` 1/5/15 dk, toplam >30 dk → `on_unavailable`. Kota kaynaklı `degraded` erişilemezlik
+  sayılmaz: `defer_then_open` uygulanmaz, süre dolunca iş kapanır (§5.3).
+- Dış yazım kapısı (`kapi.kapi_engeli`, kod-tur2 E1) gereksinimin son `guard_karar` satırını okur:
+  bağlayıcı `block` (istisnasız) yayını da kapatır (telafi `block` ya da istisna geri alındı).
 
 İstisna (`guard_istisna`, aynı `kaynak_hash`) varsa içerik yine denetlenir ama engellenmez.
 Yarış (`403 consent_missing|not_installed`) → o çağrı `tp` kipinde; olay yazılmaz. Yapılandırma
@@ -216,6 +220,8 @@ def girdi_denetimi(
         },
         budget_ms=GOZLEM_BUTCE_MS if mode == "shadow" else TOPLU_BUTCE_MS,
     )
+    if kip == "http" and mode == "shadow":
+        return _gozlem(engine, istek, req_id, kaynak_hash, istisna)
     hata: str | None = None
     try:
         sonuc = motor.guard_check(
@@ -238,19 +244,11 @@ def girdi_denetimi(
         _audit(engine, "agent_probe.pid_uyusmazligi", req_id, {"system": SYSTEM})
         sonuc = None
 
-    # Koruma modunda AP bütçe aşımıyla dönen `degraded` karar (kota dışı) bağlayıcı `allow`
-    # sayılmaz: erişilemez gibi ertelenir; önbelleğe yazılmaz (Ö1). Gözlemde satır `degraded`
-    # işaretiyle yazılır ve sonraki çağrıda yeniden sorulur.
-    degraded = (
-        sonuc is not None
-        and not sonuc.erisilemedi
-        and sonuc.karar.kaynak == "ap"
-        and sonuc.karar.degraded
-        and sonuc.karar.degraded_reason != "quota"
-    )
-    if degraded and mode == "enforce":
-        hata = "degraded"
-        sonuc = motor.GuardSonucu(sonuc.kip, sonuc.yerel, sonuc.yerel, erisilemedi=True)
+    # Koruma modunda `degraded` yanıt bağlayıcı `allow` sayılmaz: `motor.bagli_sonuc` onu
+    # erişilemez kuralına çevirir (ertelenir, önbelleğe yazılmaz; Ö1 / kod-tur2 Ö2).
+    kota = sonuc is not None and sonuc.kota
+    if sonuc is not None and sonuc.degraded:
+        hata = f"degraded:{sonuc.degraded}"
     if sonuc is not None and not sonuc.erisilemedi:
         karar = sonuc.karar
         # Yarışta (403 consent/not_installed) kip `tp`'ye düşmüştür: satır `tp` modunda yazılır.
@@ -273,9 +271,45 @@ def girdi_denetimi(
             f"AP denetimi bekleniyor ({hata or 'erişilemedi'})",
         )
     _yaz(engine, req_id, kaynak_hash, karar=None, decision="denetlenmedi", mode=mode)
-    if ap.on_unavailable == "defer_then_open" and yerel.decision in ("allow", "allow_quoted"):
+    if (
+        ap.on_unavailable == "defer_then_open"
+        and not kota  # kota kaynaklı degraded erişilemezlik değildir (§5.3)
+        and yerel.decision in ("allow", "allow_quoted")
+    ):
         return GirdiSonucu("denetlenmedi", mode, None, False, istisna)
-    raise PermanentJobError("AP erişilemedi: denetlenmedi")
+    raise PermanentJobError(
+        "AP kotası dolu: denetlenmedi" if kota else "AP erişilemedi: denetlenmedi"
+    )
+
+
+def _gozlem(
+    engine: Engine,
+    istek: GuardRequest,
+    req_id: uuid.UUID,
+    kaynak_hash: str,
+    istisna: str | None,
+) -> GirdiSonucu:
+    """Gözlem: yerel T0a satırı + asenkron ayna (AP senkron beklenmez; mimar Y-Ö3)."""
+    yerel = motor.yerel_karar(istek)
+    _yaz(engine, req_id, kaynak_hash, karar=yerel, mode="shadow", istisna=istisna)
+    try:
+        from tp_core.integrations.agent_probe.guard import ayna
+
+        with engine.begin() as conn:
+            ayna.icerik_aynasi(
+                conn,
+                istek.project_id,
+                system=SYSTEM,
+                channel="input",
+                segmentler=[(s.id, s.text or "", s.source or "jira") for s in istek.segments],
+                meta={"karar": yerel.decision, "kaynak": "tp-t0"},
+                korelasyon={
+                    k: v for k, v in dict(istek.correlation or {}).items() if v is not None
+                },
+            )
+    except Exception:  # ayna yazılamazsa iş sürer (gözlem bağlayıcı değildir); olay logda
+        log.exception("gereksinim girdisi aynası yazılamadı (%s)", req_id)
+    return GirdiSonucu(yerel.decision, "shadow", None, False, istisna)
 
 
 def _engel_mi(
@@ -393,7 +427,7 @@ def guard_gorunumleri(
         elif son.decision == "denetlenmedi":
             durum = "denetlenmedi"
         elif (
-            son.mode == "enforce"
+            baglayici(son.mode)  # koruma ya da sim-koruma provası (kod-tur2 Ö5)
             and son.decision == "block"
             and not depo.istisna_gecerli(conn, pid, son.kaynak_hash, simdi)
         ):

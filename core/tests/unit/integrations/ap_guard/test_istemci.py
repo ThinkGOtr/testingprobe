@@ -129,7 +129,6 @@ def test_toplu_olay_tek_proje() -> None:
     ("durum", "kod", "hata"),
     [
         (400, "payload_too_large", ist.ApKaliciIstekHatasi),
-        (409, "conflict", ist.ApKaliciIstekHatasi),
         (413, None, ist.ApKaliciIstekHatasi),
         (422, "invalid", ist.ApKaliciIstekHatasi),
         (403, "cross_project", ist.ApKaliciIstekHatasi),
@@ -144,14 +143,19 @@ def test_kalici_istek_hatalari(durum: int, kod: str | None, hata: type) -> None:
     assert isinstance(e.value, ist.ApYapilandirmaHatasi)  # eski çağıranlar için uyumlu
 
 
-def test_okuma_zaman_asimi_ve_429_devre_saymaz() -> None:
+def test_butcesiz_okuma_zaman_asimi_ve_429_devreyi_hemen_acmaz() -> None:
+    """Bütçesiz çağrıda okuma zaman aşımı ayrı yavaşlık sayacındadır (eşik 5; kod-tur2 Ö1);
+    429 hiç saymaz."""
+    sayac = {"n": 0}
+
     def h(req):
-        if req.headers.get("x-say") == "429":
+        sayac["n"] += 1
+        if sayac["n"] % 2:
             return httpx.Response(429, json={"error": "rate_limited"})
         raise httpx.ReadTimeout("t")
 
     c = _istemci(h)
-    for _ in range(5):
+    for _ in range(8):  # 4 × 429 + 4 × okuma zaman aşımı
         with pytest.raises(ist.ApErisilemez):
             c.check(AP, ISTEK)
     assert not c.devre_acik(AP.pid)

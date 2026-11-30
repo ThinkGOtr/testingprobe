@@ -10,7 +10,8 @@
   yalnız `{baslik, aciklama, kabul_kriterleri}` üzerindedir (`content.py`); bot yorumları PO
   cevabı sayılmaz (`TP_JIRA_BOT_ACCOUNT_IDS` + yazma kimliği süzgeci, `integrations/jira.py`).
   Bu yüzden etiket yeni denetim döngüsü tetiklemez.
-- (b) İdempotent: `(eylem, kaynak_hash, check_id)` başına tek iş (job idempotency anahtarı).
+- (b) İdempotent: `(eylem, kaynak_hash, check_id, çevrim)` başına tek iş (job idempotency
+  anahtarı; çevrim = karşı yöndeki iş sayısı, engel→kaldırma→engel döngüsü etiketi geri getirir).
 - (c) Jira yazma hatası işi etkilemez; `guard.jira_etiket` işi 4 kez dener.
 - (d) TP'nin kendi durum bildirimidir; dış yazım kapısına takılmaz.
 """
@@ -44,8 +45,26 @@ def tamam_yorumu(check_id: str | None) -> str:
     return f"Kontrol tamamlandı. Testing Probe incelemeye devam ediyor (olay no …{_no(check_id)})."
 
 
-def _anahtar(kaldir: bool, kaynak_hash: str, check_id: str | None) -> str:
-    return f"guard-jira:{'kaldir' if kaldir else 'ekle'}:{kaynak_hash}:{check_id or '-'}"
+def _anahtar(kaldir: bool, kaynak_hash: str, check_id: str | None, cevrim: int = 0) -> str:
+    """`cevrim`: bu gereksinim için daha önce kuyruğa girmiş KARŞI yöndeki iş sayısı. Engel →
+    kaldırma → yeniden engel döngüsünde her yön yeni bir anahtar alır (QA Ö-20: aynı
+    `(kaynak_hash, check_id)` ile ikinci engel etiketi geri getirmiyordu); aynı yönde yinelenen
+    çağrılar bir çevrim içinde tekil kalır."""
+    yon = "kaldir" if kaldir else "ekle"
+    return f"guard-jira:{yon}:{kaynak_hash}:{check_id or '-'}:{cevrim}"
+
+
+def _cevrim(conn: Connection, pid: str, requirement_id: uuid.UUID, kaldir: bool) -> int:
+    return int(
+        conn.execute(
+            text(
+                "SELECT count(*) FROM job WHERE project_id = :pid AND tur = :t "
+                "AND (yuk ->> 'requirement_id') = :r "
+                "AND COALESCE((yuk ->> 'kaldir')::boolean, false) = :karsi"
+            ),
+            {"pid": pid, "t": JOB_JIRA_ETIKET, "r": str(requirement_id), "karsi": not kaldir},
+        ).scalar_one()
+    )
 
 
 def etiket_kuyruga(
@@ -68,7 +87,9 @@ def etiket_kuyruga(
             "check_id": check_id,
             "kaldir": bool(kaldir),
         },
-        idempotency_key=_anahtar(kaldir, kaynak_hash, check_id),
+        idempotency_key=_anahtar(
+            kaldir, kaynak_hash, check_id, _cevrim(conn, pid, requirement_id, kaldir)
+        ),
         project_id=pid,
     )
 

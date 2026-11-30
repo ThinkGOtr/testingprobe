@@ -9,12 +9,17 @@
 - `on_tool_result` (asistan + consistency/verify ajanları): yerel T0 (32 KB üstü pencereli
   taranır). Korumada asistan aracı için AP senkron (`kalan_sure()`'ye göre); `block`/`redact`
   (ya da erişilemez + yüksek T0) → karantina metni; ajanlar yüksek ciddiyette durur. Gözlemde
-  asistan araç sonuçları ve ajanlarda iş başına ilk `ORNEKLEM_N` sonuç + T0 isabetleri
-  `tool_call` referansıyla outbox'a gider (kod-tur1 Ö9; kayıtçı `arac_aynasi_al`).
+  asistan araç sonuçları ve ajanlarda iş başına ilk `ORNEKLEM_N` sonuç + T0 isabetleri outbox'a
+  gider (kod-tur1 Ö9; kayıtçı `arac_aynasi_al`). Gönderilen içerik sonucun TAM gövdesidir
+  (`tool_call.sonuc_ozeti` 500 karakterle kırpılır): kayıtçı maskeli gövdeyi ≤32 KB segmentlerle
+  (toplam ≤224 KB) `guard_icerik`'e yazar, outbox yine referans tutar (kod-tur2 Ö9).
 - `on_output` (asistan ve case denetimi hariç): `state != off` → asenkron mirror işareti (kayıtçı
   outbox'a referans yazar).
-- `kod_kontrolu`: codegen çıktısı (PR öncesi), senkron ve fail-closed. Yerel kesin engeller
-  (sır, `code_*`) her modda bağlayıcıdır: bağlayıcı karar `max(yerel T0a, AP (yalnız koruma))`.
+- `kod_kontrolu`: codegen çıktısı (PR öncesi), fail-closed. Yerel kesin engeller (sır, `code_*`)
+  her modda bağlayıcıdır: bağlayıcı karar `max(yerel T0a, AP (yalnız koruma))`. Gözlemde AP
+  senkron BEKLENMEZ (mimar Y-Ö3): içerik asenkron aynayla (`guard_icerik` + outbox) gider.
+- Koruma modunda AP'nin `degraded` yanıtı bağlayıcı `allow` değildir (kod-tur2 Ö2;
+  `motor.bagli_sonuc`): kanal erişilemez kuralını uygular, kota kaynaklıda asistan aracı karantina.
 
 Bağlamsız iş parçacığında (proje yok) kancalar hiçbir şey yapmaz. REPLAY'de geçit kancaları hiç
 çağırmaz (kısa devre önce gelir). Bulgular (`guard_bulgu`) kancanın kendi bağlantısıyla yazılır;
@@ -116,16 +121,18 @@ def _bulgu_yaz(
 
 def _ozet(sonuc: motor.GuardSonucu, mode: str) -> dict[str, Any]:
     k = sonuc.karar
+    ap_k = sonuc.ap_karar
     return {
         "kip": sonuc.kip,
         "mode": mode,
         "decision": "denetlenmedi" if sonuc.erisilemedi else k.decision,
         "kaynak": k.kaynak,
-        "check_id": k.check_id,
+        "check_id": k.check_id or (ap_k.check_id if ap_k else None),
         "policy_version": k.policy_version,
         "yerel": sonuc.yerel.decision,
         "bulgu": sorted({f.check for f in k.findings}),
-        "degraded": k.degraded,
+        "degraded": k.degraded or sonuc.degraded is not None,
+        "degraded_reason": sonuc.degraded,
     }
 
 
@@ -417,8 +424,10 @@ class GuardGatewayKancasi:
                 korelasyon={"arac": tool},
             )
             k = sonuc.karar
+            # Erişilemez / degraded (Ö2): yerel kesin bulgu → karantina; kota kaynaklı degraded
+            # → asistanın `on_degraded=block`'u (karantina).
             karantina = (k.kaynak == "ap" and k.decision in ("block", "redact")) or (
-                sonuc.erisilemedi and sonuc.yerel.kesin_bulgu
+                sonuc.erisilemedi and (sonuc.yerel.kesin_bulgu or sonuc.kota)
             )
             if karantina:
                 olay = k.check_id or "yerel denetim"
@@ -454,6 +463,9 @@ class GuardGatewayKancasi:
                     "workflow_id": str(workflow_id) if workflow_id else None,
                     "karar": yerel.decision,
                     "kaynak": "tp-t0",
+                    # Tam gövde (Ö9): kayıtçı maskeleyip `guard_icerik`'e yazar; işarette kalmaz.
+                    "metin": result,
+                    "arac": tool,
                 }
             )
         if not asistan and baglayici(kanal_modu) and yerel.kesin_bulgu:
@@ -514,9 +526,22 @@ def kod_kontrolu(
         context={"workflow": "codegen"},
         budget_ms=TOPLU_BUTCE_MS,
     )
-    sonuc = _kontrol(
-        pid, ap, istek, gateway_mode or "live", kanal_modu, zaman_asimi_s=None, kod=True
-    )
+    if kanal_modu == "shadow":
+        # Gözlem TP'yi bekletmez (mimar Y-Ö3): yalnız yerel T0a; AP'ye asenkron ayna.
+        yerel = motor.yerel_karar(istek, kod=True)
+        sonuc = motor.GuardSonucu("http", yerel, yerel)
+        _icerik_aynasi(
+            pid,
+            system=system,
+            channel="output",
+            segmentler=[(f"code:{dosya}"[:200], icerik, "model")],
+            karar=yerel,
+            korelasyon={},
+        )
+    else:
+        sonuc = _kontrol(
+            pid, ap, istek, gateway_mode or "live", kanal_modu, zaman_asimi_s=None, kod=True
+        )
     _bulgu_yaz(
         pid,
         system=system,
@@ -531,10 +556,48 @@ def kod_kontrolu(
     if baglayici(kanal_modu):
         k = sonuc.karar
         if sonuc.erisilemedi:
+            if sonuc.degraded:
+                return (
+                    "Test kodu güvenlik denetimi tamamlanamadı (Agent Probe yanıtı eksik: "
+                    f"{sonuc.degraded}); PR açılmadı"
+                )
             return "Test kodu güvenlik denetimi yapılamadı (Agent Probe'a ulaşılamadı); PR açılmadı"
         if k.decision == "block":
             return _kod_metni(k.findings, k.check_id)
     return None
+
+
+def _icerik_aynasi(
+    pid: str,
+    *,
+    system: str,
+    channel: str,
+    segmentler: Sequence[tuple[str, str, str]],
+    karar: GuardDecision,
+    korelasyon: Mapping[str, Any],
+    workflow_id: UUID | None = None,
+) -> None:
+    """Gözlemde içerik AP'ye asenkron (outbox + `guard_icerik`); yazım hatası işi etkilemez."""
+    try:
+        from tp_core.db import get_engine
+        from tp_core.integrations.agent_probe.guard import ayna
+
+        with get_engine().begin() as conn:
+            ayna.icerik_aynasi(
+                conn,
+                pid,
+                system=system,
+                channel=channel,
+                segmentler=segmentler,
+                meta={
+                    "karar": karar.decision,
+                    "kaynak": "tp-t0",
+                    "workflow_id": str(workflow_id) if workflow_id else None,
+                },
+                korelasyon=korelasyon,
+            )
+    except Exception as exc:  # DB yok (birim test) ya da yazım hatası: gözlem işi bekletmez
+        log.debug("guard içerik aynası yazılamadı: %s", type(exc).__name__)
 
 
 def _kod_metni(bulgular: Sequence[GuardFinding], check_id: str | None) -> str:

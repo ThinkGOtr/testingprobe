@@ -63,6 +63,15 @@ describe("Etkileşim skoru · Agent Probe", () => {
     [{ durum: "not_sampled", overall: null, karar: null }, "Kalite skorlanmadı (örneklem)"],
     [{ durum: "tp_blocked", overall: null, karar: "blocked" }, "TP engelledi"],
     [{ durum: "tp_check_failed", overall: null, karar: null }, "TP denetimi çalışmadı"],
+    [
+      { durum: "tp_check_failed", overall: 64, karar: "fail" },
+      "TP denetimi çalışmadı · Etkileşim skoru 64/100 · Agent Probe",
+    ],
+    [{ durum: "unchecked", overall: null, karar: null }, "Denetlenmedi · Agent Probe"],
+    [
+      { durum: "content_expired", overall: 72, karar: "pass" },
+      "Etkileşim skoru 72/100 · İçerik süresi doldu · Agent Probe",
+    ],
   ])("%o → metin", (s, metin) => {
     expect(etkilesimSkoruMetni(s)).toBe(metin);
   });

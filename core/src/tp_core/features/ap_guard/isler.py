@@ -4,10 +4,13 @@
   incelenir (`flow.start_review`, sistem aktörüyle); içerik değiştiyse iş atlanır (yeni hash zaten
   yeni denetimdir). İdempotensi `(project_id, kaynak_hash, check_id)`.
 - `guard.telafi`: AP'ye ulaşılamadığı için `denetlenmedi` yazılan karar (`guard_karar`), içerik
-  değişmediyse aynı içerikle yeniden gönderilir. Karar satırı başına aynı anda tek iş, en çok 4
-  deneme, üstel geri çekilme (60 sn → 120 → 240). Sonuç yeni `guard_karar` satırıdır. Başarısız
-  biten telafi kalıcı değildir (kod-tur1 Ö2): idempotency anahtarı saatlik "dalga" taşır; son
-  1 saatte işi olmayan adaylar en eskiden başlayarak yeniden kuyruğa girer (kalıcı başarısızlar
+  değişmediyse aynı içerikle yeniden gönderilir. `degraded` yanıt tam değerlendirme değildir: karar
+  yazılmaz, iş yeniden dener (kod-tur2 Ö2; AP eksik katmanları arka planda tamamlar, sonraki deneme
+  önbellekten alır). Bağlayıcı modda `block` dönerse Jira etiketi kuyruğa girer; dış yazım kapısı
+  (`kapi` (c)) son kararı okuyarak yayını kapatır (E1). Karar satırı başına aynı anda tek iş, en çok
+  4 deneme, üstel geri çekilme (60 sn → 120 → 240). Sonuç yeni `guard_karar` satırıdır. Başarısız
+  biten telafi kalıcı değildir (kod-tur1 Ö2): idempotency anahtarı saatlik "dalga" taşır; son 1
+  saatte işi olmayan adaylar en eskiden başlayarak yeniden kuyruğa girer (kalıcı başarısızlar
   yenilerin önünü kesmez).
 - `guard.jira_etiket`: `jira_etiketi.py`.
 """
@@ -108,7 +111,17 @@ def telafi(yuk: dict[str, Any], *, son_deneme: bool) -> dict[str, Any]:
     if sonuc.kip != "http":
         return {"durum": "atlandi", "neden": f"kip_{sonuc.kip}"}
     if sonuc.erisilemedi:
-        raise RuntimeError("AP erişilemedi (telafi)")
+        raise RuntimeError(
+            f"AP yanıtı eksik ({sonuc.degraded}) (telafi)"
+            if sonuc.degraded
+            else "AP erişilemedi (telafi)"
+        )
+    if sonuc.karar.kaynak == "ap" and sonuc.karar.degraded:
+        # Gözlemde de degraded tam değerlendirme sayılmaz: kapıyı/rozeti açan satır yazılmaz.
+        raise RuntimeError(f"AP yanıtı eksik ({sonuc.karar.degraded_reason}) (telafi)")
+    from tp_core.integrations.agent_probe.guard.kip import baglayici
+
+    engel = baglayici(sonuc.karar.mode) and sonuc.karar.decision == "block"
     with get_engine().begin() as conn:
         depo.karar_yaz(
             conn,
@@ -131,6 +144,18 @@ def telafi(yuk: dict[str, Any], *, son_deneme: bool) -> dict[str, Any]:
             },
             project_id=pid,
         )
+        if engel and not depo.istisna_gecerli(
+            conn, pid, yuk["kaynak_hash"], conn.execute(text("SELECT now()")).scalar_one()
+        ):
+            from tp_core.features.ap_guard.jira_etiketi import etiket_kuyruga
+
+            try:
+                with conn.begin_nested():
+                    etiket_kuyruga(
+                        conn, pid, rid, yuk["kaynak_hash"], sonuc.karar.check_id, kaldir=False
+                    )
+            except Exception as exc:  # etiket durum bildirimidir; kararı etkilemez
+                log.warning("telafi Jira etiketi kuyruğa alınamadı (%s): %s", rid, exc)
     return {"durum": "tamam", "decision": sonuc.karar.decision, "check_id": sonuc.karar.check_id}
 
 

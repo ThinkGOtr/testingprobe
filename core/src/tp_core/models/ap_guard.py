@@ -15,6 +15,10 @@ append-only kayda dokunmaz (CASCADE silme append-only'yi bozardı); bağ `requir
 - `guard_gonderildi`: outbox satırının sonucu (UPDATE yerine yeni satır).
 - `guard_feed_imlec`: AP feed imleci (son satır geçerli).
 
+Migrasyon 0058 (`0058_guard_icerik`): `guard_icerik` — asenkron aynanın maskeli GEÇİCİ içeriği
+(gözlemde araç sonucunun tam gövdesi, codegen çıktısı, gereksinim girdisi). Append-only DEĞİL:
+`tp_app` SELECT/INSERT/DELETE; satır gönderim sonucu yazılınca ya da 8 gün sonra silinir.
+
 Migrasyon 0054 (`0054_ap_entegrasyon`):
 
 - `ai_sistemi_eslemesi`: `urun_kodu → ai_system_id` geri alınabilir eşleme (§5.4d veri göçü).
@@ -48,7 +52,9 @@ GUARD_KARAR_MODE = frozenset({"shadow", "enforce", "tp", "sim"})
 GUARD_KAYNAK = frozenset({"ap", "tp-t0", "sim"})
 GUARD_ISTISNA_OLAY = frozenset({"granted", "revoked"})
 GUARD_OUTBOX_TUR = frozenset({"guard_event", "interaction", "silme"})
-GUARD_OUTBOX_KAYNAK = frozenset({"ai_call", "asistan_mesaj", "tool_call", "guard_karar"})
+GUARD_OUTBOX_KAYNAK = frozenset(
+    {"ai_call", "asistan_mesaj", "tool_call", "guard_karar", "guard_icerik"}  # guard_icerik: 0058
+)
 GUARD_GONDERIM_SONUC = frozenset({"accepted", "duplicate", "rejected", "skipped", "expired"})
 AP_ASISTAN_ISI_DURUM = frozenset({"queued", "running", "done", "error"})
 AP_ASISTAN_PURPOSE = frozenset({"replay", "try", "run"})
@@ -153,6 +159,21 @@ class GuardOutbox(ProjeKapsamli, Base):
     reason: Mapped[str] = mapped_column(server_default="mirror", default="mirror")
     # İçerik YOK: yalnız küçük meta (yon, karar, check_id, iş kimliği ...).
     meta: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, server_default=text("'{}'::jsonb"), default=dict
+    )
+    olusturma: Mapped[datetime] = olusturma_col()
+
+
+class GuardIcerik(ProjeKapsamli, Base):
+    __tablename__ = "guard_icerik"
+    __table_args__ = (Index("guard_icerik_proje_ix", "project_id", "olusturma"),)
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    # [{id, text, source}] — maskeli, ≤32 KB segmentler, toplam ≤224 KB.
+    segmentler: Mapped[list[Any]] = mapped_column(
+        JSONB, server_default=text("'[]'::jsonb"), default=list
+    )
+    korelasyon: Mapped[dict[str, Any]] = mapped_column(
         JSONB, server_default=text("'{}'::jsonb"), default=dict
     )
     olusturma: Mapped[datetime] = olusturma_col()

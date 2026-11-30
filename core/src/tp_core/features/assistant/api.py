@@ -687,10 +687,11 @@ def _etkilesim_skoru(
     from tp_core.features.assistant import etkilesim
 
     try:
-        return etkilesim.etkilesim_skoru(m.id, ag=ag, arka_plan=arka_plan)
+        skor = etkilesim.etkilesim_skoru(m.id, ag=ag, arka_plan=arka_plan)
     except Exception as exc:
         log.info("etkileşim skoru gösterilemedi (%s)", type(exc).__name__)
         return None
+    return etkilesim.skorlama_zaman_asimi(skor, m.tamamlanma or m.olusturma)
 
 
 def _iptal_et(session: Session, m: AsistanMesaj, user: Principal) -> None:

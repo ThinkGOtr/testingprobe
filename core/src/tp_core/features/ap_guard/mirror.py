@@ -115,6 +115,8 @@ class TurSonucu:
     silme_gonderilen: int = 0
     silme_bekleyen: int = 0
     silme_legacy: int = 0
+    silme_reddedilen: int = 0
+    silme_red_kodlari: list[str] = field(default_factory=list)
     feed_olay: int = 0
     hata: str | None = None
     notlar: list[str] = field(default_factory=list)
@@ -160,6 +162,16 @@ def eskit(conn: Connection, pid: str) -> int:
 # ------------------------------------------------------------------ guard_event kurucusu
 
 
+def _yerel_karar(meta: dict[str, Any]) -> dict[str, Any] | None:
+    if meta.get("karar") not in ("allow", "allow_quoted", "warn", "redact", "block"):
+        return None
+    kaynak = meta.get("kaynak") or "tp-t0"
+    return {
+        "decision": meta["karar"],
+        "source": kaynak if kaynak in ("tp-gecit", "tp-t0", "app") else "tp-t0",
+    }
+
+
 def _metin(deger: Any) -> str:
     if deger is None:
         return ""
@@ -185,6 +197,39 @@ def guard_event_kur(conn: Connection, o: depo.OutboxSatiri) -> GuardEvent | None
         ham = r.cikti if kanal == "output" else r.maskeli_girdi
         segment_id = f"ai_call:{r.amac}:{kanal}"
         workflow_id = r.workflow_id
+    elif o.kaynak_tablo == "guard_icerik":
+        # Asenkron içerik aynası (Ö9 / Y-Ö3): maskeli tam gövde, segmentler hazır.
+        from tp_core.integrations.agent_probe.guard import ayna
+
+        okunan = ayna.oku(conn, o.project_id, o.kaynak_id)
+        if okunan is None:
+            return None
+        segler = [
+            GuardSegment(
+                id=str(sg.get("id") or "segment"),
+                text=str(sg.get("text") or ""),
+                source=str(sg.get("source") or "model"),
+            )
+            for sg in okunan[0]
+            if isinstance(sg, dict) and str(sg.get("text") or "").strip()
+        ]
+        if not segler:
+            return None
+        meta = o.meta or {}
+        kor = {k: v for k, v in okunan[1].items() if v is not None}
+        if meta.get("workflow_id") and "job_id" not in kor:
+            kor["job_id"] = str(meta["workflow_id"])
+        return GuardEvent(
+            event_id=str(o.id),
+            project_id=o.project_id,
+            occurred_at=o.olusturma,
+            system=o.system,
+            channel=(o.channel or "tool_result"),  # type: ignore[arg-type]
+            segments=segler,
+            correlation=kor,
+            local_decision=_yerel_karar(meta),
+            reason=o.reason if o.reason in ("mirror", "telafi", "sample") else "mirror",  # type: ignore[arg-type]
+        )
     elif o.kaynak_tablo == "tool_call":
         r = conn.execute(
             text("SELECT arac, sonuc_ozeti FROM tool_call WHERE id = :i AND project_id = :pid"),
@@ -202,11 +247,7 @@ def guard_event_kur(conn: Connection, o: depo.OutboxSatiri) -> GuardEvent | None
     if not metin.strip():
         return None
     meta = o.meta or {}
-    yerel = None
-    if meta.get("karar") in ("allow", "allow_quoted", "warn", "redact", "block"):
-        yerel = {"decision": meta["karar"], "source": meta.get("kaynak") or "tp-t0"}
-        if yerel["source"] not in ("tp-gecit", "tp-t0", "app"):
-            yerel["source"] = "tp-t0"
+    yerel = _yerel_karar(meta)
     korelasyon: dict[str, Any] = {"call_id": str(o.kaynak_id)}
     if workflow_id or meta.get("workflow_id"):
         korelasyon["job_id"] = str(workflow_id or meta.get("workflow_id"))
@@ -317,12 +358,20 @@ def _ack_isle(
         elif str(g.o.id) in reddedilen or (k is not None and k in reddedilen):
             yazim.satirlar.append((g.o.id, "rejected", "ap_reddi"))
             sonuc.reddedilen += 1
+            if silme:
+                _silme_reddi(sonuc, "ap_reddi")
         else:
             yazim.satirlar.append((g.o.id, "accepted", None))
             sonuc.gonderilen += 1
             if silme:
                 sonuc.silme_gonderilen += 1
     return bekleyen
+
+
+def _silme_reddi(sonuc: TurSonucu, kod: str) -> None:
+    sonuc.silme_reddedilen += 1
+    if kod not in sonuc.silme_red_kodlari and len(sonuc.silme_red_kodlari) < 20:
+        sonuc.silme_red_kodlari.append(kod)
 
 
 def _grup_gonder(
@@ -352,6 +401,8 @@ def _grup_gonder(
         log.warning("AP outbox satırını kalıcı olarak reddetti (%s %s)", exc.durum, exc.kod)
         yazim.satirlar.append((grup[0].o.id, "rejected", f"kalici:{exc.durum}:{exc.kod or ''}"))
         sonuc.reddedilen += 1
+        if tur == TUR_SILME:
+            _silme_reddi(sonuc, f"{exc.durum}:{exc.kod or ''}")
         return "tamam"
     except ApUcYok as exc:
         _dusus(engine, pid, {"kanal": "mirror", "tur": tur, "durum": exc.durum, "kod": "uc_yok"})
@@ -369,7 +420,8 @@ def _grup_gonder(
     bekleyen = _ack_isle(grup, ack, yazim, sonuc, silme=tur == TUR_SILME)
     if bekleyen:
         _geri_cek(bekleyen)
-        sonuc.silme_legacy += len(bekleyen)
+        legacy = getattr(ack, "skipped_legacy", None)
+        sonuc.silme_legacy += len(bekleyen) if legacy is None else int(legacy)
     return "tamam"
 
 
@@ -503,13 +555,26 @@ def outbox_bosalt(engine: Engine, ap: ApKurulum, sonuc: TurSonucu) -> None:
 # ------------------------------------------------------------------ feed
 
 
-def _karar_gereksinimi(conn: Connection, pid: str, check_id: str) -> uuid.UUID | None:
-    return conn.execute(
+def _karar_gereksinimi(
+    conn: Connection, pid: str, check_id: str, content_hash: str | None = None
+) -> uuid.UUID | None:
+    """Bulgunun gereksinimi: önce `check_id` (senkron karar), yoksa içerik hash'i (gözlemde
+    asenkron aynayla giden girdi; Y-Ö3 — karar satırında AP `check_id`'si yoktur)."""
+    rid = conn.execute(
         text(
             "SELECT requirement_id FROM guard_karar WHERE project_id = :pid AND check_id = :c "
             "ORDER BY olusturma DESC LIMIT 1"
         ),
         {"pid": pid, "c": check_id},
+    ).scalar()
+    if rid is not None or not content_hash:
+        return rid
+    return conn.execute(
+        text(
+            "SELECT requirement_id FROM guard_karar WHERE project_id = :pid AND kaynak_hash = :h "
+            "AND requirement_id IS NOT NULL ORDER BY olusturma DESC LIMIT 1"
+        ),
+        {"pid": pid, "h": content_hash},
     ).scalar()
 
 
@@ -538,7 +603,7 @@ def _feed_olayi(conn: Connection, pid: str, olay: wire.FeedEvent) -> None:
             kaynak="ap",
             check_id=veri.check_id,
             kaynak_hash=veri.content_hash,
-            requirement_id=_karar_gereksinimi(conn, pid, veri.check_id),
+            requirement_id=_karar_gereksinimi(conn, pid, veri.check_id, veri.content_hash),
             korelasyon=veri.correlation.model_dump(exclude_none=True) if veri.correlation else {},
             feed_seq=olay.seq,
         )
@@ -678,11 +743,33 @@ def _dusus(engine: Engine, pid: str, ozet: dict[str, Any]) -> bool:
 
 
 def silme_uyarilari(engine: Engine, pid: str, sonuc: TurSonucu) -> None:
-    """Biriken ve AP'nin legacy diye atladığı silmeler için uyarı + denetim (günde bir)."""
+    """Biriken, AP'nin legacy diye atladığı ve kalıcı reddettiği silmeler için uyarı + denetim.
+
+    Kalıcı red (Ö4, KVKK §11.2-12) terminaldir ama SESSİZ değildir: turda reddedilen her silme
+    `agent_probe.silme_reddedildi` (sayı + hata kodları) denetim olayıyla ve error logla
+    kaydedilir; `bekleyen_silme` reddedilenleri de sayar, birikme uyarısı onları da gösterir."""
     with engine.connect() as conn:
-        n, en_eski = depo.bekleyen_silme(conn, pid)
+        n, en_eski, reddedilen = depo.bekleyen_silme(conn, pid)
         yas = conn.execute(text("SELECT now()")).scalar_one() - en_eski if en_eski else None
     sonuc.silme_bekleyen = n
+    if sonuc.silme_reddedilen:
+        log.error(
+            "AP %d silme olayını kalıcı olarak reddetti (proje %s, kodlar %s); içerik AP'de "
+            "saklama süresine kadar kalır — elle müdahale gerekir",
+            sonuc.silme_reddedilen,
+            pid,
+            ",".join(sonuc.silme_red_kodlari),
+        )
+        _denetim(
+            engine,
+            pid,
+            "agent_probe.silme_reddedildi",
+            {
+                "sayi": sonuc.silme_reddedilen,
+                "kodlar": list(sonuc.silme_red_kodlari),
+                "toplam_reddedilen": reddedilen,
+            },
+        )
     if sonuc.silme_legacy:
         log.warning(
             "AP %d silme olayını legacy diye atladı (proje %s); satırlar bekliyor",
@@ -704,7 +791,11 @@ def silme_uyarilari(engine: Engine, pid: str, sonuc: TurSonucu) -> None:
             engine,
             pid,
             "agent_probe.silme_birikti",
-            {"bekleyen": n, "en_eski": en_eski.isoformat() if en_eski else None},
+            {
+                "bekleyen": n,
+                "reddedilen": reddedilen,
+                "en_eski": en_eski.isoformat() if en_eski else None,
+            },
             anahtar=(),
             sessiz_s=UYARI_SESSIZ_S,
         )
@@ -730,4 +821,16 @@ def tur(
         silme_bosalt(engine, ap, sonuc)
     if kip not in ("off", "sim"):
         silme_uyarilari(engine, pid, sonuc)
+    _ayna_temizle(engine, pid)
     return sonuc
+
+
+def _ayna_temizle(engine: Engine, pid: str) -> None:
+    """Sonucu yazılmış ya da eskimiş geçici ayna içeriği silinir (`guard_icerik`; her kipte)."""
+    from tp_core.integrations.agent_probe.guard import ayna
+
+    try:
+        with engine.begin() as conn:
+            ayna.temizle(conn, pid)
+    except Exception as exc:  # temizlik turu etkilemez; bir sonraki turda yeniden denenir
+        log.warning("guard_icerik temizlenemedi (proje %s): %s", pid, type(exc).__name__)

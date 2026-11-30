@@ -111,7 +111,11 @@ def get_requirement_guard(
     kesin = any(
         isinstance(b, Mapping) and b.get("severity") in ("high", "critical") for b in son.bulgular
     )
-    if son.decision == "block" or (kesin and son.kaynak == "ap"):
+    # Yalnız bağlayıcı engel "durdu"dur: `allow_quoted` (alıntılı güvenlik kuralı) ve `warn`
+    # yüksek ciddiyetli bulgu taşısa da geçer (QA Ö-18; §10 adım 15).
+    if son.decision == "block" or (
+        kesin and son.kaynak == "ap" and son.decision not in ("allow", "allow_quoted", "warn")
+    ):
         return _uyari(sonuc, UYARI_DURDU.format(no=bilgi["olay_no"] or "—"), bilgi)
     return {**sonuc, "guard": bilgi}
 

@@ -62,26 +62,31 @@ def test_korumada_budget_ms_ve_zaman_asimi(engine: Engine) -> None:
 
 
 def test_korumada_degraded_ertelenir_onbellege_alinmaz(engine: Engine) -> None:
-    _ap("enforce")
+    _ap("enforce", on_unavailable="defer_then_open")
     rid = uuid.uuid4()
     g = _yanit_kaydet("allow", degraded=True, reason="budget")
-    with pytest.raises(GuardErtele):
+    with pytest.raises(GuardErtele, match="degraded:budget"):
         _denetle(engine, rid)
     with engine.connect() as c:
         assert depo.son_karar(c, mevcut_pid(), rid, "hash-1") is None
-    # kota kaynaklı degraded erişilemezlik sayılmaz
+    # Kota kaynaklı degraded da bağlayıcı allow değildir (kod-tur2 Ö2, §5.3): bekletilir ve
+    # erişilemezlik sayılmadığı için `defer_then_open` uygulanmaz — süre dolunca iş kapanır.
     _yanit_kaydet("allow", degraded=True, reason="quota")
-    assert _denetle(engine, rid).karar == "allow"
+    with pytest.raises(GuardErtele, match="degraded:quota"):
+        _denetle(engine, rid)
+    eski = (datetime.now(UTC) - timedelta(minutes=40)).isoformat()
+    with pytest.raises(PermanentJobError, match="kotası"):
+        _denetle(engine, rid, yuk={"guard_ertele": {"ilk": eski, "sayac": 3}})
     assert g["n"] == 1
 
 
-def test_gozlemde_degraded_satir_yeniden_sorulur(engine: Engine) -> None:
+def test_gozlemde_ap_senkron_beklenmez(engine: Engine) -> None:
     _ap("shadow")
     rid = uuid.uuid4()
     g = _yanit_kaydet("allow", degraded=True, reason="budget")
     _denetle(engine, rid)
     _denetle(engine, rid)
-    assert g["n"] == 2
+    assert g["n"] == 0
 
 
 def test_sim_koruma_provasi(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -252,23 +257,20 @@ def test_kayitci_gozlem_girdi_ve_arac_sonucu_aynasi(engine: Engine) -> None:
     assert kc.arac_aynasi_al() is None
 
 
-def test_gozlemde_budget_ms_3000_ve_unknown_signal_loglanir(
-    engine: Engine, caplog: pytest.LogCaptureFixture
-) -> None:
-    """AP-G: budget_ms her istekte; gözlemde 3 sn bütçe (AP hakemi arka planda bitirir).
-    `unknown_signal` bulgusu sinyal kimliği uyuşmazlığıdır → uyarı logu."""
-    _ap("shadow")
+def test_unknown_signal_loglanir(engine: Engine, caplog: pytest.LogCaptureFixture) -> None:
+    """`unknown_signal` bulgusu sinyal kimliği uyuşmazlığıdır → uyarı logu. (Gözlemde AP senkron
+    çağrılmaz — mimar Y-Ö3; kontrol koruma modunda.)"""
+    _ap("enforce")
     gorulen: dict = {}
 
     def h(req: httpx.Request) -> httpx.Response:
         gorulen["govde"] = json.loads(req.content)
-        gorulen["t"] = req.extensions["timeout"]["read"]
         return httpx.Response(
             200,
             json={
                 "check_id": CID,
-                "decision": "warn",
-                "mode": "shadow",
+                "decision": "allow",
+                "mode": "enforce",
                 "policy_version": "p-1",
                 "detector_bundle": "d-2026.11.3",
                 "tiers_run": ["t0"],
@@ -280,6 +282,5 @@ def test_gozlemde_budget_ms_3000_ve_unknown_signal_loglanir(
     ist.istemci_ayarla(ist.HttpAgentProbe(token=lambda a: "t", transport=httpx.MockTransport(h)))
     with caplog.at_level("WARNING"):
         _denetle(engine, uuid.uuid4())
-    assert gorulen["govde"]["budget_ms"] == 3000
-    assert gorulen["t"] == pytest.approx(3.75)
+    assert gorulen["govde"]["budget_ms"] == 15000
     assert "unknown_signal" in caplog.text

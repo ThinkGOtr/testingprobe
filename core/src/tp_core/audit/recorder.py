@@ -284,8 +284,26 @@ def _arac_aynasi(conn: Connection, pid: str, tool_call_id: Any) -> None:
         isaret = arac_aynasi_al()
     except Exception:
         return
-    if isinstance(isaret, Mapping) and isaret.get("system"):
-        _outbox_isareti(conn, pid, "tool_call", tool_call_id, isaret, "tool_result")
+    if not (isinstance(isaret, Mapping) and isaret.get("system")):
+        return
+    metin = isaret.get("metin")
+    if isinstance(metin, str) and metin.strip():
+        # Tam gövde (kod-tur2 Ö9): maskeli, ≤32 KB segmentler; outbox `guard_icerik` referansı.
+        from tp_core.integrations.agent_probe.guard import ayna
+
+        arac = str(isaret.get("arac") or "arac")
+        if ayna.icerik_aynasi(
+            conn,
+            pid,
+            system=str(isaret["system"]),
+            channel=str(isaret.get("channel") or "tool_result"),
+            segmentler=[(f"tool:{arac}"[:200], metin, "tool")],
+            reason=str(isaret.get("reason") or "mirror"),
+            meta=isaret,
+            korelasyon={"call_id": str(tool_call_id)},
+        ):
+            return
+    _outbox_isareti(conn, pid, "tool_call", tool_call_id, isaret, "tool_result")
 
 
 def record_tool_call(

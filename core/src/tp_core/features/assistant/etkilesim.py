@@ -62,6 +62,7 @@ NEDEN_SOHBET_SILINDI: Final = "tp_conversation_deleted"
 NEDEN_SAKLAMA_DOLDU: Final = "tp_retention_expired"
 _NEDENLER: Final = frozenset({NEDEN_SOHBET_SILINDI, NEDEN_SAKLAMA_DOLDU, "user_request"})
 SILME_PARTISI: Final = 500
+SILME_RED_BUTCESI: Final = 32  # gönderici çağrısı başına kalıcı red isteği tavanı (bölme; K2)
 KAYNAK_ESLEME: Final = {
     "model": "canli",
     "sozluk": "sozluk",
@@ -201,13 +202,31 @@ class SilmeOlayi:
     neden: str = "tp_conversation_deleted"
 
 
-def _aktor(kullanici_id: Any) -> str:
-    from tp_core.config import get_settings
-
-    sir = get_settings().session_secret
-    anahtar = (sir.get_secret_value() if sir else "tp") + "|ap-aktor"
+def _takma_ad(anahtar_koku: str, kullanici_id: Any) -> str:
+    anahtar = anahtar_koku + "|ap-aktor"
     ozet = hmac.new(anahtar.encode(), str(kullanici_id).encode(), hashlib.sha256).hexdigest()
     return f"anon:{ozet[:32]}"
+
+
+def _anahtar_kokleri() -> list[str]:
+    """[güncel, eski?]: `TP_AP_ACTOR_KEY` varsa güncel odur; oturum sırrı eski kayıtların
+    anahtarıdır (geriye uyum). Hiçbiri yoksa sabit geliştirici kökü."""
+    from tp_core.config import get_settings
+
+    ayar = get_settings()
+    oturum = ayar.session_secret.get_secret_value() if ayar.session_secret else "tp"
+    aktor = ayar.ap_actor_key.get_secret_value() if ayar.ap_actor_key else None
+    return [aktor, oturum] if aktor and aktor != oturum else [oturum]
+
+
+def _aktor(kullanici_id: Any) -> str:
+    return _takma_ad(_anahtar_kokleri()[0], kullanici_id)
+
+
+def aktor_takma_adlari(kullanici_id: Any) -> list[str]:
+    """Kişinin AP'deki olası bütün aktör takma adları (güncel önce). Kişi başvurusu (KVKK md. 11)
+    için: AP `person-delete` hepsini arar."""
+    return [_takma_ad(k, kullanici_id) for k in _anahtar_kokleri()]
 
 
 def _oturum() -> Any:
@@ -416,8 +435,25 @@ SKOR_DURUMLARI: Final = frozenset(
         "tp_check_failed",
         "judge_error",
         "unchecked",
+        "content_expired",
     }
 )
+SKORLAMA_ZAMAN_ASIMI_S: Final = 15 * 60
+
+
+def skorlama_zaman_asimi(
+    skor: dict[str, Any] | None, zaman: datetime | None, simdi: datetime | None = None
+) -> dict[str, Any] | None:
+    """AP kanonik skoru `scoring`'de kalırsa (denetlenmemiş etkileşim; QA K-1) TP sonsuza dek
+    "Skorlanıyor…" göstermez: `SKORLAMA_ZAMAN_ASIMI_S` sonra `unchecked` ("Denetlenmedi")."""
+    if not skor or skor.get("durum") != "scoring" or zaman is None:
+        return skor
+    if zaman.tzinfo is None:
+        zaman = zaman.replace(tzinfo=UTC)
+    if ((simdi or datetime.now(UTC)) - zaman).total_seconds() < SKORLAMA_ZAMAN_ASIMI_S:
+        return skor
+    return {**skor, "durum": "unchecked"}
+
 
 SKOR_BOS_TTL_S: Final = 15.0  # gönderilmedi/ulaşılamadı: kısa TTL (yeni etkileşim çabuk görünsün)
 SKOR_ZAMAN_ASIMI_S: Final = 1.0  # skor okuması kullanıcı isteğini bekletmez (kod-tur1 Ö11)
@@ -568,9 +604,12 @@ def _silme_gondericisi(ap: Any, kayitlar: list[Any]) -> SilmeAck:
 
     Nedene göre gruplanır, ≤500'lük partiler. Uç idempotenttir: `deleted`, `already_deleted`,
     `not_found` tamamlanmış sayılır. `skipped_legacy` > 0 ise listelerde olmayan kimlikler
-    `bekleyen`'e girer (tamamlanmış sayılmaz). Kalıcı istek hatası (`ApKaliciIstekHatasi`) →
-    partinin satırları `rejected` (sonsuz yeniden deneme yok); 404 (`ApUcYok`), 401/403, 5xx ve ağ
-    hataları yükselir: `guard.mirror` türü/turu bekletir, satırlar outbox'ta kalır."""
+    `bekleyen`'e girer (tamamlanmış sayılmaz). Kalıcı istek hatası (`ApKaliciIstekHatasi`) ya da
+    şemaya uymayan kimlik → parti İKİYE BÖLÜNÜP yeniden denenir (kod-tur2 Ö4: tek geçersiz kimlik
+    partinin geri kalanını yakmaz); tek kimlikte hâlâ reddediliyorsa yalnız o satır `rejected`
+    olur ve `guard.mirror` turu `agent_probe.silme_reddedildi` denetim olayını yazar. 404
+    (`ApUcYok`), 401/403, 5xx ve ağ hataları yükselir: `guard.mirror` türü/turu bekletir, satırlar
+    outbox'ta kalır."""
     from tp_core.integrations.agent_probe.guard.hazirla import PidUyusmazligi
     from tp_core.integrations.agent_probe.guard.istemci import ApKaliciIstekHatasi, istemci
     from tp_core.vendor.ap_contracts.evaluation import InteractionContentDeleteRequest
@@ -581,28 +620,44 @@ def _silme_gondericisi(ap: Any, kayitlar: list[Any]) -> SilmeAck:
     gruplar: dict[str, list[str]] = {}
     for k in kayitlar:
         gruplar.setdefault(k.neden, []).append(k.interaction_id)
+    red_butcesi = [SILME_RED_BUTCESI]
+
+    def gonder(neden: str, parti: list[str]) -> None:
+        if red_butcesi[0] <= 0:
+            # Proje geneli kalıcı hata (ör. 403 cross_project) bölmeyle yüzlerce istek üretmesin
+            # (K2): kalan kimlikler terminal olmaz, geri çekilmeyle sonra yeniden denenir.
+            ack.bekleyen += parti  # type: ignore[operator]
+            return
+        try:
+            istek = InteractionContentDeleteRequest(
+                project_id=ap.pid, interaction_ids=parti, reason=neden
+            )
+            yanit = istemci().interactions_delete_content(ap, istek)
+        except (ApKaliciIstekHatasi, ValueError) as exc:
+            red_butcesi[0] -= 1
+            if len(parti) > 1:  # satır kaynaklı olabilir: ikiye böl (Ö4)
+                orta = len(parti) // 2
+                gonder(neden, parti[:orta])
+                gonder(neden, parti[orta:])
+                return
+            log.warning(
+                "AP içerik silme isteğini kalıcı olarak reddetti (%s %s)",
+                getattr(exc, "durum", None),
+                getattr(exc, "kod", None) or type(exc).__name__,
+            )
+            ack.rejected += [_Ret(x) for x in parti]  # type: ignore[operator]
+            return
+        ack.accepted += len(yanit.deleted)
+        ack.duplicates += len(yanit.already_deleted) + len(yanit.not_found)
+        legacy = int(getattr(yanit, "skipped_legacy", 0) or 0)
+        if legacy > 0:
+            biten = {*yanit.deleted, *yanit.already_deleted, *yanit.not_found}
+            kalan = [x for x in parti if x not in biten]
+            ack.bekleyen += kalan  # type: ignore[operator]
+            ack.skipped_legacy += legacy
+
     for neden, kimlikler in gruplar.items():
         tekil = list(dict.fromkeys(kimlikler))
         for i in range(0, len(tekil), SILME_PARTISI):
-            parti = tekil[i : i + SILME_PARTISI]
-            try:
-                istek = InteractionContentDeleteRequest(
-                    project_id=ap.pid, interaction_ids=parti, reason=neden
-                )
-                yanit = istemci().interactions_delete_content(ap, istek)
-            except ApKaliciIstekHatasi as exc:
-                log.warning("AP içerik silme isteğini reddetti (%s %s)", exc.durum, exc.kod)
-                ack.rejected += [_Ret(x) for x in parti]  # type: ignore[operator]
-                continue
-            except ValueError:  # sözleşmeye uymayan kimlik (şema): parti reddedilir
-                ack.rejected += [_Ret(x) for x in parti]  # type: ignore[operator]
-                continue
-            ack.accepted += len(yanit.deleted)
-            ack.duplicates += len(yanit.already_deleted) + len(yanit.not_found)
-            legacy = int(getattr(yanit, "skipped_legacy", 0) or 0)
-            if legacy > 0:
-                biten = {*yanit.deleted, *yanit.already_deleted, *yanit.not_found}
-                kalan = [x for x in parti if x not in biten]
-                ack.bekleyen += kalan  # type: ignore[operator]
-                ack.skipped_legacy += legacy
+            gonder(neden, tekil[i : i + SILME_PARTISI])
     return ack

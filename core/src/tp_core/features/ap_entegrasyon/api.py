@@ -181,6 +181,102 @@ def is_durumu(job_id: str, request: Request) -> JSONResponse:
     return JSONResponse(to_wire(sonuc))
 
 
+KISI_UC: Final = "kisi-basvurusu"
+
+
+async def _kisi_istegi(request: Request) -> tuple[str, str] | JSONResponse:
+    """Yalnız Home SA (TP örneğinin kendi audience'ı: `AIPROBE_TP_AUDIENCE`); gövde
+    `{uid, request_id}`."""
+    if not aiprobe_acik():
+        return _hata(404, "bulunamadi", "Not Found")
+    try:
+        servis_kimligi.dogrula(request, [servis_kimligi.home_sa()], uc=KISI_UC)
+    except KodluHata as exc:
+        return _hata(exc.status_code, getattr(exc, "kod", "yetkisiz"), str(exc.detail))
+    try:
+        ham = await request.json()
+    except ValueError:
+        return _hata(400, "bad_request", "Gövde JSON değil")
+    uid = ham.get("uid") if isinstance(ham, dict) else None
+    rid = ham.get("request_id") if isinstance(ham, dict) else None
+    if not isinstance(uid, str) or not 0 < len(uid) <= 128 or not isinstance(rid, str) or not rid:
+        return _hata(400, "bad_request", "uid ve request_id gerekli")
+    return uid, rid
+
+
+@router.post("/internal/privacy/person-actors")
+async def kisi_aktorleri(request: Request) -> JSONResponse:
+    """Kişi → AP aktör takma adları (CONTRACT v1.10 (7); veri-KVKK Y-Ö5)."""
+    from tp_core.features.ap_entegrasyon import kisi
+
+    g = await _kisi_istegi(request)
+    if isinstance(g, JSONResponse):
+        return g
+    return JSONResponse({"actors": await run_in_threadpool(kisi.aktorler, g[0])})
+
+
+def _ap_aktor(pid: str, oid: str | None, uid: str) -> list[str]:
+    from tp_core.features.ap_entegrasyon import kisi
+    from tp_core.integrations.agent_probe.ap_kurulum import kurulum
+    from tp_core.models import new_session
+
+    with proje_icinde(pid, kaynak="sistem"), new_session() as session:
+        kurulu = session.execute(
+            text("SELECT 1 FROM tp_proje WHERE pid = :p AND aktif"), {"p": pid}
+        ).first()
+        session.rollback()
+        if kurulu is None:
+            raise asistan_isi.ApIsHatasi(403, "not_installed", "Proje bu TP kurulumunda yok")
+        ap = kurulum(pid)
+        if not ap.ap_kurulu:
+            raise asistan_isi.ApIsHatasi(403, "not_installed", "Agent Probe projede kurulu değil")
+        if oid and (not ap.org_id or not hmac.compare_digest(ap.org_id.encode(), oid.encode())):
+            raise asistan_isi.ApIsHatasi(403, "cross_org", "Organizasyon uyuşmuyor")
+    return kisi.aktorler(uid)
+
+
+@router.post("/ap/v1/privacy/actor")
+async def ap_kisi_aktoru(request: Request) -> JSONResponse:
+    """AP `person-delete` için kişinin TP takma adı (AP-2). Yalnız AP SA (`ap-run@`); proje
+    `X-Aiprobe-Project` başlığıyla bağlı olmalı (TP'de kurulu, AP projede kurulu; `X-Aiprobe-Org`
+    verilirse projenin org'u). Gövde `{uid}`. Yanıt `{actor, actors}`: `actor` güncel anahtarlı
+    takma ad (kimlik bağı yoksa null), `actors` anahtar geçişindeki eski takma adlar dahil hepsi
+    (Home ucu `person-actors` ile aynı fonksiyon: `kisi.aktorler`)."""
+    if not aiprobe_acik():
+        return _hata(404, "bulunamadi", "Not Found")
+    try:
+        servis_kimligi.dogrula(request, [servis_kimligi.ap_sa()], uc=KISI_UC)
+    except KodluHata as exc:
+        return _hata(exc.status_code, getattr(exc, "kod", "yetkisiz"), str(exc.detail))
+    pid = (request.headers.get("x-aiprobe-project") or "").strip()
+    oid = (request.headers.get("x-aiprobe-org") or "").strip() or None
+    if not pid or not _PID.match(pid):
+        return _hata(400, "bad_request", "X-Aiprobe-Project gerekli")
+    try:
+        ham = await request.json()
+    except ValueError:
+        return _hata(400, "bad_request", "Gövde JSON değil")
+    uid = ham.get("uid") if isinstance(ham, dict) else None
+    if not isinstance(uid, str) or not 0 < len(uid) <= 128:
+        return _hata(400, "bad_request", "uid gerekli")
+    try:
+        adlar = await run_in_threadpool(_ap_aktor, pid, oid, uid)
+    except asistan_isi.ApIsHatasi as exc:
+        return _hata(exc.durum, exc.kod, exc.detay)
+    return JSONResponse({"actor": adlar[0] if adlar else None, "actors": adlar})
+
+
+@router.post("/internal/privacy/person-delete")
+async def kisi_sil(request: Request) -> JSONResponse:
+    """Kişinin TP verisinin silinmesi (CONTRACT v1.10 (7)); ayrıntı `kisi.kisi_sil`."""
+    from tp_core.features.ap_entegrasyon import kisi
+
+    g = await _kisi_istegi(request)
+    if isinstance(g, JSONResponse):
+        return g
+    return JSONResponse(await run_in_threadpool(kisi.kisi_sil, g[0], g[1]))
+
+
 @router.get("/surum")
 def surum(project: str | None = None) -> dict[str, Any]:
     """Dağıtım sürümü (kimliksiz; sır yok). `project` verilirse o projenin ürün bilgi paketi
