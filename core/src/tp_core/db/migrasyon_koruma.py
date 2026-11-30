@@ -14,6 +14,8 @@ from collections.abc import Iterable
 import sqlalchemy as sa
 from alembic import op
 
+from tp_core.proje.orm import TUM_PROJELER
+
 YIKICI_BAYRAK = "TP_ALLOW_DESTRUCTIVE_DOWNGRADE"
 DENETIM_BAYRAK = "TP_ALLOW_AUDIT_LOSS"
 
@@ -39,7 +41,10 @@ def denetim_bos_olmali(revizyon: str, tablolar: Iterable[str]) -> None:
     dolu = [
         t
         for t in tablolar
-        if baglanti.execute(sa.text(f"SELECT EXISTS (SELECT 1 FROM {t})")).scalar()
+        # Kurulum geneli varlık sorgusu (tüm projeler): proje süzgecinden bilerek muaf.
+        if baglanti.execute(
+            sa.text(f"SELECT EXISTS (SELECT 1 FROM {t})").execution_options(**{TUM_PROJELER: True})
+        ).scalar()
     ]
     if dolu:
         raise RuntimeError(
