@@ -3,6 +3,7 @@
 // demo edilebilir ve ekran testine girebilir. Tüm üretilen çıktılar mode alanıyla işaretlidir.
 import { mockCaseKalitesi } from "./caseKalitesi";
 import { islerimRotalari } from "./islerim";
+import { bildirimRotalari } from "./bildirimler";
 import { ApiError, DEMO_KAPALI, mockOturumu, mockOturumuAyarla } from "../http";
 import type {
   AjanAdimi,
@@ -83,8 +84,10 @@ import { asistanMockSifirla, asistanRotalari } from "./asistan";
 import { modelUretimiBaslat, onayliModel, tasarimModeliRotalari, type ModelBaglami } from "./tasarimModeli";
 import { derinlestirmeRotalari, PLATFORM_REPLAY_MISS, platformGoldenAdi, platformGoldeni, uretimGovdesiniDogrula } from "./derinlestirme";
 import { AJAN_URUNU_CASE_YOK, ajanMockSifirla, ajanProbeRotalari, ajanUrunuBagli } from "./ajanProbe";
+import { guardGorunumu, guardMockSifirla, guardRotalari } from "./guard";
 import { KISITLI_CASE_ROLLERI, normalizeRol, rolIzinleri, type Izin } from "../../lib/yetki";
 import { bilinmeyenAtiflar, caseVerisi, otomasyonMockSifirla, otomasyonRotalari, otomatikKodAcik } from "./otomasyon";
+import { ayarlarMockSifirla, ayarlarRotalari } from "./ayarlar";
 import { oneriKuleOlcumu, oneriMockSifirla, oneriRotalari } from "./oneri";
 import { kuleKaliteKaynaklariMock, kuleKaliteOlcumu, kuleMockSifirla, kuleRotalari } from "./kule";
 import { KULE_KALITE_KAYNAKLARI } from "./kuleVerisi";
@@ -156,7 +159,15 @@ export type MockSenaryosu =
    */
   | "eski-dogrulanmamis"
   /** 014: tüm (platform, dil) çiftleri değerlendirmeden geçmiş gibi açık (müşteri CI rozeti, kurulum PR'ı). */
-  | "diller-acik";
+  | "diller-acik"
+  /** AP-ÜRÜNLEŞTİRME v4.1 §5.4: TPD-1'e Guard örneği (api/mock/guard.ts `guard-<durum>`; temel = AP'siz Temel güvenlik). */
+  | "guard-gozlem"
+  | "guard-durdu"
+  | "guard-temel"
+  /** v4.1 §4A.5: AP kurulu, asistan cevabı "Etkileşim skoru 72/100" taşır (api/mock/asistan.ts). */
+  | "ap-skor"
+  /** AP-S: ajan testi AP `inconclusive` döner → "Sonuçsuz" (api/mock/ajanProbe.ts). */
+  | "ajan-sonucsuz";
 
 /** `diller-acik`: müşteri CI örnek script'leri (scr-kt, scr-sw) ilk okumada veriye bir kez eklenir. */
 function musteriCiOrnekleriniEkle(): void {
@@ -231,9 +242,11 @@ export function mockSifirla(): void {
   asistanMockSifirla();
   kurulumPrSifirla();
   ajanMockSifirla();
+  guardMockSifirla();
   oneriMockSifirla();
   kuleMockSifirla();
   otomasyonMockSifirla();
+  ayarlarMockSifirla();
   mockProjeSifirla();
   goruntulemeKayitlari.clear();
   onayVeriIzleri.clear();
@@ -2730,8 +2743,12 @@ const ROTALAR: Rota[] = [
   ...oneriRotalari(girisGerekli, () => veri),
   // Agent Probe ajan ürünleri ve testleri (011 F6; simülasyon): api/mock/ajanProbe.ts.
   ...ajanProbeRotalari(izinGerekli, (id) => veri.gereksinimler.find((g) => g.id === id)),
+  // AP Guard gereksinim kararı (v4.1 §5.4): api/mock/guard.ts.
+  ...guardRotalari(izinGerekli, (id) => veri.gereksinimler.find((g) => g.id === id)?.jira_key ?? null),
   // 012/Ş8 ekilmiş hata koşusu (ANALIZ §4.6): api/mock/kule.ts.
   ...kuleRotalari(girisGerekli, izinGerekli),
+  // UX Ö16: üst çubuk bildirim zili (Home `/v1/inbox` vekili) — api/mock/bildirimler.ts.
+  ...bildirimRotalari(girisGerekli),
   // TP UX IA-01/05/16: İşlerim, kayıt yeri ve insan sınıflandırması (api/mock/islerim.ts).
   ...islerimRotalari(girisGerekli, izinGerekli, () => veri, (eylem, nesne, ozet) => {
     denetimEkle(eylem, nesne, ozet);
@@ -2745,6 +2762,8 @@ const ROTALAR: Rota[] = [
     denetimEkle(eylem, nesne, ozet);
     kaydet();
   }),
+  // AP-ÜRÜNLEŞTİRME G7: Ayarlar (yalnız tp.* yazılır; ortak ayarlar salt okunur) — api/mock/ayarlar.ts.
+  ...ayarlarRotalari(izinGerekli),
   ["POST", /^\/cases\/bulk-decision$/, (_m, _q, g) => topluKarar(g)],
   ["GET", /^\/automation\/codegen-jobs\/([^/]+)$/, (m) => kodUretimIsi(decodeURIComponent(m[1]))],
   ["POST", /^\/auth\/login$/, (_m, _q, g) => cokProjeyle(login(g))],
@@ -2760,7 +2779,8 @@ const ROTALAR: Rota[] = [
       return veri.gereksinimler.map((g) => {
         sayaclariGuncelle(g);
         const { on_inceleme: _o, kontrol_turu: _k, kontrol_turu_ust_sinir: _u, jira_url: _j, uyarilar: _w, ...ozet } = g;
-        return ozet;
+        const guard = guardGorunumu(g.id, mockOturumu());
+        return guard ? { ...ozet, guard } : ozet;
       });
     },
   ],
@@ -2787,6 +2807,7 @@ const ROTALAR: Rota[] = [
         ...g,
         elenen_bulgu: veri.bulgular.filter((b) => b.requirement_id === g.id && b.durum === "discarded").length,
         manuel_baz: manuelBaz(g.id),
+        guard: guardGorunumu(g.id, mockOturumu()),
       };
     },
   ],

@@ -160,7 +160,7 @@ def test_model_engellerse_asistan_cagrilmaz_ve_derin_reddedilir(
         "maddeler": [],
     }
     assert "rekabete aykırı" in c["cevap_bloklari"][1]["metin"]
-    assert c["denetim"]["etiket"] == "İçerik kontrolü"
+    assert c["denetim"]["etiket"] == "İçerik kontrolü (TP)"
     assert c["denetim"]["baslik"] == "Bu soruyu yanıtlayamıyorum"
     assert c["denetim"]["aciklama"].startswith("Soru içerik kurallarına takıldı (rekabete aykırı")
     assert "👎" in c["denetim"]["aciklama"]

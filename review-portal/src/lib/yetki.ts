@@ -80,6 +80,10 @@ export const IZINLER = {
   "decision_table.approve": ["po"],
   "case.oracle_check": ["analyst", "tester"],
   "fault_run.manage": ["admin", "engineer"],
+  // AP-ÜRÜNLEŞTİRME G7: TP ürün ayarlarını (yalnız `tp.*`) AI Probe'da kullanıcı adına yazma (asıl yetki Home'da).
+  "settings.manage": ["admin", "analyst", "engineer"],
+  // v4.1 §5.4 gözlem modu: Denetçi gereksinim içeriğini görmez; yalnız AP gözlem bilgi satırı (`GET /requirements/:id/guard`).
+  "guard.observe": ["admin", "auditor"],
   // okuma
   "dashboard.read": HEPSI,
   "requirement.read": IS_ROLLERI,
@@ -197,7 +201,8 @@ export const ROTA_IZINLERI: Record<string, readonly Izin[]> = {
   // TP UX IA-16: hata (triage) kuyruğu.
   "/hatalar": ["failure.read"],
   "/gereksinimler": ["requirement.read"],
-  "/gereksinimler/:id": ["requirement.read"],
+  // Denetçi (`guard.observe`) yalnız salt okunur Guard görünümünü açar (içerik yok).
+  "/gereksinimler/:id": ["requirement.read", "guard.observe"],
   "/gereksinimler/:id/caseler": ["case.read"],
   "/caseler": ["case.read"],
   "/gereksinimler/:id/yayin": ["publish.preview"],
@@ -222,6 +227,9 @@ export const ROTA_IZINLERI: Record<string, readonly Izin[]> = {
   "/claude-code": ["claude_code.read"],
   "/test-verisi": ["case.read"],
   "/otomasyon": ["requirement.read"],
+  // AP-ÜRÜNLEŞTİRME G7: ayarları yazabilen roller ve Denetçi görür (core okuma ucu `dashboard.read`);
+  // `tp.*` yazımı ayrıca AI Probe'daki role bağlıdır.
+  "/ayarlar": ["settings.manage", "audit.read_all"],
   // 011 F6: Agent Probe ajan ürünleri (okuma; bağlama gereksinim detayında `requirement.review`).
   "/ajan-urunleri": ["requirement.read"],
 };

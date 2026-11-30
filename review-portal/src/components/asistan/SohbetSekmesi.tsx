@@ -122,6 +122,10 @@ function asistanKapandi(e: unknown): boolean {
   return e instanceof ApiError && (e.kod === "asistan_kapali" || e.status === 503);
 }
 
+/** v4.1 §8.3a: AP kuruluysa asistan panelindeki bilgilendirme notu. */
+export const AP_BILGILENDIRME =
+  "Bu projede soru ve cevaplar, kalite ölçümü için kişisel veriler maskelenerek Agent Probe'a gönderilir. Silinen sohbetin içeriği Agent Probe'dan da silinir.";
+
 export interface SohbetSekmesiOzellikleri {
   ekran: EkranBaglami;
   asistan: AsistanDurumu;
@@ -811,6 +815,11 @@ export function SohbetSekmesi({
         <p className="soluk kucuk">
           Silinen sohbet listeden kalkar; sorular denetim kaydında (maskeli) kalır. Sohbetler 90 gün sonra temizlenir.
         </p>
+        {asistan.ap_kurulu && (
+          <p className="soluk kucuk" data-testid="ap-bilgilendirme">
+            {AP_BILGILENDIRME}
+          </p>
+        )}
       </div>
     );
   }

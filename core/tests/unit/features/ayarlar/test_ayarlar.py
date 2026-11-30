@@ -1,0 +1,372 @@
+"""AP-ÜRÜNLEŞTİRME G7 — portal Ayarlar: yalnız `tp.*` kullanıcı adına (`PATCH /v1/config` +
+`X-Aiprobe-User-Token`, `POST /v1/ctx-token`); ortak gruplar salt okunur kart ("AI Probe'da
+düzenle →"); Home hataları anlaşılır iletilir; ürün SA'sıyla kullanıcı token'sız yazma yok."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine, text
+
+from tests.unit.home_config.sahte_home import HOME, SahteHome, ornek_yanit
+from tp_core.home_config import durum, urun_ayari
+from tp_core.home_config import yukleyici as y
+
+PAROLA = "Parola-123!"
+PID = "test-a"
+
+SEMA: dict[str, Any] = {
+    "product": "tp",
+    "groups": {
+        "automation": {"label": {"tr": "Otomasyon"}, "order": 130},
+        "assistant": {"label": {"tr": "Asistan"}, "order": 350},
+    },
+    "keys": [
+        {"full_key": "tp.assistant.model_mode", "type": "enum", "enum": ["live", "off"],
+         "group": "assistant", "label": {"tr": "Asistanda model"}, "editable_in_product": True},
+        {"full_key": "tp.ci.nightly_hour", "type": "int", "group": "automation",
+         "label": {"tr": "Gece koşusu saati"}, "editable_in_product": True},
+        {"full_key": "tp.llm.azure_api_key", "type": "secret", "group": "automation",
+         "label": {"tr": "Azure anahtarı"}, "editable_in_product": True},
+        {"full_key": "tp.jira.site_url", "type": "url", "group": "jira", "connection": "jira",
+         "label": {"tr": "Jira site adresi"}, "editable_in_product": False,
+         "home_section": "connections"},
+        {"full_key": "project.jira.project_key", "type": "string", "group": "jira",
+         "label": {"tr": "Jira proje anahtarı"}, "editable_in_product": False,
+         "home_section": "resources"},
+        {"full_key": "project.env.db.password", "type": "secret", "group": "env",
+         "label": {"tr": "DB parolası"}, "editable_in_product": False,
+         "home_section": "environments"},
+    ],
+    "aliases": {"tp.jira.project_key": "project.jira.project_key"},
+    "home_links": {
+        "resources": "https://home.example.test/projects?pid=x&s=resources",
+        "environments": "https://home.example.test/projects?pid=x&s=environments",
+        "connections": "https://home.example.test/org?s=connections",
+    },
+}
+
+
+@dataclass
+class AyarHome:
+    """SahteHome + şema, ctx-token ve PATCH /v1/config."""
+
+    taban: SahteHome = field(default_factory=SahteHome)
+    sema: dict[str, Any] = field(default_factory=lambda: json.loads(json.dumps(SEMA)))
+    ctx_durum: int = 200
+    ctx_hata: str | None = None
+    patch_durum: int = 200
+    patch_govde: dict[str, Any] = field(default_factory=lambda: {"changed": ["tp.ci.nightly_hour"],
+                                                                 "warnings": []})  # fmt: skip
+    kapali: bool = False
+    istekler: list[tuple[str, str, dict[str, str], Any]] = field(default_factory=list)
+    token_sayac: int = 0
+
+    def __call__(
+        self, yontem: str, url: str, basliklar: Mapping[str, str], govde: bytes | None, t: float
+    ) -> y.HttpYanit:
+        u = urlsplit(url)
+        if u.path not in ("/v1/config/schema", "/v1/ctx-token", "/v1/config"):
+            return self.taban(yontem, url, basliklar, govde, t)
+        if self.kapali:
+            raise y.Ulasilamaz("ağ")
+        veri = json.loads(govde) if govde else None
+        self.istekler.append((yontem, u.path, dict(basliklar), veri))
+        if u.path == "/v1/config/schema":
+            assert parse_qs(u.query)["project"] == [PID]
+            return y.HttpYanit(200, {}, json.dumps(self.sema).encode())
+        if u.path == "/v1/ctx-token":
+            if self.ctx_durum != 200:
+                return y.HttpYanit(self.ctx_durum, {}, json.dumps({"error": self.ctx_hata}).encode())
+            self.token_sayac += 1
+            return y.HttpYanit(200, {}, json.dumps(
+                {"token": f"ctx-{self.token_sayac}", "expires_at": 10_000_300}).encode())
+        if "X-Aiprobe-User-Token" not in basliklar:  # Home: ürün SA'sı tek başına yazamaz
+            return y.HttpYanit(401, {}, b'{"error":"user_token_required"}')
+        return y.HttpYanit(self.patch_durum, {}, json.dumps(self.patch_govde).encode())
+
+    def yollar(self, yol: str) -> list[tuple[str, str, dict[str, str], Any]]:
+        return [i for i in self.istekler if i[1] == yol]
+
+
+BAGLAM = urun_ayari.OturumBaglami(
+    sid="s1", uid="kisi-1", session_epoch_ms=1_700_000_000_000, auth_time=1_700_000_000,
+    acr="2", ctx_seed="tohum-tohum-tohum-tohum",
+)  # fmt: skip
+
+
+@pytest.fixture
+def ayar_home(monkeypatch: pytest.MonkeyPatch) -> Iterator[AyarHome]:
+    h = AyarHome()
+    saat = [10_000_000.0]
+    monkeypatch.setenv("AIPROBE_HOME_RUN_URL", HOME)
+    urun_ayari.reset()
+    urun_ayari.configure(http=h, id_token=lambda a: f"id:{a}", saat=lambda: saat[0])
+    h.saat = saat  # type: ignore[attr-defined]
+    yield h
+    urun_ayari.reset()
+
+
+# ------------------------------------------------------------------ istemci (DB'siz)
+
+
+def test_sema_60_sn_onbellek(ayar_home: AyarHome) -> None:
+    urun_ayari.sema(PID)
+    urun_ayari.sema(PID)
+    assert len(ayar_home.yollar("/v1/config/schema")) == 1
+    ayar_home.saat[0] += 61  # type: ignore[attr-defined]
+    urun_ayari.sema(PID)
+    assert len(ayar_home.yollar("/v1/config/schema")) == 2
+
+
+def test_kullanici_tokeni_istek_ve_onbellek(ayar_home: AyarHome) -> None:
+    assert urun_ayari.kullanici_tokeni(BAGLAM, PID) == "ctx-1"
+    _m, _p, bas, govde = ayar_home.yollar("/v1/ctx-token")[0]
+    assert govde == {"uid": "kisi-1", "session_epoch_ms": 1_700_000_000_000,
+                     "auth_time": 1_700_000_000, "acr": "2",
+                     "ctx_seed": "tohum-tohum-tohum-tohum", "project": PID}  # fmt: skip
+    assert bas["Authorization"] == f"Bearer id:{HOME}"
+    assert urun_ayari.kullanici_tokeni(BAGLAM, PID) == "ctx-1"  # önbellek
+    ayar_home.saat[0] += 280  # type: ignore[attr-defined]  # expires_at - 30 sn geçildi
+    assert urun_ayari.kullanici_tokeni(BAGLAM, PID) == "ctx-2"
+    assert "tohum" not in repr(BAGLAM)
+
+
+def test_yaz_kullanici_adina_patch(ayar_home: AyarHome) -> None:
+    sonuc = urun_ayari.yaz(PID, BAGLAM, {"tp.ci.nightly_hour": 3})
+    assert sonuc == {"degisen": ["tp.ci.nightly_hour"], "uyarilar": []}
+    (m, _p, bas, govde), = ayar_home.yollar("/v1/config")
+    assert m == "PATCH" and bas["X-Aiprobe-User-Token"] == "ctx-1"
+    assert govde == {"project": PID, "values": {"tp.ci.nightly_hour": 3}}
+
+
+@pytest.mark.parametrize("anahtar", ["project.jira.project_key", "tp.jira.site_url",
+                                     "common.data.pii_masking", "ap.quota.daily"])  # fmt: skip
+def test_ortak_anahtar_yerelde_surface_home_home_a_gitmez(ayar_home: AyarHome, anahtar: str) -> None:
+    with pytest.raises(urun_ayari.HomeAyarHatasi) as e:
+        urun_ayari.yaz(PID, BAGLAM, {anahtar: "X", "tp.ci.nightly_hour": 2})
+    assert (e.value.durum, e.value.kod) == (403, "surface_home") and anahtar in e.value.anahtarlar
+    assert ayar_home.yollar("/v1/ctx-token") == [] and ayar_home.yollar("/v1/config") == []
+
+
+def test_tohumsuz_oturum_yazamaz(ayar_home: AyarHome) -> None:
+    with pytest.raises(urun_ayari.HomeAyarHatasi) as e:
+        urun_ayari.yaz(PID, None, {"tp.ci.nightly_hour": 2})
+    assert (e.value.durum, e.value.kod) == (401, "yeniden_giris")
+    assert ayar_home.yollar("/v1/config") == []
+
+
+@pytest.mark.parametrize(
+    ("durum_", "govde", "beklenen", "kod"),
+    [
+        (403, {"error": "forbidden_key", "keys": ["tp.ci.nightly_hour"]}, 403, "forbidden_key"),
+        (403, {"error": "surface_home", "key": "project.x"}, 403, "surface_home"),
+        (400, {"error": "invalid_values", "fields": {"tp.ci.nightly_hour": "readonly"}}, 400,
+         "invalid_values"),
+        (401, {"error": "invalid_ctx_token"}, 401, "invalid_ctx_token"),
+        (403, {"error": "user_token_mismatch"}, 403, "user_token_mismatch"),
+    ],
+)  # fmt: skip
+def test_home_hatalari_iletilir(
+    ayar_home: AyarHome, durum_: int, govde: dict[str, Any], beklenen: int, kod: str
+) -> None:
+    ayar_home.patch_durum, ayar_home.patch_govde = durum_, govde
+    with pytest.raises(urun_ayari.HomeAyarHatasi) as e:
+        urun_ayari.yaz(PID, BAGLAM, {"tp.ci.nightly_hour": 2})
+    assert (e.value.durum, e.value.kod) == (beklenen, kod)
+    assert e.value.mesaj == urun_ayari.HATA_METINLERI[kod]
+    if kod == "invalid_values":
+        assert e.value.alanlar == {"tp.ci.nightly_hour": "readonly"}
+    if kod == "invalid_ctx_token":  # token önbelleği düşer: sonraki deneme yeni token alır
+        ayar_home.patch_durum = 200
+        ayar_home.patch_govde = {"changed": [], "warnings": []}
+        urun_ayari.yaz(PID, BAGLAM, {"tp.ci.nightly_hour": 2})
+        assert ayar_home.token_sayac == 2
+
+
+def test_ctx_token_reddi_ve_home_yok(ayar_home: AyarHome) -> None:
+    ayar_home.ctx_durum, ayar_home.ctx_hata = 401, "invalid_session"
+    with pytest.raises(urun_ayari.HomeAyarHatasi) as e:
+        urun_ayari.yaz(PID, BAGLAM, {"tp.ci.nightly_hour": 2})
+    assert (e.value.durum, e.value.kod) == (401, "invalid_session")
+    assert ayar_home.yollar("/v1/config") == []
+    urun_ayari.reset()
+    urun_ayari.configure(http=ayar_home, id_token=lambda a: "id")
+    ayar_home.kapali = True
+    with pytest.raises(urun_ayari.HomeAyarHatasi) as e:
+        urun_ayari.yaz(PID, BAGLAM, {"tp.ci.nightly_hour": 2})
+    assert (e.value.durum, e.value.kod) == (503, "home_unavailable")
+
+
+# ------------------------------------------------------------------ API (DB)
+
+
+@pytest.fixture
+def home_kipi(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, ayar_home: AyarHome, proje: object
+) -> Iterator[AyarHome]:
+    monkeypatch.setenv("CONFIG_SOURCE", "home")
+    monkeypatch.setenv("TP_CONFIG_LKG_PATH", str(tmp_path / "lkg.json"))
+    monkeypatch.setenv("TP_SECRET_BROKER", "off")
+    yanit = ornek_yanit(
+        values={"tp.assistant.model_mode": "off", "tp.ci.nightly_hour": 2,
+                "project.jira.project_key": "BAYI", "tp.jira.site_url": "https://x.atlassian.net"},
+        secrets={"project.env.db.password": "projects/p/secrets/aiprobe-o1--x/versions/latest"},
+        home_links=SEMA["home_links"],
+    )  # fmt: skip
+    yanit["project"]["pid"] = PID
+    ayar_home.taban.yanit = yanit
+    durum.reset()
+    durum.configure(http=ayar_home, id_token=lambda a: f"id:{a}", temizle=lambda: None,
+                    projeler=lambda: [], kaydet=lambda p, k: None,
+                    denetim=lambda e, o: None)  # fmt: skip
+    yield ayar_home
+    durum.reset()
+
+
+@pytest.fixture
+def api(db: object) -> Iterator[TestClient]:
+    from tp_core.api.main import create_app
+    from tp_core.auth.login import THROTTLE
+
+    THROTTLE._kayit.clear()
+    with TestClient(create_app()) as c:
+        yield c
+    THROTTLE._kayit.clear()
+
+
+def _giris(c: TestClient, user: Any) -> None:
+    c.cookies.clear()
+    r = c.post("/auth/login", json={"kullanici_adi": user.kullanici_adi, "parola": PAROLA})
+    assert r.status_code == 200, r.text
+
+
+def test_env_kipinde_salt_okunur(api: TestClient, make_user: Any, proje: object,
+                                 monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    monkeypatch.delenv("CONFIG_SOURCE", raising=False)
+    _giris(api, make_user("admin"))
+    r = api.get("/settings")
+    assert r.status_code == 200 and r.json()["kaynak"] == "env"
+    assert r.json()["duzenlenebilir"] is False
+    r = api.put("/settings", json={"values": {"tp.ci.nightly_hour": 3}})
+    assert r.status_code == 409 and r.json()["kod"] == "home_config_yok"
+
+
+def test_ayarlar_tp_gruplari_ve_ortak_salt_okunur_kart(
+    home_kipi: AyarHome, api: TestClient, make_user: Any
+) -> None:
+    _giris(api, make_user("engineer"))
+    r = api.get("/settings")
+    assert r.status_code == 200, r.text
+    v = r.json()
+    assert v["kaynak"] == "home" and v["yetkili"] is True
+    # Yerel oturumda Home tohumu yok: düzenleme için yeniden giriş istenir.
+    assert v["duzenlenebilir"] is False and v["yeniden_giris_gerekli"] is True
+    tp_alanlar = {a["anahtar"]: a for g in v["gruplar"] for a in g["alanlar"]}
+    assert set(tp_alanlar) == {"tp.assistant.model_mode", "tp.ci.nightly_hour",
+                               "tp.llm.azure_api_key"}  # fmt: skip
+    assert all(a["duzenlenebilir"] for a in tp_alanlar.values())
+    assert tp_alanlar["tp.ci.nightly_hour"]["deger"] == 2
+    assert tp_alanlar["tp.assistant.model_mode"]["secenekler"] == ["live", "off"]
+    assert tp_alanlar["tp.llm.azure_api_key"] == {**tp_alanlar["tp.llm.azure_api_key"],
+                                                  "sir": True, "sir_tanimli": False}  # fmt: skip
+    assert [g["grup"] for g in v["gruplar"]] == ["automation", "assistant"]  # order
+    ortak = {k["bolum"]: k for k in v["ortak"]}
+    assert list(ortak) == ["resources", "environments", "connections"]
+    assert ortak["resources"]["baglanti"] == SEMA["home_links"]["resources"]
+    assert ortak["resources"]["etiket"] == "Jira projesi ve kod depoları"
+    assert ortak["resources"]["alanlar"][0] == {**ortak["resources"]["alanlar"][0],
+                                                "deger": "BAYI", "duzenlenebilir": False}  # fmt: skip
+    db_parola = ortak["environments"]["alanlar"][0]
+    assert db_parola["sir_tanimli"] is True and "deger" not in db_parola  # sır değeri dönmez
+    assert "aiprobe-o1" not in r.text
+    assert isinstance(v["bekleyen"], list)
+
+
+def test_yeniden_baslatma_bekleyen_bandi(home_kipi: AyarHome, api: TestClient, make_user: Any,
+                                         monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    monkeypatch.setitem(durum._DURUM.__dict__, "bekleyen", ["JIRA_PROJECT", "JIRA_READ_TOKEN"])
+    _giris(api, make_user("viewer"))
+    v = api.get("/settings").json()
+    assert v["bekleyen"] == ["JIRA_PROJECT", "JIRA_READ_TOKEN"]
+    assert v["yetkili"] is False and v["duzenlenebilir"] is False
+
+
+def test_ortak_anahtar_yazimi_403_surface_home(
+    home_kipi: AyarHome, api: TestClient, make_user: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tp_core.features.ayarlar import api as ayarlar_api
+
+    monkeypatch.setattr(ayarlar_api, "_oturum_baglami", lambda o: BAGLAM)
+    _giris(api, make_user("admin"))
+    r = api.put("/settings", json={"values": {"project.jira.project_key": "KOTU"}})
+    assert r.status_code == 403 and r.json()["kod"] == "surface_home"
+    assert r.json()["anahtarlar"] == ["project.jira.project_key"]
+    assert "AI Probe'da" in r.json()["detail"]
+    assert home_kipi.yollar("/v1/config") == [] and home_kipi.yollar("/v1/ctx-token") == []
+
+
+def test_yetkisiz_rol_yazamaz(home_kipi: AyarHome, api: TestClient, make_user: Any) -> None:
+    _giris(api, make_user("tester"))
+    r = api.put("/settings", json={"values": {"tp.ci.nightly_hour": 3}})
+    assert r.status_code == 403 and r.json()["kod"] == "yetki_yok"
+    assert home_kipi.yollar("/v1/config") == []
+
+
+def test_tohumsuz_oturum_401_yeniden_giris(home_kipi: AyarHome, api: TestClient,
+                                           make_user: Any) -> None:  # fmt: skip
+    _giris(api, make_user("analyst"))
+    r = api.put("/settings", json={"values": {"tp.ci.nightly_hour": 3}})
+    assert r.status_code == 401 and r.json()["kod"] == "yeniden_giris"
+    assert home_kipi.yollar("/v1/config") == []
+
+
+def test_kullanici_adina_yazma_ve_denetim(
+    home_kipi: AyarHome, api: TestClient, make_user: Any, engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    from tp_core.features.ayarlar import api as ayarlar_api
+
+    monkeypatch.setattr(ayarlar_api, "_oturum_baglami", lambda o: BAGLAM)
+    u = make_user("engineer")
+    _giris(api, u)
+    r = api.put("/settings", json={"values": {"tp.ci.nightly_hour": 3}})
+    assert r.status_code == 200, r.text
+    assert r.json()["degisen"] == ["tp.ci.nightly_hour"] and "ayarlar" in r.json()
+    (_m, _p, bas, govde), = home_kipi.yollar("/v1/config")
+    assert bas["X-Aiprobe-User-Token"] == "ctx-1" and govde["values"] == {"tp.ci.nightly_hour": 3}
+    with engine.connect() as c:
+        ozet = c.execute(text("SELECT ozet FROM audit_event WHERE eylem = 'settings.home_write' "
+                              "AND aktor = :a"), {"a": u.kullanici_adi}).scalar_one()  # fmt: skip
+    assert ozet["anahtarlar"] == ["tp.ci.nightly_hour"] and "3" not in json.dumps(ozet["anahtarlar"])
+
+
+def test_home_invalid_values_alanlarla_iletilir(
+    home_kipi: AyarHome, api: TestClient, make_user: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tp_core.features.ayarlar import api as ayarlar_api
+
+    monkeypatch.setattr(ayarlar_api, "_oturum_baglami", lambda o: BAGLAM)
+    home_kipi.patch_durum = 400
+    home_kipi.patch_govde = {"error": "invalid_values", "message": "x",
+                             "fields": {"tp.ci.nightly_hour": "readonly"}}  # fmt: skip
+    _giris(api, make_user("admin"))
+    r = api.put("/settings", json={"values": {"tp.ci.nightly_hour": 3}})
+    assert r.status_code == 400 and r.json()["kod"] == "invalid_values"
+    assert r.json()["alanlar"] == {"tp.ci.nightly_hour": "readonly"}
+    assert r.json()["alan_aciklamalari"] == {"tp.ci.nightly_hour": "Salt okunur"}
+    home_kipi.patch_durum = 403
+    home_kipi.patch_govde = {"error": "forbidden_key", "keys": ["tp.ci.nightly_hour"]}
+    r = api.put("/settings", json={"values": {"tp.ci.nightly_hour": 3}})
+    assert r.status_code == 403 and r.json()["kod"] == "forbidden_key"
+    assert "yetkiniz yok" in r.json()["detail"]
+    home_kipi.kapali = True
+    r = api.put("/settings", json={"values": {"tp.ci.nightly_hour": 3}})
+    assert r.status_code == 503 and r.json()["kod"] == "home_unavailable"

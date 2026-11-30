@@ -81,11 +81,35 @@ def _ham() -> dict[str, Any]:
 
 def test_dosya_gecerli_ve_sekiz_portal_rolu() -> None:
     from tp_core.auth.yetki import ROLLER
+    from tp_core.features.assistant.rol_politikasi import SISTEM_ROLLERI
 
     p = politika_coz(_ham())
     assert p.surum == 1
-    assert set(p.roller) == set(POLITIKA_ROLLERI) == set(ROLLER)
+    # 8 portal rolü + sistem rolü `ap_test` (S12; portal rolü değildir, atanamaz).
+    assert set(POLITIKA_ROLLERI) == set(ROLLER)
+    assert set(p.roller) == set(POLITIKA_ROLLERI) | set(SISTEM_ROLLERI) == set(ROLLER) | {"ap_test"}
     assert set(BEKLENEN) == set(ROLLER)
+    assert "ap_test" not in ROLLER
+
+
+def test_ap_test_yalniz_okuma_araclari_sozlesmeyle_ayni() -> None:
+    """S12 / tp-ap-assistant-v1: `ap_test` araçları `is_ap_test_tool` listesiyle aynı; kod, veri
+    ve yazma aracı yok; çalışma anında katalog kesişimi de aynı kümeyi verir."""
+    from tp_core.features.assistant.tools import ARAC_ADLARI
+    from tp_core.vendor.ap_contracts.tp_assistant import AP_TEST_FORBIDDEN_TOOLS, is_ap_test_tool
+
+    araclar = izinli_araclar("ap_test")
+    assert araclar == {a for a in ARAC_ADLARI if is_ap_test_tool(a)}
+    assert araclar == {"product_search", "product_read", "probe_get", "jira_issue"}
+    assert not araclar & (KOD | VERI | AP_TEST_FORBIDDEN_TOOLS)
+    assert izinli_arac_adlari("ap_test") == araclar
+
+
+def test_ap_test_yasak_arac_yuklemede_hata() -> None:
+    veri = _ham()
+    veri["roller"]["ap_test"]["araclar"] = ["probe_get", "probe_list"]
+    with pytest.raises(RolPolitikasiHatasi, match="yalnız okuma"):
+        politika_coz(veri)
 
 
 @pytest.mark.parametrize("rol", POLITIKA_ROLLERI)

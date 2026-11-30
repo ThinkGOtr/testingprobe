@@ -23,6 +23,7 @@ import { ortamlarUyarla, testOrtamiUyarla } from "./uyumOrtam";
 import type { Ortamlar } from "./types";
 import type { KurulumParametreleri, KurulumPrSonucu, ProjeListesi } from "./types";
 import type { CaseKalitesi } from "./types";
+import type { GereksinimGuardGorunumu } from "./types";
 import {
   jiraTetikDurumuUyarla,
   kodUretimIsiUyarla,
@@ -202,8 +203,15 @@ export const api = {
   jiradanCek: () => istek<IsYaniti>("POST", "/requirements/sync"),
   serbestMetin: async (g: SerbestMetinGirdisi): Promise<Gereksinim> =>
     gereksinimUyarla(nesne(await istek<unknown>("POST", "/requirements/free-text", { govde: g }))),
+  /** Denetçinin salt okunur Guard görünümü (v4.1 §5.4; içerik yok). */
+  gereksinimGuard: (id: string) => istek<GereksinimGuardGorunumu>("GET", `/requirements/${yol(id)}/guard`),
   gereksinim: async (id: string): Promise<GereksinimDetay> => detayUyarla(nesne(await istek<unknown>("GET", `/requirements/${yol(id)}`))),
   incelemeBaslat: (id: string) => istek<IsYaniti>("POST", `/requirements/${yol(id)}/review`),
+  /** v4.1 §5.4: Guard engelinde içerik değişmeden "Şimdi yeniden kontrol et". */
+  guardYenidenKontrol: (id: string) => istek<IsYaniti>("POST", `/requirements/${yol(id)}/guard/yeniden-kontrol`),
+  /** v4.1 §5.4, §8.3-8: "İnceleme iste" (yalnız geri bildirim; istisna Agent Probe'da verilir). */
+  guardIncelemeIste: (id: string, not?: string) =>
+    istek<{ ok?: boolean; feedback_id?: string | null }>("POST", `/requirements/${yol(id)}/guard/inceleme-iste`, { govde: not ? { not } : {} }),
   bulgular: async (id: string): Promise<Bulgu[]> =>
     listeUyarla(await istek<unknown>("GET", `/requirements/${yol(id)}/findings`), bulguUyarla),
   bulguKarari: async (id: string, g: BulguKararGirdisi): Promise<Bulgu> =>

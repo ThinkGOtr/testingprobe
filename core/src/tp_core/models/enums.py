@@ -75,7 +75,8 @@ ASISTAN_BEKLEYEN_DURUM = frozenset({"pending", "running"})
 ASISTAN_KAYNAK = frozenset({"model", "sozluk", "sablon", "kapali", "denetim"})
 ASISTAN_AMAC = frozenset({"assistant", "assistant_deep"})
 ASISTAN_KIP = frozenset({"soru", "oneri"})
-ASISTAN_TETIK = frozenset({"kullanici", "otomatik"})
+# `ap`: Agent Probe'nin sabit `ap_test` rolüyle çağırdığı mesaj (0054, §5.4a).
+ASISTAN_TETIK = frozenset({"ap", "kullanici", "otomatik"})
 ASISTAN_MOD = frozenset({"live", "off"})
 ASISTAN_GERI_BILDIRIM = frozenset({-1, 1})
 # Öneri geri bildirimi: -1 gizle, 1 faydalı, 2 yaptım (§17).

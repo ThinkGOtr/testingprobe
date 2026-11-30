@@ -51,6 +51,17 @@ ISTISNA: frozenset[tuple[str, str]] = frozenset(
         ("GET", "/admin/kimlik-bagi/hesaplar"),
         ("PUT", "/admin/kimlik-bagi"),
         ("DELETE", "/admin/kimlik-bagi/{app_user_id}"),
+        # AP → TP asistan çağırma işi (v4.1 §5.4a): kullanıcı oturumu yok; servis kimliği SA
+        # listesi (Home + AP SA) ve proje/org/kurulum kontrolü (`auth.servis_kimligi`).
+        ("POST", "/ap/v1/agents/assistant/jobs"),
+        ("GET", "/ap/v1/agents/assistant/jobs/{job_id}"),
+        # Kişi başvurusu (CONTRACT v1.10 (7)): kullanıcı oturumu yok; yalnız Home SA
+        # (`person-*`) ya da yalnız AP SA + proje bağı (`privacy/actor`).
+        ("POST", "/internal/privacy/person-actors"),
+        ("POST", "/internal/privacy/person-delete"),
+        ("POST", "/ap/v1/privacy/actor"),
+        # Dağıtım sürümü (kimliksiz; sır yok — build etiketi, kural hash'i, model kimlikleri).
+        ("GET", "/surum"),
         # Home "Sıfırla": yalnız aiprobe-home servis kimliği (admin_demo.py, home_servisi).
         ("GET", "/admin/demo-sifirla"),
         ("GET", "/admin/demo-sifirla/onizleme"),

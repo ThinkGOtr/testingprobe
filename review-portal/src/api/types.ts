@@ -168,6 +168,45 @@ export interface Gereksinim {
   siradaki?: SiradakiAdim;
   /** UX IA-03: önceki içerik (tur) için üretilmiş ürünler; `sayaclar` yalnız güncel sürümü sayar. */
   onceki_tur?: OncekiTur | null;
+  /**
+   * AP Guard gereksinim girdisi kararı (AP-ÜRÜNLEŞTİRME v4.1 §5.4; core `guard_karar`'dan türetilir).
+   * DB durumu değildir: "Güvenlik kontrolünde durdu" portalda türetilen sanal durumdur. Kayıt yoksa null.
+   */
+  guard?: GuardBilgisi | null;
+}
+
+/** Guard gereksinim kararının portal görünümü (core `requirements.serialize` `guard`). */
+export type GuardDurumu = "gozlem" | "denetlenmedi" | "durdu" | "bekleniyor" | "temel" | "temiz";
+
+export interface GuardBulgusu {
+  check: string;
+  /** Segment kimliği (ör. `jira:TPD-12:description`). */
+  segment: string | null;
+  /** Karakter aralığı (gönderilen segment metnine göre). */
+  span: [number, number] | null;
+  hidden: boolean | null;
+  /** İsteğe bağlı kısaltılmış bölüm (düz metin); yoksa yalnız konum gösterilir. */
+  metin?: string | null;
+}
+
+/** `GET /requirements/:id/guard` (Denetçi; v4.1 §5.4): yalnız kimlik + Guard görünümü, içerik yok. */
+export interface GereksinimGuardGorunumu {
+  id: string;
+  jira_key: string | null;
+  guard: GuardBilgisi | null;
+}
+
+export interface GuardBilgisi {
+  durum: GuardDurumu;
+  olay_no: string | null;
+  check_id: string | null;
+  mode: "shadow" | "enforce" | "tp" | "sim";
+  /** Gözlem olay sayısı; yalnız admin/auditor için dolu (diğer rollerde null). */
+  gozlem_olay_sayisi: number | null;
+  bulgular: GuardBulgusu[];
+  sonraki_adim: { etiket: string; rol: string } | null;
+  /** İçeriğin son değişikliği (kim, ne zaman); core gönderirse. */
+  son_degisiklik?: { kim: string | null; zaman: string | null } | null;
 }
 
 /** UX IA-03 (core `requirements.serialize.siradaki_adim`). */
@@ -2496,9 +2535,13 @@ export interface AjanUrunu {
 
 export interface AjanUrunleriYaniti {
   kip: "tp" | "sim" | string;
-  /** Bu sürümde Agent Probe simüle edilir (her zaman true). */
+  /** Agent Probe simüle ediliyor mu (geliştirici kipi / REPLAY). */
   simulasyon: boolean;
   urunler: AjanUrunu[];
+  /** v4.1 §5.4d: ürün listesinin kaynağı — `ap` (Home `ai_systems[]` + AP), `sim`, `yok` (AP kurulu değil). */
+  kaynak?: "ap" | "sim" | "yok";
+  /** AP kurulu değil: "Agent Probe ile genişletilebilir" boş durumu. */
+  genisletilebilir?: boolean;
 }
 
 export type AjanTestiDurumu = "queued" | "running" | "passed" | "failed" | "error";
@@ -2515,7 +2558,15 @@ export interface AjanTestiTalebi {
   urun_kodu: string;
   durum: AjanTestiDurumu;
   ozet: string;
-  sonuc: { toplam?: number; gecen?: number; kalan?: number; ayrintilar?: AjanTestiAyrintisi[] };
+  sonuc: {
+    toplam?: number;
+    gecen?: number;
+    kalan?: number;
+    ayrintilar?: AjanTestiAyrintisi[];
+    /** AP `error=inconclusive` (pass_rate null): kaldı değil, ayrı "Sonuçsuz" durumu. */
+    sonucsuz?: boolean;
+    error?: string;
+  };
   url: string | null;
   simulasyon: boolean;
   baslatan: string | null;

@@ -2,8 +2,13 @@
 
 Ürün sahibi kararı: test edilen ürün bir AI ajanıysa test Agent Probe'da koşar (Sauce Labs benzeri);
 yalnız Agent Probe'da ön tanımları tamamlanmış ürünler Testing Probe'da görünür ve Testing Probe
-yalnız sonuca göre süreci sürdürür. Bu sürümde Agent Probe simüle edilir (kayıt atılır, cevap
-gelir).
+yalnız sonuca göre süreci sürdürür.
+
+v4.1 §5.4d (`ap-eval-v1`): kaynak proje bazında çözülür (`kaynak()`; `integrations.agent_probe.
+ajan_testi`): AP kuruluysa `ap` (ürünler = Home `project.ai_systems[]`, `POST/GET /v1/agent-tests`,
+`talep_no` = `ticket_id`, ürün = `ai_system_id`), REPLAY / geliştirici (`TP_AGENT_PROBE=sim`) / demo
+kipinde `sim`, üretimde AP yoksa `yok` ("Agent Probe ile genişletilebilir"; simülasyon çalışmaz).
+Eski `urun_kodu` kayıtları `goc.py` ile `ai_system_id`'ye eşlenir.
 
 Akış ve durumlar:
 
@@ -47,6 +52,7 @@ from sqlalchemy.orm import Session, object_session
 
 from tp_core.audit import audit_on_commit
 from tp_core.integrations.agent_probe import AgentProbeUnavailable, get_agent_probe
+from tp_core.integrations.agent_probe.ajan_testi import GENISLETILEBILIR_METNI
 from tp_core.models import Requirement
 from tp_core.models.agent_probe_feature import AjanTestiTalebi, AjanUrunuBaglantisi
 from tp_core.ports import AgentProduct, AgentTestTicket
@@ -214,6 +220,19 @@ def _port() -> Any:
         raise AgentProbeErisilemiyor(f"Agent Probe kullanılamıyor: {exc}") from exc
 
 
+def kaynak(port: Any | None = None) -> str:
+    """Ajan testi kaynağı (§5.4d): `ap` | `sim` | `yok`. Portun kendi kararı (`TpAgentProbe`:
+    proje kurulumu, REPLAY, geliştirici/demo kipi); test/simülatör portu `sim` sayılır."""
+    port = port or _port()
+    karar = getattr(port, "ajan_testi_kaynagi", None)
+    if callable(karar):
+        try:
+            return str(karar())
+        except Exception as exc:
+            raise AgentProbeErisilemiyor("Agent Probe kurulum durumu okunamadı") from exc
+    return "sim"
+
+
 def urunler() -> tuple[str, list[AgentProduct]]:
     port = _port()
     try:
@@ -223,9 +242,35 @@ def urunler() -> tuple[str, list[AgentProduct]]:
     return getattr(port, "name", "tp"), liste
 
 
+def urun_listesi() -> dict[str, Any]:
+    """`GET /agent-probe/products` gövdesi. `kaynak='yok'` → boş liste + `genisletilebilir`
+    ("Agent Probe ile genişletilebilir", L5; üretimde simülasyon çalışmaz)."""
+    port = _port()
+    k = kaynak(port)
+    kip, liste = urunler()
+    return {
+        "kip": kip,
+        "kaynak": k,
+        "simulasyon": k == "sim",
+        "genisletilebilir": k == "yok",
+        "mesaj": GENISLETILEBILIR_METNI if k == "yok" else None,
+        "urunler": [u.model_dump() for u in liste],
+    }
+
+
 def _urun(kod: str) -> AgentProduct | None:
     _kip, liste = urunler()
     return next((u for u in liste if u.kod == kod), None)
+
+
+def ai_system_id(session: Session, b: AjanUrunuBaglantisi) -> str:
+    """Bağlantının AI sistemi kimliği: kolonda varsa o, yoksa proje eşlemesi
+    (`ai_sistemi_eslemesi`), yoksa `urun_kodu` (göç öncesi kayıtlar; §5.4d)."""
+    if b.ai_system_id:
+        return b.ai_system_id
+    from tp_core.features.agent_probe import goc
+
+    return goc.eslenen(session, b.urun_kodu) or b.urun_kodu
 
 
 # ------------------------------------------------------------------ engel
@@ -281,14 +326,20 @@ def urun_bagla(
         raise AjanUrunuBaglanamaz(
             "Bu gereksinim için case üretilmiş ya da üretim sürüyor; ajan ürününe bağlanamaz."
         )
+    # AP kaynağında ürün kodu Home AI sistemi kimliğidir (§5.4d); sim'de eşleme yok.
+    sistem = urun_kodu if kaynak() == "ap" else None
     if mevcut is None:
         session.add(
             AjanUrunuBaglantisi(
-                requirement_id=req.id, urun_kodu=urun_kodu, baglayan=user.kullanici_adi
+                requirement_id=req.id,
+                urun_kodu=urun_kodu,
+                ai_system_id=sistem,
+                baglayan=user.kullanici_adi,
             )
         )
     else:
         mevcut.urun_kodu = urun_kodu
+        mevcut.ai_system_id = sistem
         mevcut.baglayan = user.kullanici_adi
     session.flush()
     audit_on_commit(
@@ -302,6 +353,9 @@ def urun_bagla(
 
 def _gereksinim_ozeti(req: Requirement) -> dict[str, Any]:
     return {
+        "requirement_id": str(req.id),
+        "content_hash": content_hash_of(req),
+        "locale": "tr",
         "jira_key": req.jira_key,
         "baslik": req.baslik,
         "aciklama": req.aciklama,
@@ -323,8 +377,15 @@ def test_baslat(session: Session, requirement_id: uuid.UUID, user: Principal) ->
     icerik_hash = content_hash_of(req)
     ozet = _gereksinim_ozeti(req)
     port = _port()
+    k = kaynak(port)
+    if k == "yok":
+        raise AjanTestiBaslatilamaz(
+            f"{GENISLETILEBILIR_METNI}: bu projede Agent Probe kurulu değil."
+        )
+    # AP sözleşmesi: urun_kodu → ai_system_id (talep_no ↔ ticket_id, requirement_id → ref).
+    sistem = ai_system_id(session, b) if k == "ap" else None
     try:
-        bilet = port.start_agent_test(urun_kodu, req.id, ozet)
+        bilet = port.start_agent_test(sistem or urun_kodu, req.id, ozet)
     except WorkflowError:
         raise
     except Exception as exc:
@@ -345,6 +406,7 @@ def test_baslat(session: Session, requirement_id: uuid.UUID, user: Principal) ->
     talep = AjanTestiTalebi(
         requirement_id=req.id,
         urun_kodu=urun_kodu,
+        ai_system_id=sistem,
         talep_no=bilet.talep_no,
         durum=bilet.durum,
         ozet=bilet.ozet,
@@ -364,6 +426,7 @@ def test_baslat(session: Session, requirement_id: uuid.UUID, user: Principal) ->
         {
             "talep_no": talep.talep_no,
             "urun_kodu": talep.urun_kodu,
+            "ai_system_id": talep.ai_system_id,
             "hash": talep.gereksinim_hash,
             "simulasyon": talep.simulasyon,
             "kip": getattr(port, "name", None),
@@ -438,6 +501,19 @@ def _isle(session: Session, req: Requirement, talep: AjanTestiTalebi) -> None:
             "Kalan senaryolar bulgu olarak listelendi; ajan düzeltildikten sonra testi yeniden "
             "başlatın. Bulgu kaydı Agent Probe'dadır."
         )
+    elif (talep.sonuc or {}).get("sonucsuz"):
+        # AP-S: `inconclusive` (pass_rate null) kaldı değildir; gereksinim değişmez.
+        talep.surec = "hata"
+        talep.surec_notu = (
+            "Sonuçsuz: Agent Probe senaryoları değerlendiremedi. Bu bir başarısızlık değildir; "
+            "testi yeniden başlatabilirsiniz."
+        )
+    elif (talep.sonuc or {}).get("error") == "requirement_unavailable":
+        talep.surec = "hata"
+        talep.surec_notu = (
+            "Agent Probe gereksinim metnine ulaşamadı: önce bu gereksinimin case'lerini Agent "
+            "Probe denetimine gönderin (case denetimi), sonra testi yeniden başlatın."
+        )
     else:
         talep.surec = "hata"
         talep.surec_notu = "Agent Probe talebi hata ile bitti; testi yeniden başlatabilirsiniz."
@@ -450,6 +526,7 @@ def _isle(session: Session, req: Requirement, talep: AjanTestiTalebi) -> None:
             "talep_no": talep.talep_no,
             "durum": talep.durum,
             "surec": talep.surec,
+            "sonucsuz": bool((talep.sonuc or {}).get("sonucsuz")),
             "gecen": (talep.sonuc or {}).get("gecen"),
             "kalan": (talep.sonuc or {}).get("kalan"),
         },
@@ -497,6 +574,7 @@ def talep_ozeti(t: AjanTestiTalebi) -> dict[str, Any]:
     return {
         "talep_no": t.talep_no,
         "urun_kodu": t.urun_kodu,
+        "ai_system_id": t.ai_system_id,
         "durum": t.durum,
         "ozet": t.ozet,
         "sonuc": t.sonuc or {},
@@ -515,20 +593,30 @@ def gorunum(session: Session, requirement_id: uuid.UUID) -> dict[str, Any]:
     req = _gereksinim(session, requirement_id)
     b = baglanti(session, req.id)
     urun: AgentProduct | None = None
+    try:
+        k = kaynak()
+    except AgentProbeErisilemiyor:
+        k = "yok"
+    sistem = ai_system_id(session, b) if b is not None else None
     if b is not None:
         try:
-            urun = _urun(b.urun_kodu)
+            urun = _urun(sistem if k == "ap" and sistem else b.urun_kodu)
         except AgentProbeErisilemiyor:
             urun = None
     liste = talepler(session, req.id)
     engel = baslatma_engeli(session, req)
+    if engel is None and k == "yok":
+        engel = f"{GENISLETILEBILIR_METNI}: bu projede Agent Probe kurulu değil."
     return {
         "requirement_id": str(req.id),
         "urun_kodu": b.urun_kodu if b else None,
+        "ai_system_id": sistem,
         "urun": urun.model_dump() if urun else None,
         "baglayan": b.baglayan if b else None,
         "baglanma": _iso(b.guncelleme) if b else None,
-        "simulasyon": True,
+        "kaynak": k,
+        "genisletilebilir": k == "yok",
+        "simulasyon": k == "sim",
         "sim_tamamlar": sim_tamamlar(),
         "yenilenebilir": yenilenebilir(liste[0] if liste else None),
         "baslatilabilir": engel is None,

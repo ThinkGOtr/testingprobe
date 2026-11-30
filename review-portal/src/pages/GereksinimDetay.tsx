@@ -1,5 +1,7 @@
 import { BaskaProjedeKayit } from "../components/BaskaProjedeKayit";
 import { OtomatikAkisRozeti } from "../components/OtomatikAkisRozeti";
+import { GuardDurumu, GuardRozeti } from "../components/GuardDurumu";
+import { GUARD_SIRADAKI } from "../lib/guard";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api/client";
@@ -14,7 +16,7 @@ import { BazDegerKarti } from "../components/BazDegerKarti";
 import { useBildirim } from "../components/Bildirim";
 import { BulguKarti, SON_HAL_SONRASI } from "../components/BulguKarti";
 import { UretimFormu } from "../components/UretimFormu";
-import { BosDurum, Cip, DisBaglanti, HataKutusu, IslemDugmesi, Kart, ReplayRozeti, SayfaIciOnay, Uyari, Yukleniyor } from "../components/ui";
+import { BosDurum, Cip, DisBaglanti, HataKutusu, IslemDugmesi, Kart, ReplayRozeti, SayfaBasligi, SayfaIciOnay, Uyari, Yukleniyor } from "../components/ui";
 import { DetaySayfasi, OzetKarti, type DetaySekmesi } from "../components/DetaySayfasi";
 import { GEREKSINIM_SEKME_ADI, GEREKSINIM_SEKMESI, gereksinimSiradakiAdim } from "../lib/gereksinimSekmeleri";
 import { GherkinIndir } from "../components/GherkinIndir";
@@ -55,6 +57,45 @@ function kisaHash(h: string): string {
 }
 
 export function GereksinimDetay() {
+  // Denetçi `requirement.read` almaz (içerik maskeli, 012); `guard.observe` ile yalnız salt okunur
+  // Guard görünümünü görür (v4.1 §5.4: gözlem bilgi satırı admin/auditor).
+  const okur = useIzin("requirement.read");
+  const gozlemci = useIzin("guard.observe");
+  if (!okur && gozlemci) return <GuardGozlemGorunumu />;
+  return <GereksinimDetayTam />;
+}
+
+/** Denetçinin salt okunur gereksinim görünümü: kimlik + AP Guard durumu; içerik ve eylem yok. */
+function GuardGozlemGorunumu() {
+  const { id = "" } = useParams();
+  const v = useVeri(() => api.gereksinimGuard(id), [id]);
+  if (v.yukleniyor && !v.veri) return <Yukleniyor />;
+  if (v.hata && !v.veri) return <HataKutusu hata={v.hata} kaynak={v.hataNesnesi} yenile={() => void v.yenile()} />;
+  const g = v.veri;
+  if (!g) return null;
+  return (
+    <div className="sayfa" data-testid="guard-gozlem-gorunumu">
+      <SayfaBasligi
+        baslik={`Gereksinim ${g.jira_key ?? kisaKimlik(g.id)}`}
+        aciklama="Denetçi görünümü: yalnız Agent Probe güvenlik kontrolü sonucu gösterilir; gereksinim içeriği bu rolde görünmez."
+        ust={<Link to="/denetim">← Denetim kaydı</Link>}
+      />
+      <Kart>
+        {g.guard ? (
+          <GuardDurumu requirementId={g.id} guard={g.guard} jiraUrl={null} saltOkunur />
+        ) : (
+          <p className="soluk">Bu gereksinimin güncel içeriği için Agent Probe kararı yok.</p>
+        )}
+      </Kart>
+    </div>
+  );
+}
+
+function kisaKimlik(id: string): string {
+  return id.slice(0, 8);
+}
+
+function GereksinimDetayTam() {
   const { id = "" } = useParams();
   const detay = useVeri(() => api.gereksinim(id), [id]);
   const bulgular = useVeri(() => api.bulgular(id), [id]);
@@ -203,6 +244,15 @@ export function GereksinimDetay() {
   );
 
   const siradaki = gereksinimSiradakiAdim(g, { uretimHatasi, ajanBagli });
+  // AP Guard (v4.1 §5.4): "Güvenlik kontrolünde durdu" portalda türetilen sanal durumdur.
+  const guardDurdu = g.guard?.durum === "durdu";
+  const guardGorunur =
+    !!g.guard &&
+    (g.guard.durum === "durdu" ||
+      g.guard.durum === "denetlenmedi" ||
+      g.guard.durum === "bekleniyor" ||
+      g.guard.durum === "temel" ||
+      (g.guard.gozlem_olay_sayisi != null && (rol === "admin" || rol === "auditor")));
   // Kimi bekliyoruz (core `siradaki`, yoksa aynı tablo portalda: `siradakiAdim`).
   // Başarısız case üretimini Test Uzmanı yeniden dener (core `failed` → Analist yalnız denetim hatasında doğru).
   const siradakiRol = uretimHatasi ? { rol: "tester" as const, rol_etiketi: ROL_ETIKETLERI.tester } : siradakiAdim(g);
@@ -555,6 +605,7 @@ export function GereksinimDetay() {
           rozetler={
             <>
               <Cip ton={d.ton}>{d.etiket}</Cip>
+              <GuardRozeti guard={g.guard} />
               <OtomatikAkisRozeti akis={g.otomatik_akis} />
             </>
           }
@@ -566,6 +617,18 @@ export function GereksinimDetay() {
             </>
           }
           siradaki={
+            guardDurdu ? (
+              // v4.1 §5.4: engel durumdan bağımsızdır; sıradaki adım guard kaydından türetilir (DB durumu yok).
+              <span data-testid="guard-siradaki">
+                {g.guard?.sonraki_adim?.etiket ?? GUARD_SIRADAKI.etiket}{" "}
+                <span className="soluk" data-testid="siradaki-rol">
+                  {siradakiBekleyen(
+                    (g.guard?.sonraki_adim?.rol ?? GUARD_SIRADAKI.rol) as NonNullable<Detay["siradaki"]>["rol"],
+                    ROL_ETIKETLERI[(g.guard?.sonraki_adim?.rol ?? GUARD_SIRADAKI.rol) as keyof typeof ROL_ETIKETLERI] ?? "Analist",
+                  )}
+                </span>
+              </span>
+            ) : (
             <>
               {siradaki.metin}{" "}
               {siradakiRol.rol && (
@@ -577,6 +640,7 @@ export function GereksinimDetay() {
                 {GEREKSINIM_SEKME_ADI[siradaki.sekme]} →
               </Link>
             </>
+            )
           }
           // YD-05: kimi beklediğimiz yalnız Sıradaki adım satırında (rol + kişiler, tek ad); eylem alanında yalnız düğmeler.
           rolNotlari={false}
@@ -662,8 +726,9 @@ export function GereksinimDetay() {
       }
       serit={<AkisAdimlari kompakt adim={guncelAdim(g, kanit.veri ?? null, akisAdimi(g.durum, g.adim ?? hataAdimi(g.son_hata?.job_tur)))} kaynak={g.kaynak} />}
       ust={
-        (inceleme.hata || uretim.hata || (yenidenOnay && reviewAsamasi && caseUretilebilir) || (uretimFormu && caseUretilebilir) || g.son_hata || g.uyarilar.length > 0) && (
+        (guardGorunur || inceleme.hata || uretim.hata || (yenidenOnay && reviewAsamasi && caseUretilebilir) || (uretimFormu && caseUretilebilir) || g.son_hata || g.uyarilar.length > 0) && (
           <>
+          <GuardDurumu requirementId={g.id} guard={g.guard} jiraUrl={g.jira_url} degisti={tumunuYenile} />
           {inceleme.hata && <HataKutusu hata={inceleme.hata} kaynak={inceleme.hataNesnesi} />}
           {uretim.hata && <HataKutusu hata={uretim.hata} kaynak={uretim.hataNesnesi} />}
           {yenidenOnay && reviewAsamasi && caseUretilebilir && (

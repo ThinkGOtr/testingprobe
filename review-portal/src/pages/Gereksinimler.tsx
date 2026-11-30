@@ -6,6 +6,8 @@ import { useIzinler } from "../auth";
 import type { Gereksinim } from "../api/types";
 import { useBildirim } from "../components/Bildirim";
 import { OtomatikAkisRozeti } from "../components/OtomatikAkisRozeti";
+import { GuardRozeti } from "../components/GuardDurumu";
+import { guardSanalDurum } from "../lib/guard";
 import { AlanHatasi, BosDurum, Cip, HataKutusu, IslemDugmesi, Kart, SayfaBasligi, SayfaIciOnay, Yukleniyor } from "../components/ui";
 import { EylemCubugu, SuzgecCubugu, TabloSarici } from "../components/tasarim";
 import { useSorguSuzgeci } from "../lib/sorguDurumu";
@@ -274,6 +276,11 @@ function GereksinimSatiri({ g, kanit }: { g: Gereksinim; kanit: Omit<SonrakiGird
       </td>
       <td className="sutun-durum" data-etiket="Durum">
         <Cip ton={d.ton}>{d.etiket}</Cip>
+        {g.guard && guardSanalDurum(g.guard) && (
+          <div>
+            <GuardRozeti guard={g.guard} />
+          </div>
+        )}
         {tur > 1 && (
           <span className="soluk kucuk" data-testid="gereksinim-tur" title="Akış turu: içerik değişip PO teyidi yenilendikçe artar">
             {" "}

@@ -159,6 +159,11 @@ def api_sureci(monkeypatch: pytest.MonkeyPatch) -> None:
     from tp_core.proje import istemciler
 
     istemciler.sifirla()  # önceki testlerin önbelleğe aldığı istemciler tuzağı örtmesin
+    # Ayar önbelleği anahtarı `(pid, surum)`; env kipinde sürüm sabit ("env") olduğundan önceki
+    # testin kurduğu sim Jira ayarı yukarıdaki JIRA_BASE_URL'i örterdi (kod-tur3 QA Y3-Ö1).
+    from tp_core.integrations.jira import get_jira_settings
+
+    get_jira_settings.cache_clear()
     for ad in list(req_services._overrides):
         monkeypatch.delitem(req_services._overrides, ad)
     # Worker yok: kuyruğa alınan işi bekleyen uçlar beklemeden "iş sonucu yok" yoluna düşer.

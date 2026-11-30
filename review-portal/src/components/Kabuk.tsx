@@ -15,6 +15,7 @@ import { paneliAc, sekmeSec, useAsistanHazir } from "./asistan/kontrol";
 import { Ikon, type IkonAdi } from "./Ikon";
 import { KabukDurumuSaglayici, useKabukDurumu } from "./KabukDurumu";
 import { AiprobeDegistirici, useCikis } from "./AiprobeDegistirici";
+import { BildirimZili } from "./BildirimZili";
 import { useBildirim } from "./Bildirim";
 import { sayfaAcildi } from "./ui";
 import { RolSecici } from "./RolSecici";
@@ -51,6 +52,8 @@ const NAV: { grup: string; ogeler: NavOgesi[] }[] = [
       // otomasyon ayarlarını Analist ve Mühendis (`automation.manage`).
       { yol: "/test-verisi", ad: "Test verisi", ikon: "veri", uc: ["GET", "/test-data"] },
       { yol: "/otomasyon", ad: "Otomasyon", ikon: "otomasyon", uc: ["GET", "/automation-settings"] },
+      // AP-ÜRÜNLEŞTİRME G7: TP'ye özgü ayarlar (AI Probe'a kullanıcı adına yazılır) + ortak ayarlar salt okunur.
+      { yol: "/ayarlar", ad: "Ayarlar", ikon: "otomasyon", uc: ["GET", "/settings"] },
     ],
   },
   {
@@ -397,6 +400,8 @@ function KabukIcerik() {
               </span>
             )
           )}
+          {/* UX Ö16: AP ve Home üst çubuğu gibi zil + ürün değiştirici; bildirim merkezi Home'dadır (yalnız AI Probe kipi). */}
+          {kip.kip !== "local" && kullanici && <BildirimZili />}
           {kip.kip !== "local" && <AiprobeDegistirici />}
           <button type="button" className="dugme dugme-hayalet dugme-kucuk" onClick={temaDegistir} aria-label={`${TEMA_ETIKETI[tema]} (değiştir)`}>
             <Ikon ad={tema === "koyu" ? "ay" : tema === "acik" ? "gunes" : "sistem"} />

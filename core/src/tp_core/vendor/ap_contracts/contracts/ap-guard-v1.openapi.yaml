@@ -1,0 +1,232 @@
+openapi: 3.1.0
+info:
+  title: Agent Probe Guard (ap-guard-v1)
+  version: "1.0"
+  description: |
+    Agent Probe canlı denetim sözleşmesi. Şemaların tek kaynağı `ap-guard-v1.schema.json`'dır;
+    bu dosya yalnız uçları ve başvuruları tanımlar. Kurallar ve kimlik: `docs/contracts/ap-guard-v1.md`.
+
+    Ortak kurallar:
+    - Yol sürümlüdür (`/v1/guard/*`); gövdede `schema_version` taşınır (`1.x`).
+    - Küçük sürümde yalnız isteğe bağlı alan eklenir. Tüketici bilinmeyen alanı yok sayar,
+      bilinmeyen `decision` değerini `warn` sayar, bilinmeyen feed olay türünü atlar.
+    - `budget_ms` aşılırsa yanıt `200 + degraded:true` olur; 504 asla dönmez.
+    - Ayrıntılı skor ve kanıt yalnız çağıran servise döner; son kullanıcıya yansıtılmaz.
+servers:
+  - url: https://agent.aiprobe.antreklabs.com
+    description: Agent Probe panosu (Guard pano içi modüldür, K4)
+security:
+  - googleOidc: []
+  - projectApiKey: []
+tags:
+  - name: guard
+paths:
+  /v1/guard/check:
+    post:
+      tags: [guard]
+      operationId: guardCheck
+      summary: Senkron Guard kararı
+      description: |
+        1 AP kullanım birimi (önbellek isabeti dahil). Kimlik doğrulama sırası ap-guard-v1.md §Kimlik'tedir.
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Org"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "./ap-guard-v1.schema.json#/$defs/GuardCheckRequest"
+      responses:
+        "200":
+          description: Karar (degraded olabilir)
+          content:
+            application/json:
+              schema:
+                $ref: "./ap-guard-v1.schema.json#/$defs/GuardCheckResponse"
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "429": {$ref: "#/components/responses/RateLimited"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+  /v1/guard/events:
+    post:
+      tags: [guard]
+      operationId: guardEvents
+      summary: Asenkron yansıtma (toplu, en az bir kez)
+      description: |
+        Tek projeye ait ≤100 olay. AP `event_id` ile tekilleştirir; değerlendirme Cloud Tasks kuyruğunda yapılır.
+        Her olayın `project_id` değeri `X-Aiprobe-Project` ile aynı olmalıdır; uyuşmayan olay `rejected`
+        listesine `project_mismatch` ile girer. Asenkron değerlendirilen her olay 1 AP kullanım birimidir.
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Org"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "./ap-guard-v1.schema.json#/$defs/GuardEventsBatch"
+      responses:
+        "202":
+          description: Alındı
+          content:
+            application/json:
+              schema:
+                $ref: "./ap-guard-v1.schema.json#/$defs/BatchAck"
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "429": {$ref: "#/components/responses/RateLimited"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+  /v1/guard/feedback:
+    post:
+      tags: [guard]
+      operationId: guardFeedback
+      summary: İnceleme iste / yanlış alarm bildirimi
+      description: |
+        Yalnız TP servis kimliğiyle (OIDC). Geri bildirim kaydıdır; politika değişikliğine dönüşmez.
+        Sunucu kayda `caller=tp` etiketi ekler. `idempotency_key` aynıysa mevcut kayıt `duplicate:true` ile döner.
+      security:
+        - googleOidc: []
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Org"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "./ap-guard-v1.schema.json#/$defs/GuardFeedback"
+      responses:
+        "202":
+          description: Kaydedildi
+          content:
+            application/json:
+              schema:
+                $ref: "./ap-guard-v1.schema.json#/$defs/FeedbackAck"
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "429": {$ref: "#/components/responses/RateLimited"}
+  /v1/guard/feed:
+    get:
+      tags: [guard]
+      operationId: guardFeed
+      summary: AP → TP çekme modeli (sıralı olay akışı)
+      description: |
+        TP `guard.mirror` işi her turda (≤60 sn) çağırır. TP'de gelen uç ve HMAC yoktur.
+        Olay türleri: finding.created, exception.granted, exception.revoked, review.resolved,
+        interaction.scored (kanonik etkileşim skoru). Yalnız OIDC (TP SA).
+      security:
+        - googleOidc: []
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Org"
+        - name: project
+          in: query
+          required: true
+          description: X-Aiprobe-Project ile aynı olmalıdır.
+          schema:
+            $ref: "./ap-guard-v1.schema.json#/$defs/ProjectId"
+        - name: since
+          in: query
+          required: false
+          description: Opak imleç (önceki yanıtın next_cursor değeri). Yoksa akış başından.
+          schema:
+            type: string
+            pattern: "^[A-Za-z0-9_-]{1,64}$"
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 200
+      responses:
+        "200":
+          description: Olaylar
+          content:
+            application/json:
+              schema:
+                $ref: "./ap-guard-v1.schema.json#/$defs/FeedResponse"
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "429": {$ref: "#/components/responses/RateLimited"}
+        "503": {$ref: "#/components/responses/Unavailable"}
+components:
+  securitySchemes:
+    googleOidc:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Google OIDC ID token; aud = "agent-probe", email = kayıtlı çağıran SA (products/testing-probe.yaml
+        service_account). İmza doğrulaması yereldir (JWKS önbellekli).
+    projectApiKey:
+      type: http
+      scheme: bearer
+      description: |
+        Guard kapsamlı proje API anahtarı (`Bearer ap-…`), kapsamlar guard:check, guard:events.
+        Yalnız sunucu tarafı: CORS kapalı, `Origin` başlıklı istek reddedilir. Proje anahtardan türetilir;
+        X-Aiprobe-Project farklıysa 403.
+  parameters:
+    Project:
+      name: X-Aiprobe-Project
+      in: header
+      required: true
+      schema:
+        $ref: "./ap-guard-v1.schema.json#/$defs/ProjectId"
+    Org:
+      name: X-Aiprobe-Org
+      in: header
+      required: false
+      description: Savunma amaçlı; Home project_index/{pid}.oid ile karşılaştırılır, tutmazsa 403 cross_org (OIDC yolunda zorunlu).
+      schema:
+        $ref: "./ap-guard-v1.schema.json#/$defs/OrgId"
+  responses:
+    BadRequest:
+      description: "invalid_request | unsupported_schema_version | payload_too_large (gövde > 1 MiB)"
+      content:
+        application/json:
+          schema: {$ref: "./ap-guard-v1.schema.json#/$defs/ErrorResponse"}
+    Unauthenticated:
+      description: "invalid_caller | invalid_token"
+      content:
+        application/json:
+          schema: {$ref: "./ap-guard-v1.schema.json#/$defs/ErrorResponse"}
+    Forbidden:
+      description: |
+        cross_org (güvenlik olayı yazılır) | not_installed | consent_missing | project_mismatch | scope_missing | origin_forbidden.
+        TP: not_installed ve consent_missing yarış sayılır (config yenilenir, o çağrı tp kipine düşer);
+        yalnız 401 ve cross_org yapılandırma hatasıdır.
+      content:
+        application/json:
+          schema: {$ref: "./ap-guard-v1.schema.json#/$defs/ErrorResponse"}
+    NotFound:
+      description: "unknown_check"
+      content:
+        application/json:
+          schema: {$ref: "./ap-guard-v1.schema.json#/$defs/ErrorResponse"}
+    Conflict:
+      description: "policy_publishing (politika yayını sürüyor; kısa süre sonra yeniden deneyin)"
+      content:
+        application/json:
+          schema: {$ref: "./ap-guard-v1.schema.json#/$defs/ErrorResponse"}
+    RateLimited:
+      description: "rate_limited (proje 20 istek/sn) | org_quota (Home org tavanı). retry_after_s döner."
+      headers:
+        Retry-After:
+          schema: {type: integer}
+      content:
+        application/json:
+          schema: {$ref: "./ap-guard-v1.schema.json#/$defs/ErrorResponse"}
+    Unavailable:
+      description: "unavailable | verifier_unavailable | home_unavailable (LKG yok)"
+      content:
+        application/json:
+          schema: {$ref: "./ap-guard-v1.schema.json#/$defs/ErrorResponse"}

@@ -175,6 +175,10 @@ def temizle(session: Session, *, gun: int | None = None) -> dict[str, int]:
     geri_bildirim = session.execute(_GERI_BILDIRIM_SIL, pid_param(g=g)).rowcount or 0
     guvenlik_olay = session.execute(_GUVENLIK_OLAY_SIL, pid_param(g=g)).rowcount or 0
     hiz_sayisi = hiz.hiz_temizle(session)
+    # §11.2-12: saklama süresiyle silinen etkileşimlerin AP'deki içeriği de silinir.
+    from tp_core.features.assistant import etkilesim
+
+    silme = etkilesim.silme_yaz(session.connection())
     return {
         "saklama_gun": g,
         "sohbet": int(sohbet),
@@ -183,6 +187,7 @@ def temizle(session: Session, *, gun: int | None = None) -> dict[str, int]:
         "oneri_geri_bildirim": int(geri_bildirim),
         "guvenlik_olay": int(guvenlik_olay),
         "hiz": int(hiz_sayisi),
+        "ap_silme": int(silme),
     }
 
 

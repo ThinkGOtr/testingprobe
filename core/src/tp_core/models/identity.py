@@ -95,6 +95,9 @@ class Oturum(Base):
     project_id: Mapped[str | None] = mapped_column(String(64))
     # 0020: home'a ulaşılamayan ilk kontrol anı; `aiprobe.DEGRADED_MAX_S` aşılınca oturum düşer.
     degraded_baslangic: Mapped[datetime | None]
+    # 0056 (AP-ÜRÜNLEŞTİRME G7, CONTRACT v1.8): redeem `ctx_seed`. Kullanıcı adına Home ayar yazımı
+    # (`POST /v1/ctx-token` → `PATCH /v1/config`) için; hiçbir yanıtta/logda görünmez.
+    ctx_seed: Mapped[str | None] = mapped_column(String(128))
 
 
 class KimlikBagi(Base):
@@ -108,5 +111,20 @@ class KimlikBagi(Base):
     external_uid: Mapped[str]
     app_user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("app_user.id", ondelete="CASCADE"), unique=True
+    )
+    olusturma: Mapped[datetime] = olusturma_col()
+
+
+class KisiSilmeMezar(Base):
+    """Kişi başvurusu mezar taşı (0059, kod-tur3 Y3-Ö1/T3-Ö2): başvuru kimliği ↔ silinen kişinin
+    TP rol hesabı. Kimlik bağı silindikten sonra da aynı başvurunun yeniden yürütmesi kişiyi
+    bulur (açık sohbet `partial` kalır; AP'ye aynı takma adlar gider). Kişisel veri içermez
+    (başvuru kimliği + takma kimlik olan hesap UUID'si); `tp_app` UPDATE/DELETE yapamaz."""
+
+    __tablename__ = "kisi_silme_mezar"
+
+    request_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    app_user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("app_user.id", ondelete="CASCADE"), primary_key=True
     )
     olusturma: Mapped[datetime] = olusturma_col()

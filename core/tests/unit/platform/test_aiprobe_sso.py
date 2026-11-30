@@ -1902,3 +1902,52 @@ def test_projeler_erisilemezse_son_bilinen_5_dk_sonra_kapali_iptal_yok(
     home.projeler_kapali = False
     _kontrol_zamanini_eskit(engine)
     assert client.get("/auth/me").status_code == 200
+
+
+# ------------------------------------------------------------------ AP-ÜRÜNLEŞTİRME G7: ctx_seed
+
+
+TOHUM = "Q2hhbmdlTWUtdG9odW0tYmFzZTY0dXJsLTQzLWthcmFrdGVy"
+
+
+def _tohumlar(engine: Engine) -> list[str | None]:
+    with engine.connect() as c:
+        return list(
+            c.execute(
+                text("SELECT ctx_seed FROM oturum WHERE iptal_zamani IS NULL ORDER BY olusturma")
+            ).scalars()
+        )
+
+
+def test_redeem_ctx_seed_oturumda_saklanir_ve_disari_sizmaz(
+    client: TestClient, home: SahteHome, engine: Engine
+) -> None:
+    """CONTRACT v1.8: redeem `ctx_seed` oturum satırına yazılır; `/auth/me`de görünmez."""
+    r = _giris(client, home, ["tester"], ctx_seed=TOHUM)
+    assert r.status_code == 302, r.text
+    assert _tohumlar(engine) == [TOHUM]
+    assert TOHUM not in client.get("/auth/me").text
+    # Eski Home (alan yok) → NULL; biçim dışı tohum → NULL.
+    client.cookies.clear()
+    assert _giris(client, home, ["tester"]).status_code == 302
+    client.cookies.clear()
+    assert _giris(client, home, ["tester"], ctx_seed="kısa").status_code == 302
+    with engine.connect() as c:
+        hepsi = list(c.execute(text("SELECT ctx_seed FROM oturum ORDER BY olusturma")).scalars())
+    assert hepsi[-2:] == [None, None]
+
+
+def test_rol_secici_ve_rol_degistirde_ctx_seed_tasinir(
+    client: TestClient, home: SahteHome, make_user: MakeUser, engine: Engine
+) -> None:
+    analist, po = make_user("analyst"), make_user("po")
+    _bagla(engine, analist)
+    _bagla(engine, po)
+    assert _giris(client, home, ["analyst", "po"], ctx_seed=TOHUM).status_code == 302
+    r = client.post("/auth/aiprobe/rol-sec", json={"app_user_id": str(po.id)})
+    assert r.status_code == 200, r.text
+    assert _tohumlar(engine) == [TOHUM]
+    home.kisiler[UID] = {"roles": ["analyst", "po"]}
+    r = client.post("/auth/aiprobe/rol-degistir", json={"app_user_id": str(analist.id)})
+    assert r.status_code == 200, r.text
+    assert _tohumlar(engine) == [TOHUM]

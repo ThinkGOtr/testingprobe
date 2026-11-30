@@ -39,6 +39,9 @@ x-core-image: &core-image
 # model anahtarı yalnızca core-worker'da (make security-check 6 ve 8).
 x-core-env: &core-env
   TP_SESSION_SECRET: ${TP_SESSION_SECRET:?}
+  # AP etkileşim aktörü takma adının ayrı, DÖNDÜRÜLMEYEN anahtarı (veri-KVKK Y-Ö5). Boşsa oturum
+  # sırrı kullanılır (geriye uyum); tanımlanınca kişi çözümleme eski takma adları da döndürür.
+  TP_AP_ACTOR_KEY: ${TP_AP_ACTOR_KEY:-}
   # Config R1: `home` iken etkin config aiprobe-home'dan (TP_HOME_PROJECT), 60 sn'de bir yenilenir;
   # `env` (varsayılan) bugünkü davranış. LKG: tp_home_config volume'ü (/var/lib/tp-config).
   CONFIG_SOURCE: ${CONFIG_SOURCE:-env}
@@ -79,6 +82,13 @@ x-core-env: &core-env
   # Ortam ve demo kipi (specs/012-rol-yetki): prod + demo kipi birlikte verilirse çekirdek başlamaz.
   TP_ORTAM: ${TP_ORTAM:-dev}
   TP_DEMO_MODE: ${TP_DEMO_MODE:-0}
+  # AP-ÜRÜNLEŞTİRME G10: TP_ORTAM=prod iken CONFIG_SOURCE=env yalnız bu açık istisnayla (ci|replay|eval).
+  # DEPLOYMENT_TIER yalnız TP_ORTAM tanımsızken okunur. L1: Home yokken LKG en çok TP_LKG_MAX_S (vars.
+  # 86400); açılış betiği daha eski LKG'de TP_BAKIM_KIPI=home_bekleniyor yazar ("AI Probe bekleniyor").
+  TP_CONFIG_ENV_ISTISNA: ${TP_CONFIG_ENV_ISTISNA:-}
+  DEPLOYMENT_TIER: ${DEPLOYMENT_TIER:-}
+  TP_LKG_MAX_S: ${TP_LKG_MAX_S:-}
+  TP_BAKIM_KIPI: ${TP_BAKIM_KIPI:-}
   # YALNIZ yalıtılmış kabul yığını (014 dil kabulü): `yakinda` + eval kanıtlı tam hat çiftlerini
   # üretime açar (ör. web/python,android/python). Yerel forge + demo kipi + prod değil şart;
   # diller.yaml'ı değiştirmez (dil_kapisi.kabul_kipinde_acik_mi). Boş = kapalı.
@@ -246,6 +256,9 @@ services:
     <<: *core-image
     build:
       context: ./core
+      # Dağıtım sürümü etiketi (AP etkileşim kaydı `deployment_version.label`, `GET /api/surum`).
+      args:
+        TP_BUILD_LABEL: ${TP_BUILD_LABEL:-dev}
     pull_policy: build
     command: ["alembic", "upgrade", "head"]
     environment:

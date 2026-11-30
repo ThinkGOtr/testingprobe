@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from tp_core.models import acik_soru as acik_soru
 from tp_core.models import agent_probe_feature as agent_probe_feature
+from tp_core.models import ap_guard as ap_guard
 from tp_core.models import asistan as asistan
 from tp_core.models import baseline_feature as baseline_feature
 from tp_core.models import bugs_feature as bugs_feature
@@ -40,7 +41,7 @@ from tp_core.models.delivery import (
     TestResult,
 )
 from tp_core.models.guard import StateWriteForbidden
-from tp_core.models.identity import ApiToken, AppUser, KimlikBagi, Oturum
+from tp_core.models.identity import ApiToken, AppUser, KimlikBagi, KisiSilmeMezar, Oturum
 from tp_core.models.kalite_feature import (
     CaseOracleKontrol,
     HataKosusu,
@@ -124,6 +125,7 @@ __all__ = [
     "Job",
     "KararTablosu",
     "KimlikBagi",
+    "KisiSilmeMezar",
     "MetamorfikIliski",
     "MetamorfikTuretme",
     "OracleIstisna",

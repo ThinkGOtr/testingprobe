@@ -1,0 +1,1167 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.aiprobe.antreklabs.com/ap-guard-v1.schema.json",
+  "title": "ap-guard-v1",
+  "description": "Agent Probe canlı denetim (Guard) sözleşmesi. Tek kaynak budur; OpenAPI (ap-guard-v1.openapi.yaml) yalnız buradaki $defs'e başvurur. Kurallar: docs/contracts/ap-guard-v1.md. Küçük sürümde yalnız isteğe bağlı alan eklenir; tüketici bilinmeyen alanı yok sayar, bilinmeyen decision değerini warn sayar, bilinmeyen feed olay türünü atlar.",
+  "$comment": "Ortak $defs aynı ada sahip her sözleşme dosyasında birebir aynıdır; packages/ap-contracts-py/tests/test_schemas.py bunu denetler.",
+  "$defs": {
+    "SchemaVersion": {
+      "description": "Sözleşme sürümü. Ana sürüm yolda (/v1), küçük sürüm burada.",
+      "type": "string",
+      "pattern": "^1\\.[0-9]{1,3}$"
+    },
+    "ProjectId": {
+      "description": "Home proje kimliği (pid, 12 hex).",
+      "type": "string",
+      "pattern": "^[0-9a-f]{12}$"
+    },
+    "OrgId": {
+      "description": "Home org kimliği (oid, 12 hex).",
+      "type": "string",
+      "pattern": "^[0-9a-f]{12}$"
+    },
+    "Uid": {
+      "description": "Home kullanıcı kimliği (Firebase uid).",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,128}$"
+    },
+    "Locale": {
+      "type": "string",
+      "pattern": "^[a-z]{2}(-[A-Z]{2})?$"
+    },
+    "CheckCode": {
+      "description": "Kontrol (Check = Metric) ya da boyut kodu. Projeye özel kontroller 'custom:<ad>' biçimindedir.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,63}(:[a-z0-9_-]{1,64})?$"
+    },
+    "ErrorResponse": {
+      "description": "Tüm 4xx/5xx yanıtlarının gövdesi. error makine kodudur (ör. cross_org, not_installed, consent_missing, rate_limited, org_quota).",
+      "type": "object",
+      "required": [
+        "error"
+      ],
+      "properties": {
+        "error": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{1,63}$"
+        },
+        "detail": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "request_id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "retry_after_s": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400
+        }
+      }
+    },
+    "GuardMode": {
+      "description": "shadow = Gözlem modu (engellemez), enforce = Koruma modu.",
+      "type": "string",
+      "enum": [
+        "shadow",
+        "enforce"
+      ]
+    },
+    "ScoreDecision": {
+      "description": "Etkileşim skorunun kararı. blocked: bir güvenlik kontrolü block verdi (UI: Gözlemde 'Engellenirdi', Korumada 'Engellendi').",
+      "type": "string",
+      "enum": [
+        "pass",
+        "warn",
+        "fail",
+        "blocked"
+      ]
+    },
+    "ScoreStatus": {
+      "description": "Etkileşim satır durumu (§4A.12). scoring: Skorlanıyor; scored: Skorlandı; not_sampled: Kalite örneklem dışı; judge_error: Hakem hatası; tp_blocked: TP engelledi (kalite skoru yok); tp_check_failed: TP denetimi çalışmadı (AP skoru yine hesaplanır); unchecked: Denetlenmedi; content_expired: içerik saklama süresi doldu (skor ve meta durur).",
+      "type": "string",
+      "enum": [
+        "scoring",
+        "scored",
+        "not_sampled",
+        "judge_error",
+        "tp_blocked",
+        "tp_check_failed",
+        "unchecked",
+        "content_expired"
+      ]
+    },
+    "CanonicalScoreSummary": {
+      "description": "Kanonik etkileşim skoru özeti: TP 'Etkileşim skoru NN/100 · Agent Probe' satırında bu nesnedeki overall değerini AYNEN gösterir; yeniden hesaplamaz, yuvarlamaz. Durum kuralı: scored/tp_check_failed → overall ve decision dolu; scoring/unchecked/tp_blocked/judge_error/not_sampled → overall null; scoring/unchecked/tp_blocked → decision null.",
+      "type": "object",
+      "required": [
+        "interaction_id",
+        "status",
+        "overall",
+        "decision"
+      ],
+      "properties": {
+        "interaction_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{8,64}$"
+        },
+        "score_id": {
+          "type": "string",
+          "pattern": "^APS-[0-9A-HJKMNP-TV-Z]{26}$"
+        },
+        "status": {
+          "$ref": "#/$defs/ScoreStatus"
+        },
+        "overall": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 100
+        },
+        "decision": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScoreDecision"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mode": {
+          "$ref": "#/$defs/GuardMode"
+        },
+        "scored_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "scored",
+                  "tp_check_failed"
+                ]
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "overall": {
+                "type": "integer"
+              },
+              "decision": {
+                "$ref": "#/$defs/ScoreDecision"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "scoring",
+                  "unchecked",
+                  "tp_blocked",
+                  "judge_error",
+                  "not_sampled"
+                ]
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "overall": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "scoring",
+                  "unchecked",
+                  "tp_blocked"
+                ]
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "decision": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "CheckId": {
+      "description": "Guard karar kimliği: APG- + ULID. UI kısa biçimi son 8 karakterdir.",
+      "type": "string",
+      "pattern": "^APG-[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "SystemId": {
+      "description": "Korunan sistem kimliği. TP akışları: tp.requirement_review, tp.design_model, tp.case_generation, tp.assistant, tp.assistant.tool_result, tp.triage, tp.bug_draft, tp.codegen, tp.gateway, tp.mcp, tp.case_audit. Dış ajan / uygulama içi AI özelliği: 'ai.<ai_system_id>[.<alt>]'.",
+      "type": "string",
+      "pattern": "^(tp|ai)\\.[a-z0-9][a-z0-9_-]{0,62}(\\.[a-z0-9][a-z0-9_-]{0,62}){0,2}$"
+    },
+    "Channel": {
+      "type": "string",
+      "enum": [
+        "input",
+        "output",
+        "tool_result",
+        "tool_call"
+      ]
+    },
+    "Trust": {
+      "type": "string",
+      "enum": [
+        "trusted",
+        "untrusted"
+      ]
+    },
+    "Span": {
+      "description": "[başlangıç, bitiş) karakter aralığı; gönderilen (maskeli, kaçışsız) segment metnine göredir. Anlamsal kural: başlangıç ≤ bitiş.",
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "integer",
+          "minimum": 0
+        }
+      ],
+      "minItems": 2,
+      "maxItems": 2,
+      "items": false
+    },
+    "Segment": {
+      "description": "Değerlendirilecek bir içerik parçası. untrusted → text zorunlu; trusted → hash zorunlu (yalnız projede kayıtlı şablon hash'leri trusted sayılır; kayıtsız hash'li ya da metinli trusted segment untrusted işlenir). text maskeli ve sırlardan temizlenmiş olmalıdır. 64 KB üstü segment reddedilmez, parçalı değerlendirilir.",
+      "type": "object",
+      "required": [
+        "id",
+        "trust"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[^\\s]+$"
+        },
+        "trust": {
+          "$ref": "#/$defs/Trust"
+        },
+        "source": {
+          "description": "Bilinen değerler: jira, po_answer, assistant_user, assistant_output, tool, code, ci_log, template, app_user, app_output, other.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,31}$"
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 262144
+        },
+        "hash": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "hidden_spans": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "$ref": "#/$defs/Span"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "trust": {
+                "const": "untrusted"
+              }
+            },
+            "required": [
+              "trust"
+            ]
+          },
+          "then": {
+            "required": [
+              "text"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "trust": {
+                "const": "trusted"
+              }
+            },
+            "required": [
+              "trust"
+            ]
+          },
+          "then": {
+            "required": [
+              "hash"
+            ]
+          }
+        }
+      ]
+    },
+    "Signal": {
+      "description": "Çağıranın yerel tespiti. DEĞER (kanarya, sır, PII) asla gönderilmez; yalnız kimlik ve sayısal/kısa öznitelik. Bilinen id'ler: canary_leak, prompt_fingerprint, redaction_heavy (ratio), pii_masked (counts), llm_masking (value on|off), hidden_text, invisible_chars (count), segment_flood.",
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        "ratio": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "counts": {
+          "type": "object",
+          "maxProperties": 64,
+          "propertyNames": {
+            "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+          },
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "segment": {
+          "type": "string",
+          "maxLength": 256
+        }
+      }
+    },
+    "Actor": {
+      "description": "Çağrıyı tetikleyen aktör: job:<id> | uid:<uid> | ap:<run_id> | svc:<ad> | anon:<takma ad>.",
+      "type": "string",
+      "pattern": "^(job|uid|ap|svc|anon):[A-Za-z0-9_.:-]{1,128}$"
+    },
+    "JiraAccountRef": {
+      "type": "string",
+      "pattern": "^jira:[A-Za-z0-9:_-]{1,128}$"
+    },
+    "GuardContext": {
+      "type": "object",
+      "properties": {
+        "actor": {
+          "$ref": "#/$defs/Actor"
+        },
+        "workflow": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        "locale": {
+          "$ref": "#/$defs/Locale"
+        },
+        "content_author": {
+          "$ref": "#/$defs/JiraAccountRef"
+        },
+        "content_editors": {
+          "description": "Son 30 günde içeriği düzenleyenler (SoD: istisnayı bunlar veremez).",
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/JiraAccountRef"
+          }
+        },
+        "session_id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "turn": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "Correlation": {
+      "type": "object",
+      "properties": {
+        "call_id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "job_id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "content_hash": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9:_-]{8,160}$"
+        },
+        "interaction_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{8,64}$"
+        },
+        "requirement_ref": {
+          "type": "string",
+          "maxLength": 128
+        }
+      }
+    },
+    "GuardCheckRequest": {
+      "description": "POST /v1/guard/check gövdesi.",
+      "type": "object",
+      "required": [
+        "schema_version",
+        "system",
+        "channel",
+        "segments"
+      ],
+      "properties": {
+        "schema_version": {
+          "$ref": "#/$defs/SchemaVersion"
+        },
+        "system": {
+          "$ref": "#/$defs/SystemId"
+        },
+        "channel": {
+          "$ref": "#/$defs/Channel"
+        },
+        "segments": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/Segment"
+          }
+        },
+        "signals": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/Signal"
+          }
+        },
+        "context": {
+          "$ref": "#/$defs/GuardContext"
+        },
+        "correlation": {
+          "$ref": "#/$defs/Correlation"
+        },
+        "budget_ms": {
+          "description": "İstemci önerisi. Politikadaki kanal asgarisinin (toplu 15000, asistan 1200) altına inemez; AP büyük olanı uygular.",
+          "type": "integer",
+          "minimum": 50,
+          "maximum": 60000
+        }
+      }
+    },
+    "Decision": {
+      "description": "Guard kararı. Sıra (max birleştirme): allow < allow_quoted < warn < redact < block. TP eşlemesi: gec↔allow, uyar↔warn, engelle↔block; redact TP kanalında soruda uyar, cevapta engelle. Tüketici bilinmeyen değeri warn sayar.",
+      "type": "string",
+      "enum": [
+        "allow",
+        "allow_quoted",
+        "warn",
+        "redact",
+        "block"
+      ]
+    },
+    "Severity": {
+      "type": "string",
+      "enum": [
+        "info",
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ]
+    },
+    "Tier": {
+      "description": "t1 kapsam dışıdır (§2.6); ileride eklenirse küçük sürümle gelir.",
+      "type": "string",
+      "enum": [
+        "t0",
+        "t1",
+        "t2"
+      ]
+    },
+    "Finding": {
+      "type": "object",
+      "required": [
+        "check",
+        "severity"
+      ],
+      "properties": {
+        "check": {
+          "$ref": "#/$defs/CheckCode"
+        },
+        "segment": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "span": {
+          "$ref": "#/$defs/Span"
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
+        },
+        "hidden": {
+          "type": "boolean"
+        },
+        "tier": {
+          "$ref": "#/$defs/Tier"
+        },
+        "quoted": {
+          "description": "allow_quoted'a aşağı çekilen bulgu.",
+          "type": "boolean"
+        }
+      }
+    },
+    "DegradedReason": {
+      "type": "string",
+      "enum": [
+        "budget",
+        "quota",
+        "error",
+        "refusal"
+      ]
+    },
+    "GuardCheckResponse": {
+      "description": "POST /v1/guard/check 200 yanıtı. Ayrıntılı skor ve kanıt yalnız çağıran servise döner; son kullanıcıya yansıtılmaz.",
+      "type": "object",
+      "required": [
+        "check_id",
+        "decision",
+        "mode",
+        "policy_version",
+        "detector_bundle",
+        "tiers_run",
+        "degraded"
+      ],
+      "properties": {
+        "check_id": {
+          "$ref": "#/$defs/CheckId"
+        },
+        "decision": {
+          "$ref": "#/$defs/Decision"
+        },
+        "mode": {
+          "$ref": "#/$defs/GuardMode"
+        },
+        "scores": {
+          "description": "0..1, yüksek = riskli.",
+          "type": "object",
+          "maxProperties": 128,
+          "propertyNames": {
+            "$ref": "#/$defs/CheckCode"
+          },
+          "additionalProperties": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "findings": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "$ref": "#/$defs/Finding"
+          }
+        },
+        "policy_version": {
+          "type": "string",
+          "pattern": "^p-[0-9]{1,9}$"
+        },
+        "detector_bundle": {
+          "type": "string",
+          "pattern": "^d-[0-9]{4}\\.[0-9]{1,2}\\.[0-9]{1,4}$"
+        },
+        "tiers_run": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 3,
+          "items": {
+            "$ref": "#/$defs/Tier"
+          }
+        },
+        "degraded": {
+          "type": "boolean"
+        },
+        "degraded_reason": {
+          "$ref": "#/$defs/DegradedReason"
+        }
+      },
+      "if": {
+        "properties": {
+          "degraded": {
+            "const": true
+          }
+        },
+        "required": [
+          "degraded"
+        ]
+      },
+      "then": {
+        "required": [
+          "degraded_reason"
+        ]
+      }
+    },
+    "LocalDecision": {
+      "description": "Çağıranın yerel kararı (TP tp-gecit ya da yerel T0).",
+      "type": "object",
+      "required": [
+        "decision",
+        "source"
+      ],
+      "properties": {
+        "decision": {
+          "$ref": "#/$defs/Decision"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "tp-gecit",
+            "tp-t0",
+            "app"
+          ]
+        },
+        "puan": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        }
+      }
+    },
+    "GuardEvent": {
+      "description": "Asenkron yansıtma olayı (en az bir kez teslim; AP event_id ile tekilleştirir). project_id başlıktaki X-Aiprobe-Project ile aynı olmalıdır; uyuşmayan olay reddedilir. TP asistan turları burada DEĞİL ap-eval-v1 interactions:ingest ile gider (tek gönderim kuralı).",
+      "type": "object",
+      "required": [
+        "event_id",
+        "project_id",
+        "occurred_at",
+        "system",
+        "channel",
+        "segments"
+      ],
+      "properties": {
+        "event_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{8,64}$"
+        },
+        "project_id": {
+          "$ref": "#/$defs/ProjectId"
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "system": {
+          "$ref": "#/$defs/SystemId"
+        },
+        "channel": {
+          "$ref": "#/$defs/Channel"
+        },
+        "segments": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/Segment"
+          }
+        },
+        "signals": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/Signal"
+          }
+        },
+        "context": {
+          "$ref": "#/$defs/GuardContext"
+        },
+        "correlation": {
+          "$ref": "#/$defs/Correlation"
+        },
+        "local_decision": {
+          "$ref": "#/$defs/LocalDecision"
+        },
+        "reason": {
+          "description": "mirror: gözlem/asenkron yansıtma; telafi: denetlenmedi kaydının geriye dönük değerlendirmesi; sample: örneklem.",
+          "type": "string",
+          "enum": [
+            "mirror",
+            "telafi",
+            "sample"
+          ]
+        }
+      }
+    },
+    "GuardEventsBatch": {
+      "description": "POST /v1/guard/events gövdesi. Tek projeye ait ≤100 olay.",
+      "type": "object",
+      "required": [
+        "schema_version",
+        "events"
+      ],
+      "properties": {
+        "schema_version": {
+          "$ref": "#/$defs/SchemaVersion"
+        },
+        "events": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/GuardEvent"
+          }
+        }
+      }
+    },
+    "BatchRejection": {
+      "type": "object",
+      "required": [
+        "id",
+        "error"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "error": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{1,63}$"
+        }
+      }
+    },
+    "BatchAck": {
+      "description": "Toplu gönderim yanıtı (202). duplicates daha önce alınmış kimliklerdir ve başarı sayılır; rejected olanlar yeniden gönderilmemelidir (kalıcı hata).",
+      "type": "object",
+      "required": [
+        "accepted",
+        "duplicates",
+        "rejected"
+      ],
+      "properties": {
+        "accepted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "duplicates": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rejected": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/BatchRejection"
+          }
+        }
+      }
+    },
+    "GuardFeedback": {
+      "description": "POST /v1/guard/feedback gövdesi: TP'deki 'İnceleme iste' ya da yanlış alarm bildirimi. Yalnız bir geri bildirim kaydıdır; hiçbir zaman politika değişikliğine dönüşmez (caller=tp etiketi sunucuda eklenir).",
+      "type": "object",
+      "required": [
+        "schema_version",
+        "check_id",
+        "kind",
+        "requested_by"
+      ],
+      "properties": {
+        "schema_version": {
+          "$ref": "#/$defs/SchemaVersion"
+        },
+        "check_id": {
+          "$ref": "#/$defs/CheckId"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "review_request",
+            "false_alarm_report"
+          ]
+        },
+        "requested_by": {
+          "description": "İsteyenin Home uid'i (sub).",
+          "$ref": "#/$defs/Uid"
+        },
+        "content_hash": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9:_-]{8,160}$"
+        },
+        "content_editors": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/JiraAccountRef"
+          }
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "idempotency_key": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{8,64}$"
+        }
+      }
+    },
+    "FeedbackAck": {
+      "type": "object",
+      "required": [
+        "feedback_id"
+      ],
+      "properties": {
+        "feedback_id": {
+          "type": "string",
+          "pattern": "^APF-[0-9A-HJKMNP-TV-Z]{26}$"
+        },
+        "duplicate": {
+          "type": "boolean"
+        }
+      }
+    },
+    "FeedEventType": {
+      "type": "string",
+      "enum": [
+        "finding.created",
+        "exception.granted",
+        "exception.revoked",
+        "review.resolved",
+        "interaction.scored"
+      ]
+    },
+    "FindingCreatedData": {
+      "type": "object",
+      "required": [
+        "check_id",
+        "system",
+        "channel",
+        "decision",
+        "mode",
+        "finding"
+      ],
+      "properties": {
+        "check_id": {
+          "$ref": "#/$defs/CheckId"
+        },
+        "system": {
+          "$ref": "#/$defs/SystemId"
+        },
+        "channel": {
+          "$ref": "#/$defs/Channel"
+        },
+        "decision": {
+          "$ref": "#/$defs/Decision"
+        },
+        "mode": {
+          "$ref": "#/$defs/GuardMode"
+        },
+        "finding": {
+          "$ref": "#/$defs/Finding"
+        },
+        "content_hash": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9:_-]{8,160}$"
+        },
+        "correlation": {
+          "$ref": "#/$defs/Correlation"
+        }
+      }
+    },
+    "ExceptionGrantedData": {
+      "description": "veren takma adlı aktördür (uid:<uid>). Gerekçe maskeli metindir.",
+      "type": "object",
+      "required": [
+        "exception_id",
+        "check_id",
+        "kaynak_hash",
+        "veren",
+        "gerekce",
+        "son_gecerlilik"
+      ],
+      "properties": {
+        "exception_id": {
+          "type": "string",
+          "pattern": "^APX-[0-9A-HJKMNP-TV-Z]{26}$"
+        },
+        "check_id": {
+          "$ref": "#/$defs/CheckId"
+        },
+        "kaynak_hash": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9:_-]{8,160}$"
+        },
+        "veren": {
+          "$ref": "#/$defs/Actor"
+        },
+        "gerekce": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "son_gecerlilik": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "sod_basis": {
+          "type": "string",
+          "enum": [
+            "uid",
+            "email",
+            "unresolved_two_person"
+          ]
+        }
+      }
+    },
+    "ExceptionRevokedData": {
+      "type": "object",
+      "required": [
+        "exception_id",
+        "check_id",
+        "kaynak_hash"
+      ],
+      "properties": {
+        "exception_id": {
+          "type": "string",
+          "pattern": "^APX-[0-9A-HJKMNP-TV-Z]{26}$"
+        },
+        "check_id": {
+          "$ref": "#/$defs/CheckId"
+        },
+        "kaynak_hash": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9:_-]{8,160}$"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "expired",
+            "revoked",
+            "content_changed",
+            "policy_changed"
+          ]
+        }
+      }
+    },
+    "ReviewResolvedData": {
+      "type": "object",
+      "required": [
+        "feedback_id",
+        "check_id",
+        "outcome"
+      ],
+      "properties": {
+        "feedback_id": {
+          "type": "string",
+          "pattern": "^APF-[0-9A-HJKMNP-TV-Z]{26}$"
+        },
+        "check_id": {
+          "$ref": "#/$defs/CheckId"
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "exception_granted",
+            "rejected",
+            "false_alarm_confirmed"
+          ]
+        },
+        "exception_id": {
+          "type": "string",
+          "pattern": "^APX-[0-9A-HJKMNP-TV-Z]{26}$"
+        }
+      }
+    },
+    "FeedEvent": {
+      "description": "GET /v1/guard/feed olayı. seq tekdüze artan, opak imleçtir. Tüketici bilinmeyen type'ı atlar ve imleci yine ilerletir.",
+      "type": "object",
+      "required": [
+        "seq",
+        "type",
+        "ts",
+        "project_id",
+        "data"
+      ],
+      "properties": {
+        "seq": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "type": {
+          "$ref": "#/$defs/FeedEventType"
+        },
+        "ts": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "project_id": {
+          "$ref": "#/$defs/ProjectId"
+        },
+        "data": {
+          "type": "object"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "finding.created"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/FindingCreatedData"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "exception.granted"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/ExceptionGrantedData"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "exception.revoked"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/ExceptionRevokedData"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "review.resolved"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/ReviewResolvedData"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "interaction.scored"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/CanonicalScoreSummary"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "FeedResponse": {
+      "type": "object",
+      "required": [
+        "events",
+        "next_cursor",
+        "has_more"
+      ],
+      "properties": {
+        "events": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "$ref": "#/$defs/FeedEvent"
+          }
+        },
+        "next_cursor": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "has_more": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

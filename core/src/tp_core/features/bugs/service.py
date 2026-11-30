@@ -1081,6 +1081,11 @@ def publish_bug(
         karar = draft.karar
         if karar not in ("new", "link"):
             raise PermanentJobError(f"geçersiz karar: {karar}")
+        guard_wf = (
+            s.scalar(select(AiCall.workflow_id).where(AiCall.id == draft.ai_call_id))
+            if draft.ai_call_id
+            else None
+        )
         anahtar = f"jira:bug:{karar}:{draft.id}:{draft.icerik_hash}"
         if karar == "link":
             anahtar += f":{draft.link_key}"
@@ -1131,6 +1136,15 @@ def publish_bug(
     yorum_id: str | None = None
     key = yayin_onceki["external_key"] if yayin_onceki else None
     try:
+        if guard_wf is not None and yayin_onceki is None:
+            # AP Guard dış yazım kapısı (v4.1 §5.4): kalıcı hata → taslak yeniden karara döner.
+            from tp_core.integrations.agent_probe.guard import kapi
+
+            guard_engeli = kapi.engel(
+                eylem="bug_yayini", nesne=f"bug_draft:{draft_id}", workflow_id=guard_wf
+            )
+            if guard_engeli:
+                raise PermanentJobError(guard_engeli)
         if yayin_onceki is None:
             from tp_core.db import get_engine
 

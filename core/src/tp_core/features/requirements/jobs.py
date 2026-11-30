@@ -43,7 +43,7 @@ from tp_core.db import get_engine
 from tp_core.features.otomasyon import jira_tetik
 from tp_core.features.requirements import flow
 from tp_core.gateway import GatewayError, ReplayMiss, ReplayNoOutput, ReplayNotFound
-from tp_core.gateway.errors import BudgetExceeded
+from tp_core.gateway.errors import BudgetExceeded, GuardErtele
 from tp_core.integrations import jira_vekil
 from tp_core.workflow.jobs import ANLIK_SERIT, JobContext, PermanentJobError, job_handler
 
@@ -76,6 +76,8 @@ def _hata_metni(exc: BaseException) -> str:
             "(ANTHROPIC_API_KEY); işlem yapılmadı"
         )
     metin = str(exc).strip()
+    if isinstance(exc, PermanentJobError) and metin.startswith("AP "):
+        return metin  # Guard engeli: rozet ve sıradaki adım bu metinden türer ("AP engelledi: …")
     return f"{type(exc).__name__}: {metin}" if metin else type(exc).__name__
 
 
@@ -88,6 +90,8 @@ def _requirement_job(
             yuk["workflow_id"] = str(ctx.workflow_id)
         try:
             return fn(get_engine(), ctx.job_id, yuk)
+        except GuardErtele:
+            raise  # AP fail-defer: iş ertelenir, gereksinim failed olmaz (deneme artmaz)
         except Exception as exc:
             if _kalici(exc, ctx):
                 flow.mark_failed(uuid.UUID(str(yuk["requirement_id"])), _hata_metni(exc))

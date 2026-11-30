@@ -132,7 +132,7 @@ from tp_core.models import (
 )
 from tp_core.models.codegen_feature import TETIK, ScriptAdim, ScriptCodegen, ScriptKontrol
 from tp_core.ports import AgentResult, AgentStep, ForgePort, ModelGateway, ModelMessage
-from tp_core.proje import pid_param, varsa, varsayilan_pid
+from tp_core.proje import mevcut_pid, pid_param, varsa, varsayilan_pid
 from tp_core.proje.ayar import ayar
 from tp_core.workflow.jobs import JobContext, PermanentJobError, enqueue, start_workflow
 from tp_core.workflow.service import (
@@ -3529,6 +3529,32 @@ def _render(
     return rendered
 
 
+def _guard_kapsami(s: Session, sid: uuid.UUID) -> tuple[uuid.UUID | None, uuid.UUID | None]:
+    """(iş akışı, gereksinim) — dış yazım kapısının sorgu kapsamı."""
+    cg = s.get(ScriptCodegen, sid)
+    if cg is None:
+        return None, None
+    tc = s.get(TestCase, cg.test_case_id) if cg.test_case_id else None
+    return cg.workflow_id, (tc.requirement_id if tc is not None else None)
+
+
+def _guard_kod_kapisi(sid: uuid.UUID, rendered: Rendered) -> str | None:
+    """AP Guard: üretilen test kodu (T0a kod güvenliği / AP) + dış yazım kapısı (PR öncesi)."""
+    from tp_core.integrations.agent_probe.guard import kancalar, kapi
+    from tp_core.integrations.agent_probe.guard.kip import model_kipi
+
+    with session_scope() as s:
+        wf, rid = _guard_kapsami(s, sid)
+    engel = kapi.engel(
+        eylem="codegen_pr", nesne=f"script:{sid}", workflow_id=wf, requirement_id=rid
+    )
+    if engel:
+        return engel
+    return kancalar.kod_kontrolu(
+        mevcut_pid(), icerik=rendered.content, dosya=rendered.repo_path, gateway_mode=model_kipi()
+    )
+
+
 def _commit(
     engine: Engine,
     sid: uuid.UUID,
@@ -3554,6 +3580,10 @@ def _commit(
         "AI-generated (AI Testing Probe / CasesToCode): şablonla üretildi, model "
         f"{platformlar.DIL_ETIKETI.get(dil, dil)} yazmadı.\n"
     )
+    guard_engeli = _guard_kod_kapisi(sid, rendered)
+    if guard_engeli:
+        # v4.1 §5.4: codegen çıktısı senkron ve fail-closed; PR açılmaz, insan incelemesine gider.
+        return _insana(engine, sid, "static", guard_engeli)
     try:
         sha = forge.commit_files(
             branch, {rendered.repo_path: rendered.content}, mesaj, base=base_sha
@@ -4360,6 +4390,18 @@ def run_merge(ctx: JobContext, engine: Engine) -> dict[str, Any]:
         break_durum = cg.break_durum
         # Kullanıcı iletisinde script'in kendi check adı (K-T1: web + Java `local-ci-web-java`).
         check = platformlar.check_adi(sc.platform, platformlar.dil(sc.platform, sc.dil))
+        guard_wf, guard_rid = _guard_kapsami(s, sid)
+    if engel is None:
+        from tp_core.integrations.agent_probe.guard import kapi
+
+        guard_engeli = kapi.engel(
+            eylem="codegen_merge",
+            nesne=f"script:{sid}",
+            workflow_id=guard_wf,
+            requirement_id=guard_rid,
+        )
+        if guard_engeli:
+            raise PermanentJobError(f"Merge reddedildi: {guard_engeli}")
     if engel is not None:
         with engine.begin() as conn:
             append_audit(

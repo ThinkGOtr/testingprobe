@@ -10,7 +10,7 @@ from typing import Any
 from sqlalchemy import func, literal, select
 from sqlalchemy.orm import Session
 
-from tp_core.features.requirements import baseline, services
+from tp_core.features.requirements import baseline, guard_girdi, services
 from tp_core.features.requirements.content import (
     AC_MISSING_UYARISI,
     ac_items,
@@ -181,7 +181,7 @@ def tur_ve_onceki(
     return out
 
 
-def list_requirements(s: Session) -> list[dict[str, Any]]:
+def list_requirements(s: Session, rol: str | None = None) -> list[dict[str, Any]]:
     reqs = list(
         s.scalars(
             select(Requirement).order_by(
@@ -193,6 +193,7 @@ def list_requirements(s: Session) -> list[dict[str, Any]]:
     bazlar = baseline.baselines_for(s, [r.id for r in reqs])
     akislar = _otomatik_akislar(s, reqs)
     turlar = tur_ve_onceki(s, reqs, sayac)
+    guardlar = guard_girdi.guard_gorunumleri(s, reqs, rol)
     return [
         {
             **requirement_summary(r, sayac[r.id]),
@@ -200,6 +201,8 @@ def list_requirements(s: Session) -> list[dict[str, Any]]:
             "siradaki": siradaki_adim(r, _son_hata_isi(s, r)),
             "baseline": bazlar[r.id],
             "otomatik_akis": akislar[r.id],
+            # AP Guard (v4.1 §5.4): rozet ve sıradaki adım bu alandan türer (yeni durum yok).
+            "guard": guardlar.get(r.id),
         }
         for r in reqs
     ]
@@ -325,7 +328,7 @@ def finding_counts(s: Session, req_id: uuid.UUID, *, tumu: bool = False) -> dict
     return out
 
 
-def requirement_detail(s: Session, req: Requirement) -> dict[str, Any]:
+def requirement_detail(s: Session, req: Requirement, rol: str | None = None) -> dict[str, Any]:
     sayaclar = counts_for(s, [req.id])
     turlar = tur_ve_onceki(s, [req], sayaclar)
     out = requirement_summary(req, sayaclar[req.id])
@@ -396,6 +399,7 @@ def requirement_detail(s: Session, req: Requirement) -> dict[str, Any]:
             "baseline": baseline.baseline_for(s, req.id),
             # Jira durum tetiğiyle akışa alındıysa rozet (bkz. `_otomatik_akislar`), yoksa null.
             "otomatik_akis": _otomatik_akislar(s, [req])[req.id],
+            "guard": guard_girdi.guard_gorunumleri(s, [req], rol).get(req.id),
         }
     )
     return out

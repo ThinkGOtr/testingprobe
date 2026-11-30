@@ -30,6 +30,8 @@ import type {
   Gereksinim,
   GereksinimDetay,
   GereksinimDurumu,
+  GuardBilgisi,
+  GuardDurumu,
   KabulKriteri,
   Kanit,
   OnInceleme,
@@ -258,6 +260,36 @@ export function gereksinimUyarla(g: Ham): Gereksinim {
     ...(typeof g.tur === "number" && g.tur >= 1 ? { tur: Math.round(g.tur) } : {}),
     ...(nesneMi(g.siradaki) ? { siradaki: siradakiUyarla(g.siradaki) } : {}),
     ...(g.onceki_tur !== undefined ? { onceki_tur: oncekiTurUyarla(g.onceki_tur) } : {}),
+    ...(g.guard !== undefined ? { guard: guardUyarla(g.guard) } : {}),
+  };
+}
+
+const GUARD_DURUMLARI: ReadonlySet<string> = new Set(["gozlem", "denetlenmedi", "durdu", "bekleniyor", "temel", "temiz"]);
+const GUARD_KIPLERI: ReadonlySet<string> = new Set(["shadow", "enforce", "tp", "sim"]);
+
+/** AP Guard gereksinim kararı (v4.1 §5.4); bilinmeyen durum → null (gösterilmez). */
+export function guardUyarla(x: unknown): GuardBilgisi | null {
+  if (!nesneMi(x) || typeof x.durum !== "string" || !GUARD_DURUMLARI.has(x.durum)) return null;
+  const bulgular = Array.isArray(x.bulgular) ? x.bulgular.filter(nesneMi) : [];
+  const span = (v: unknown): [number, number] | null =>
+    Array.isArray(v) && v.length === 2 && v.every((n) => typeof n === "number") ? [v[0] as number, v[1] as number] : null;
+  const sa = nesneMi(x.sonraki_adim) ? x.sonraki_adim : null;
+  const sd = nesneMi(x.son_degisiklik) ? x.son_degisiklik : null;
+  return {
+    durum: x.durum as GuardDurumu,
+    olay_no: metinYaDaNull(x.olay_no),
+    check_id: metinYaDaNull(x.check_id),
+    mode: (typeof x.mode === "string" && GUARD_KIPLERI.has(x.mode) ? x.mode : "shadow") as GuardBilgisi["mode"],
+    gozlem_olay_sayisi: typeof x.gozlem_olay_sayisi === "number" ? x.gozlem_olay_sayisi : null,
+    bulgular: bulgular.map((b) => ({
+      check: metin(b.check),
+      segment: metinYaDaNull(b.segment),
+      span: span(b.span),
+      hidden: typeof b.hidden === "boolean" ? b.hidden : null,
+      ...(typeof b.metin === "string" ? { metin: b.metin } : {}),
+    })),
+    sonraki_adim: sa && typeof sa.etiket === "string" ? { etiket: sa.etiket, rol: metin(sa.rol, "analyst") } : null,
+    ...(sd ? { son_degisiklik: { kim: metinYaDaNull(sd.kim), zaman: metinYaDaNull(sd.zaman) } } : {}),
   };
 }
 

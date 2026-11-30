@@ -142,7 +142,9 @@ def _metinler(*parcalar: Any) -> Iterator[str]:
 # öncesi/geçiş ekranı, Kabuk ve asistan yok). `rotalar.json`'a girmez (asistan bağlantı vermez).
 # TP UX IA-01/IA-16 (2026-11-18): İşlerim ve Hatalar kuyruğu — rules/assistant/rotalar.json
 # güncellenene kadar asistan bağlamı dışında (rules/ bu şeritte değiştirilmedi).
-ASISTAN_DISI = frozenset({"/rol-sec", "/islerim", "/hatalar"})
+# /ayarlar (AP-ÜRÜNLEŞTİRME G7): asistan istemi/rotalar.json bu şeritte değiştirilmedi (REPLAY
+# anahtarı istem metnine bağlı); asistan bağlamı dışında.
+ASISTAN_DISI = frozenset({"/rol-sec", "/islerim", "/hatalar", "/ayarlar"})
 
 
 def _app_rotalari() -> set[str]:

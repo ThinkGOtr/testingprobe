@@ -455,6 +455,14 @@ def run_deepening(
         )
         replay_key = service.replay_key_for(req)
         replay_key["name"] = replay_name(replay_key["name"], tur, teknik)
+        guard_hash = content_hash_of(req)
+
+    # AP Guard (v4.1 §5.4): gereksinim girdisi kararını okur (AP'ye gitmez).
+    from tp_core.features.requirements import guard_girdi
+
+    guard_engeli = guard_girdi.tuketici_engeli(engine, rid, guard_hash)
+    if guard_engeli:
+        raise PermanentJobError(guard_engeli)
 
     gw = gateway or service._gateway_factory(engine)
     try:

@@ -74,7 +74,7 @@ from sqlalchemy import Connection, Engine, text
 
 from tp_core.audit.canonical import normalize
 from tp_core.audit.chain import append_audit
-from tp_core.gateway.errors import BudgetExceeded
+from tp_core.gateway.errors import BudgetExceeded, GuardEngeli, GuardErtele
 from tp_core.gateway.is_suresi import is_suresi
 from tp_core.proje.baglam import ProjeBaglamiYok, baglamla, mevcut_pid, proje_icinde, varsa
 
@@ -390,7 +390,8 @@ def claim(
     haric: list[str] | None = None,
 ) -> ClaimedJob | None:
     """Zamanı gelmiş en eski işi `running` yapar (SKIP LOCKED); `turler` (yalnızca bunlar) ve
-    `haric` (bunlar dışında) ile süzülebilir."""
+    `haric` (bunlar dışında) ile süzülebilir. Düşük öncelikli işler (`yuk.oncelik='dusuk'`; ör. AP
+    tetikli asistan işleri, v4.1 §5.4a) zamanı gelmiş normal işlerden SONRA alınır."""
     filtre = "AND tur = ANY(:turler)" if turler is not None else ""
     if haric:
         filtre += " AND NOT (tur = ANY(:haric))"
@@ -399,7 +400,8 @@ def claim(
             "UPDATE job SET durum = 'running', deneme = deneme + 1, baslama = now(), "
             "guncelleme = now(), kilitleyen = :w "
             "WHERE id = (SELECT id FROM job WHERE durum IN ('queued', 'retry') "
-            f"AND run_after <= now() {filtre} ORDER BY run_after, olusturma LIMIT 1 "
+            f"AND run_after <= now() {filtre} "
+            "ORDER BY (COALESCE(yuk->>'oncelik', '') = 'dusuk'), run_after, olusturma LIMIT 1 "
             "FOR UPDATE SKIP LOCKED) "
             "RETURNING id, tur, yuk, deneme, max_deneme, workflow_id, zaman_asimi_s, project_id"
         ),
@@ -458,6 +460,28 @@ def fail(
         {"d": durum, "h": hata[:4000], "r": retry_in_s or 0.0, "id": job_id, "w": worker},
     ).scalar_one_or_none()
     return sonuc
+
+
+def ertele(conn: Connection, job_id: uuid.UUID, worker: str, hata: str, sonraki_s: float) -> bool:
+    """AP fail-defer (`GuardErtele`): iş `retry`'a döner, `deneme` geri alınır (sahiplenme
+    artırmıştı), `run_after = now + sonraki_s` ve `yuk.guard_ertele = {ilk, sayac}` yazılır.
+    İşleyici toplam süreyi `yuk.guard_ertele.ilk`'ten okuyup `on_unavailable`'ı uygular."""
+    return (
+        conn.execute(
+            text(
+                "UPDATE job SET durum = 'retry', deneme = GREATEST(deneme - 1, 0), "
+                "son_hata = :h, guncelleme = now(), "
+                "run_after = now() + make_interval(secs => :r), "
+                "yuk = COALESCE(yuk, '{}'::jsonb) || jsonb_build_object('guard_ertele', "
+                "jsonb_build_object('ilk', COALESCE(yuk -> 'guard_ertele' ->> 'ilk', "
+                "to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')), "
+                "'sayac', COALESCE((yuk -> 'guard_ertele' ->> 'sayac')::int, 0) + 1)) "
+                "WHERE id = :id AND durum = 'running' AND kilitleyen = :w"
+            ),
+            {"h": hata[:4000], "r": float(sonraki_s), "id": job_id, "w": worker},
+        ).rowcount
+        == 1
+    )
 
 
 def heartbeat(conn: Connection, job_id: uuid.UUID, worker: str) -> bool:
@@ -730,7 +754,7 @@ def start_workflow(
 
 @dataclass(frozen=True)
 class Sonuc:
-    durum: str  # done | retry | failed
+    durum: str  # done | retry | failed | ertele (AP fail-defer; `retry_in_s` bekleme)
     deneme_artisi: int
     hata: str | None = None
     retry_in_s: float | None = None
@@ -782,6 +806,11 @@ def execute(job: ClaimedJob, registry: Mapping[str, HandlerSpec] | None = None) 
     try:
         deger = _isleyici_cagir(spec, ctx)
     except PermanentJobError as exc:
+        return Sonuc("failed", 1, _hata_metni(exc))
+    except GuardErtele as exc:
+        # v4.1 §5.4 fail-defer: deneme artmaz; max_backoff_s / max_deneme ertelemeyi sınırlamaz.
+        return Sonuc("ertele", 0, _hata_metni(exc), max(1.0, exc.sonraki_s))
+    except GuardEngeli as exc:
         return Sonuc("failed", 1, _hata_metni(exc))
     except BudgetExceeded as exc:
         # Yeniden denemek yalnızca aynı tavana çarpar; karar insanındır (TEKNIK-TASARIM §8.8).
@@ -918,6 +947,8 @@ def process_one(
     with engine.begin() as conn:
         if sonuc.durum == "done":
             yazildi = complete(conn, job.id, w, sonuc.deger)
+        elif sonuc.durum == "ertele":
+            yazildi = ertele(conn, job.id, w, sonuc.hata or "", sonuc.retry_in_s or 60.0)
         else:
             yazilan = fail(conn, job.id, w, sonuc.hata or "", retry_in_s=sonuc.retry_in_s)
             yazildi = yazilan is not None

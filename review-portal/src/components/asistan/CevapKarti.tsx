@@ -306,6 +306,8 @@ export function CevapKarti({ mesaj, baslik, derinIncelenebilir: derinIstegi, der
         denetim={c.denetim}
         notlar={c.denetim?.karar === "uyar" ? (c.notlar ?? []).filter(denetimNotuMu) : []}
         bloklardaAciklama={(c.cevap_bloklari ?? []).some((b) => b.tur === "paragraf")}
+        etkilesimSkoru={mesaj.etkilesim_skoru}
+        hataBildir={geriBildir && mesaj.geri_bildirim !== -1 ? () => geriBildir(-1) : undefined}
       />
       {/* D4: engel/çalışmıyor cevabının başlık bloğu kutunun başlığıyla aynıysa iki kez yazılmaz. */}
       <Bloklar bloklar={(c.cevap_bloklari ?? []).filter((b) => !(c.denetim && b.tur === "baslik" && b.metin === denetimBasligi(c.denetim)))} />

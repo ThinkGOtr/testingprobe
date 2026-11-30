@@ -121,3 +121,22 @@ class AgentStopped(GatewayError):
     """Çağıran ajanın durmasını istedi (`run_agent(..., should_stop=)` tur başında doğru
     döndü; ör. asistan mesajı iptal edildi). Hata değil, istenmiş çıkıştır; yazılan turlar
     kayıtta kalır."""
+
+
+class GuardEngeli(GatewayError):
+    """AP Guard (Koruma modu) ya da Temel paket bu çağrıyı engelledi (v4.1 §5.4). Yeniden denenmez:
+    iş `PermanentJobError` gibi biter; mesaj olay numarasını taşır (`AP engelledi: APG-…`)."""
+
+    def __init__(self, mesaj: str, *, check_id: str | None = None) -> None:
+        super().__init__(mesaj)
+        self.check_id = check_id
+
+
+class GuardErtele(GatewayError):
+    """Koruma modunda AP erişilemedi: iş `sonraki_s` sonra yeniden koşar (fail-defer, K11).
+    Kuyruk bunu `Sonuc("ertele")` olarak işler: `deneme` artmaz, `max_backoff_s`/`max_deneme`
+    ertelemeyi sınırlamaz; toplam süre `on_unavailable` kuralına göre kapanır."""
+
+    def __init__(self, sonraki_s: float, mesaj: str = "AP denetimi bekleniyor") -> None:
+        super().__init__(mesaj)
+        self.sonraki_s = float(sonraki_s)

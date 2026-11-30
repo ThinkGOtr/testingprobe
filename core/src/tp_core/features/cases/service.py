@@ -1111,6 +1111,7 @@ def run_generation(
         po_onayi_guncel = req.onaylanan_hash is not None and req.onaylanan_hash == content_hash_of(
             req
         )
+        guard_hash = content_hash_of(req)
         from tp_core.features.cases import secenekler as secenek_modulu
         from tp_core.features.cases import testdata
 
@@ -1147,6 +1148,13 @@ def run_generation(
         neden = "gereksinim içeriği PO onayından sonra değişmiş"
         _fail_requirement(engine, rid, neden)
         raise PermanentJobError(neden)
+    # AP Guard (v4.1 §5.4): tüketici amaç AP'ye gitmez, gereksinim girdisi kararını okur.
+    from tp_core.features.requirements import guard_girdi
+
+    guard_engeli = guard_girdi.tuketici_engeli(engine, rid, guard_hash)
+    if guard_engeli:
+        _fail_requirement(engine, rid, guard_engeli)
+        raise PermanentJobError(guard_engeli)
 
     gw = gateway or _gateway_factory(engine)
     try:

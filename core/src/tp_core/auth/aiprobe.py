@@ -110,6 +110,18 @@ class DevirYaniti:
     # (`profile` | `org` | `platform`; eski Home'da yok → None). TP arayüzü şimdilik yalnız
     # Türkçe ve ürün içi dil seçimi yok; alan ileride arayüz dili için taşınır (bkz. `_dil_alani`).
     locale_source: str | None = None
+    # CONTRACT v1.7 org kaydı kapısı: `orgs/{oid}.status` ve `products_allowed` (kaydı yoksa None).
+    org_status: str | None = None
+    org_products_allowed: tuple[str, ...] | None = None
+    # CONTRACT v1.8 (G7): Home'un (ürün, uid, oturum) bağlı tohumu. Oturumda saklanır;
+    # kullanıcı adına ayar yazımından önce `POST /v1/ctx-token` ile kısa ömürlü token'a çevrilir.
+    # Home anahtarı yapılandırılmamışsa alan yok → None (TP ayar yazımı "yeniden giriş" ister).
+    ctx_seed: str | None = None
+
+    def __repr__(self) -> str:  # tohum loglara düşmesin
+        return (
+            f"DevirYaniti(uid={self.uid!r}, org_id={self.org_id!r}, project_id={self.project_id!r})"
+        )
 
 
 @dataclass(frozen=True)
@@ -118,6 +130,8 @@ class KontrolSonucu:
     roles: frozenset[str] = frozenset()
     reason: str | None = None
     products: dict[str, list[str]] | None = None
+    org_status: str | None = None
+    org_products_allowed: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -139,6 +153,17 @@ class OturumKimligi:
             str(getattr(kaynak, "acr", None) or "1"),
             int(epoch) if epoch else None,
         )
+
+
+def _tohum_alani(deger: Any) -> str | None:
+    """`ctx_seed`: base64url metin (Home HMAC-SHA256 → 43 karakter); biçim dışı → None."""
+    if (
+        isinstance(deger, str)
+        and 16 <= len(deger) <= 128
+        and all(c.isalnum() or c in "-_=" for c in deger)
+    ):
+        return deger
+    return None
 
 
 def _urun_haritasi(deger: Any) -> dict[str, list[str]] | None:
@@ -382,14 +407,34 @@ class HomeIstemcisi:
         self._transport = transport
         self._timeout = timeout_s
 
-    def _post(self, yol: str, govde: Mapping[str, Any]) -> httpx.Response:
+    def _post(
+        self, yol: str, govde: Mapping[str, Any], ek_basliklar: Mapping[str, str] | None = None
+    ) -> httpx.Response:
         token = self._saglayici(self.base_url)
         try:
             with httpx.Client(transport=self._transport, timeout=self._timeout) as c:
                 r = c.post(
                     self.base_url + yol,
                     json=dict(govde),
-                    headers={"Authorization": f"Bearer {token}"},
+                    headers={**(ek_basliklar or {}), "Authorization": f"Bearer {token}"},
+                )
+        except httpx.HTTPError as exc:
+            raise HomeUlasilamaz(f"{yol}: ağ hatası") from exc
+        if r.status_code >= 500 or r.status_code in GECICI_4XX:
+            raise HomeUlasilamaz(f"{yol}: {r.status_code}")
+        return r
+
+    def _get(
+        self, yol: str, params: Mapping[str, Any], ek_basliklar: Mapping[str, str] | None = None
+    ) -> httpx.Response:
+        """Ürün SA kimliğiyle `GET` (ör. `/v1/inbox?uid=`); hata sınıflaması `_post` ile aynı."""
+        token = self._saglayici(self.base_url)
+        try:
+            with httpx.Client(transport=self._transport, timeout=self._timeout) as c:
+                r = c.get(
+                    self.base_url + yol,
+                    params=dict(params),
+                    headers={**(ek_basliklar or {}), "Authorization": f"Bearer {token}"},
                 )
         except httpx.HTTPError as exc:
             raise HomeUlasilamaz(f"{yol}: ağ hatası") from exc
@@ -424,6 +469,9 @@ class HomeIstemcisi:
                 products=_urun_haritasi(v.get("products")),
                 org_id=_kimlik_alani(v.get("org_id")),
                 project_id=_kimlik_alani(v.get("project_id")),
+                org_status=_org_durumu(v.get("org_status")),
+                org_products_allowed=_urun_listesi(v.get("org_products_allowed")),
+                ctx_seed=_tohum_alani(v.get("ctx_seed")),
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise HomeUlasilamaz("redeem yanıtı sözleşmeye uymuyor") from exc
@@ -472,10 +520,17 @@ class HomeIstemcisi:
         try:
             v = r.json()
             if v.get("valid") is True:
+                org_durumu = _org_durumu(v.get("org_status"))
+                urunler = _urun_listesi(v.get("org_products_allowed"))
+                if not org_kaydi_izinli(org_durumu, urunler, kayit_zorunlu=False):
+                    # v1.7: org pasifleşti ya da TP yetkisi kaldırıldı → oturum düşer.
+                    return KontrolSonucu(False, reason="org_kaydi")
                 return KontrolSonucu(
                     True,
                     frozenset(str(x) for x in (v.get("roles") or [])),
                     products=_urun_haritasi(v.get("products")),
+                    org_status=org_durumu,
+                    org_products_allowed=urunler,
                 )
             return KontrolSonucu(False, reason=str(v.get("reason") or "bilinmiyor"))
         except (TypeError, ValueError, AttributeError) as exc:
@@ -1169,9 +1224,44 @@ def guvenli_continue(deger: str | None) -> str:
     return deger
 
 
-def izinli_org(org: str | None) -> bool:
-    izinli = {o.strip() for o in get_settings().aiprobe_allowed_orgs.split(",") if o.strip()}
-    return bool(org) and org in izinli
+def _org_durumu(deger: Any) -> str | None:
+    return deger.strip().lower() if isinstance(deger, str) and deger.strip() else None
+
+
+def _urun_listesi(deger: Any) -> tuple[str, ...] | None:
+    if not isinstance(deger, list):
+        return None
+    return tuple(str(x).strip() for x in deger if isinstance(x, str) and x.strip())
+
+
+def org_kaydi_izinli(
+    org_status: str | None, products_allowed: tuple[str, ...] | None, *, kayit_zorunlu: bool
+) -> bool:
+    """CONTRACT v1.7 org kaydı: kayıt varsa `status == active` ve (`products_allowed` alanı varsa)
+    `tp` içinde olmalı. Kayıt yoksa `kayit_zorunlu` karar verir (`AIPROBE_ORG_GATE=record`)."""
+    if org_status is None:
+        return not kayit_zorunlu
+    if org_status != "active":
+        return False
+    if products_allowed is None:
+        return not kayit_zorunlu
+    return URUN_KODU in products_allowed
+
+
+def izinli_org(
+    org: str | None,
+    org_status: str | None = None,
+    products_allowed: tuple[str, ...] | None = None,
+) -> bool:
+    """Geçişte VE kuralı (CONTRACT v1.7): `AIPROBE_ALLOWED_ORGS` **ve** (varsa) org kaydı.
+    `AIPROBE_ORG_GATE=record`: yalnız org kaydı (kaydı ya da alanı olmayan reddedilir)."""
+    ayar = get_settings()
+    if (ayar.aiprobe_org_gate or "env").strip().lower() == "record":
+        return bool(org) and org_kaydi_izinli(org_status, products_allowed, kayit_zorunlu=True)
+    izinli = {o.strip() for o in ayar.aiprobe_allowed_orgs.split(",") if o.strip()}
+    if not (bool(org) and org in izinli):
+        return False
+    return org_kaydi_izinli(org_status, products_allowed, kayit_zorunlu=False)
 
 
 def tp_rolleri(roller: Iterable[str], acr: str | None = None) -> tuple[str, ...]:

@@ -61,6 +61,7 @@ from tp_core.gateway.errors import (
     SchemaValidationFailed,
 )
 from tp_core.gateway.evaluation import evaluation_summary
+from tp_core.gateway.guard_kancasi import GatewayGuard
 from tp_core.gateway.is_suresi import kalan_sure
 from tp_core.gateway.masking import (
     MaskingSession,
@@ -476,6 +477,7 @@ class Gateway:
         agent_tools: Mapping[str, Collection[str]] | None = None,
         secret_values: Collection[str] = (),
         replay_fallback: bool = False,
+        guard: GatewayGuard | None = None,
     ) -> None:
         if mode in ("live", "record") and provider is None:
             raise ProviderNotConfigured(f"'{mode}' modu için sağlayıcı gerekli")
@@ -509,6 +511,10 @@ class Gateway:
         # Kriter 7: canlı çağrı sağlayıcı hatasıyla düşerse REPLAY golden'ına (etiketli) devam.
         # `record` kipinde hiçbir zaman (kayıt dizinine sahte canlı sonuç yazılmasın).
         self.replay_fallback = bool(replay_fallback) and mode == "live"
+        # AP Guard kancası (v4.1 §5.4; `gateway.guard_kancasi`). None → kanca yok (NoOp; eval ve
+        # doğrudan kurulan geçitler). Kancalar `_prior` ve REPLAY kısa devrelerinden SONRA çalışır:
+        # replay anahtarı, `input_hash` ve replay kaydı guard kararından etkilenmez.
+        self.guard = guard
         self._sessions: dict[UUID, MaskingSession] = {}
         self._bundles: dict[tuple[str, str, str], Bundle] = {}
         self._evaluations: dict[str, dict[str, Any]] = {}
@@ -682,6 +688,79 @@ class Gateway:
             row["ek"] = dict(caller_ek)
         return self.recorder.record_ai_call(row)
 
+    # ---------------------------------------------------------------- AP Guard kancaları
+
+    def _guard_on_call(
+        self,
+        purpose: str,
+        masked: Sequence[Mapping[str, Any]],
+        workflow_id: UUID | None,
+        call_id: UUID | None,
+        prior: Sequence[Mapping[str, Any]],
+        ek: Mapping[str, Any] | None,
+        *,
+        agent: bool,
+    ) -> Mapping[str, Any] | None:
+        """Gateway ön kontrolü (`GUARD_KAPSAMI`; kanca karar verir). Önceki denemenin kararı
+        (`ai_call.ek.guard`) varsa yeniden denetlenmez. Karar `ek.guard`'a yazılır. Kanca
+        `GuardEngeli` / `GuardErtele` yükseltebilir (bütçe denetiminden ÖNCE)."""
+        if self.guard is None:
+            return ek
+        onceki = next(
+            (
+                (r.get("ek") or {}).get("guard")
+                for r in prior
+                if isinstance(r.get("ek"), Mapping) and (r.get("ek") or {}).get("guard")
+            ),
+            None,
+        )
+        karar = onceki or self.guard.on_call(
+            purpose=purpose,
+            mode=self.mode,
+            messages=masked,
+            workflow_id=workflow_id,
+            call_id=call_id,
+            agent=agent,
+        )
+        if not karar:
+            return ek
+        return {**(ek or {}), "guard": dict(karar)}
+
+    def _guard_on_output(
+        self, purpose: str, output: Any, workflow_id: UUID | None, row: dict[str, Any]
+    ) -> None:
+        """Çıktı kancası (geri açma ÖNCESİ, maskeli çıktı). Asenkron mirror işareti satırın
+        `ek`ine yazılır (kayıtçı aynı işlemde outbox'a referans ekler); codegen gibi senkron
+        kanallarda kanca `GuardEngeli` yükseltebilir."""
+        if self.guard is None:
+            return
+        ek_alanlari = self.guard.on_output(
+            purpose=purpose, mode=self.mode, output=output, workflow_id=workflow_id
+        )
+        if ek_alanlari:
+            row[_CALLER_EK] = {**(row.get(_CALLER_EK) or {}), **dict(ek_alanlari)}
+
+    def _guard_on_tool_call(
+        self, purpose: str, tool: str, args: Any, workflow_id: UUID | None
+    ) -> str | None:
+        """Araç çağrısı kancası: engel metni dönerse araç ÇALIŞMAZ (sonuç hata olarak döner)."""
+        if self.guard is None:
+            return None
+        return self.guard.on_tool_call(
+            purpose=purpose, mode=self.mode, tool=tool, args=args, workflow_id=workflow_id
+        )
+
+    def _guard_on_tool_result(
+        self, purpose: str, tool: str, result: str, workflow_id: UUID | None
+    ) -> str:
+        """Araç sonucu kancası (`_execute` sonrası): karantinada yerine konan metin döner."""
+        if self.guard is None:
+            return result
+        yerine = self.guard.on_tool_result(
+            purpose=purpose, mode=self.mode, tool=tool, result=result, workflow_id=workflow_id
+        )
+        return result if yerine is None else yerine
+
     def _prior(self, call_id: UUID | None) -> list[Mapping[str, Any]]:
         if call_id is None:
             return []
@@ -853,6 +932,7 @@ class Gateway:
                 ek=ek,
             )
 
+        ek = self._guard_on_call(purpose, masked, workflow_id, call_id, prior, ek, agent=False)
         conversation: list[dict[str, Any]] = list(masked)
         # Protokol varsayılanı (4096) gelirse amaç ayarı (models.yaml) geçerlidir.
         effective_max = cfg.max_tokens if max_tokens == DEFAULT_MAX_TOKENS else max_tokens
@@ -1086,6 +1166,7 @@ class Gateway:
                 row.update(kural_yeniden_isteme_durdu=durma)
             if final:
                 kaydet_replay(row, output, rule_errors, _served_model(cfg, response))
+                self._guard_on_output(purpose, output, workflow_id, row)
             row_id = self._record(row)
             first_id = first_id or row_id
             if final:
@@ -1341,6 +1422,7 @@ class Gateway:
                 channel=channel,
             )
 
+        ek = self._guard_on_call(purpose, masked, workflow_id, call_id, prior, ek, agent=True)
         snapshot = is_snapshot or self._is_snapshot
         final_tool = ToolSpec(
             name=FINAL_TOOL,
@@ -1529,7 +1611,12 @@ class Gateway:
                     if on_step:
                         on_step(step)
                 else:
-                    result, is_error = self._execute(execute, tc.name, session.unmask(tc.args))
+                    engel = self._guard_on_tool_call(purpose, tc.name, tc.args, workflow_id)
+                    if engel is not None:
+                        result, is_error = engel, True
+                    else:
+                        result, is_error = self._execute(execute, tc.name, session.unmask(tc.args))
+                        result = self._guard_on_tool_result(purpose, tc.name, result, workflow_id)
                     # MCP sunucu dosyası bağlantıları (snapshot .yml, konsol .log) modele gitmez.
                     result = strip_mcp_file_links(result)
                     result, _ = session.mask(result) if self._mask_tool_results else (result, [])

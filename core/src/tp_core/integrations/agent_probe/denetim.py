@@ -25,6 +25,7 @@ import contextlib
 import contextvars
 import hashlib
 import json
+import re
 import uuid
 from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
@@ -215,3 +216,80 @@ def audit_case_set(istek: CaseSetAuditRequest) -> CaseSetAuditResult:
         },
     )
     return sonuc_
+
+
+# ------------------------------------------------------------------ AP'ye geçiş (v4.1 §5.4b, K12)
+
+_JIRA_ANAHTARI = re.compile(r"^[A-Z][A-Z0-9_]{0,31}-[0-9]{1,9}$")
+
+
+def _yerlesik(istek: CaseSetAuditRequest, kaynagi: str) -> CaseSetAuditResult:
+    return audit_case_set(istek).model_copy(update={"denetim_kaynagi": kaynagi})
+
+
+def _ap_istegi(istek: CaseSetAuditRequest) -> Any:
+    from tp_core.vendor.ap_contracts import evaluation as ev
+
+    kume = dict(istek.generated_set)
+    return ev.CaseAuditRequest(
+        requirement_ref=ev.RequirementRef(key=istek.requirement_key, id=str(istek.requirement_id)),
+        set_hash=istek.set_hash,
+        requirement_block=istek.requirement_block,
+        case_set=ev.CaseSet(**{**kume, "cases": list(kume.get("cases") or [])}),
+        review_result=dict(istek.review_result) if istek.review_result else None,
+        policies=[str(p) for p in istek.policies] or None,
+        test_data_block=istek.test_data_block,
+        allowed_hosts=list(istek.allowed_hosts) or None,
+    )
+
+
+def audit_case_set_secimli(istek: CaseSetAuditRequest) -> CaseSetAuditResult:
+    """Kip çözümü (§5.4b): `kurulum().case_audit_ap` → AP; değilse yerleşik denetim (S3,
+    dondurulmuş). REPLAY kipinde ve serbest metin gereksinimde (Jira anahtarı yok) her zaman
+    yerleşik. AP erişilemez / yapılandırma ya da sözleşme hatası → yerleşiğe düşer ve
+    `denetim_kaynagi='tp_yedek'` yazılır. Case denetimi güvenlik kapısı değildir: bekletme yok."""
+    from tp_core.integrations.agent_probe.ap_kurulum import kurulum
+    from tp_core.integrations.agent_probe.guard.istemci import ApHatasi, istemci
+    from tp_core.integrations.agent_probe.guard.kip import model_kipi
+
+    ap = kurulum()
+    if (
+        not ap.case_audit_ap
+        or model_kipi() == "replay"
+        or not _JIRA_ANAHTARI.fullmatch(istek.requirement_key or "")
+    ):
+        return _yerlesik(istek, "tp")
+    try:
+        yanit = istemci().case_audit(ap, _ap_istegi(istek))
+    except (ApHatasi, ValueError) as exc:  # ValueError: pydantic (istek/yanıt sözleşme dışı)
+        _audit_kaydi(
+            "agent_probe.case_audit_yedek",
+            istek,
+            {
+                "kaynak": "agent-probe",
+                "neden": type(exc).__name__,
+                "kod": getattr(exc, "kod", None),
+            },
+        )
+        return _yerlesik(istek, "tp_yedek")
+    sonuc = CaseSetAuditResult(
+        decision=yanit.decision,
+        decision_rationale=yanit.decision_rationale,
+        findings=[dict(f) for f in yanit.findings or []],
+        missing_scenarios=list(yanit.missing_scenarios or []),
+        talep_no=yanit.talep_no,
+        kaynak="agent-probe",
+        denetim_kaynagi="ap",
+    )
+    _audit_kaydi(
+        "agent_probe.case_audit",
+        istek,
+        {
+            "kaynak": "agent-probe",
+            "talep_no": sonuc.talep_no,
+            "karar": sonuc.decision,
+            "bulgu": len(sonuc.findings),
+            "boyutlar": dict(yanit.dims or {}),
+        },
+    )
+    return sonuc

@@ -24,6 +24,7 @@ import { KontrolKulesi } from "./pages/KontrolKulesi";
 import { KosuDetay, Kosular } from "./pages/Kosular";
 import { ScriptDetay } from "./pages/ScriptDetay";
 import { Otomasyon } from "./pages/Otomasyon";
+import { Ayarlar } from "./pages/Ayarlar";
 import { TestCaseleri } from "./pages/TestCaseleri";
 import { TestVerisiSayfasi } from "./pages/TestVerisi";
 import { Yayin } from "./pages/Yayin";
@@ -127,6 +128,8 @@ export function Rotalar() {
         <Route path="ajan-urunleri" element={<Korumali yol="/ajan-urunleri"><OzellikGerekli ozellik="ai_agent"><AjanUrunleri /></OzellikGerekli></Korumali>} />
         <Route path="test-verisi" element={<Korumali yol="/test-verisi"><TestVerisiSayfasi /></Korumali>} />
         <Route path="otomasyon" element={<Korumali yol="/otomasyon"><Otomasyon /></Korumali>} />
+        {/* AP-ÜRÜNLEŞTİRME G7: yalnız tp.* düzenlenir; ortak ayarlar salt okunur ("AI Probe'da düzenle →"). */}
+        <Route path="ayarlar" element={<Korumali yol="/ayarlar"><Ayarlar /></Korumali>} />
         <Route path="claude-code" element={<Korumali yol="/claude-code"><ClaudeCode /></Korumali>} />
         <Route path="demo" element={<Korumali yol="/demo"><DemoKontrolleri /></Korumali>} />
         <Route path="*" element={<Bulunamadi />} />

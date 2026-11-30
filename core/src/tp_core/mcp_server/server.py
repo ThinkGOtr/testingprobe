@@ -35,9 +35,10 @@ from tp_core.db import get_engine
 from tp_core.features.cases.schema import case_schema, summary_schema
 from tp_core.features.cases.service import requirement_for_ide, submit_drafts
 from tp_core.features.publish import service as publish
+from tp_core.integrations.agent_probe.guard import mcp as guard_mcp
 from tp_core.models import TestCase, session_scope
 from tp_core.proje import proje_icinde
-from tp_core.workflow.service import Principal, WorkflowError
+from tp_core.workflow.service import GateClosed, Principal, WorkflowError
 
 MCP_PATH = "/mcp"
 MCP_METHODS = ("GET", "POST", "DELETE")
@@ -276,14 +277,20 @@ def _check_scope(caller: Principal, name: str) -> None:
 
 def _read(args: Mapping[str, Any]) -> dict[str, Any]:
     with session_scope() as s:
-        return requirement_for_ide(s, str(args.get("requirement_key") or ""))
+        sonuc = requirement_for_ide(s, str(args.get("requirement_key") or ""))
+    # AP Guard MCP kanalı (v4.1 §5.4): gözlemde bilgi alanı, korumada uyarı.
+    return guard_mcp.get_requirement_guard(sonuc)
 
 
 def _submit(caller: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
     beklenen = args.get("onaylanan_hash")
     ozet = args.get("ozet")
+    try:
+        guard_bilgisi = guard_mcp.submit_guard(args.get("cases") or [], ozet)
+    except guard_mcp.McpTaslakReddi as exc:
+        raise GateClosed(str(exc)) from exc
     with session_scope() as s:
-        return submit_drafts(
+        sonuc = submit_drafts(
             s,
             str(args.get("requirement_key") or ""),
             args.get("cases") or [],
@@ -292,6 +299,7 @@ def _submit(caller: Principal, args: Mapping[str, Any]) -> dict[str, Any]:
             hash_zorunlu=True,
             ozet=ozet if isinstance(ozet, dict) else None,
         )
+    return {**sonuc, "guard": guard_bilgisi} if guard_bilgisi else sonuc
 
 
 def _enqueue_publish(

@@ -46,6 +46,8 @@ class AjanUrunuBaglantisi(ProjeKapsamli, Base):
         ForeignKey("requirement.id", ondelete="CASCADE"), primary_key=True
     )
     urun_kodu: Mapped[str]
+    # 0054: Home `project.ai_systems[].id` (§5.4d; `urun_kodu` geri dönüş için korunur).
+    ai_system_id: Mapped[str | None]
     baglayan: Mapped[str]
     olusturma: Mapped[datetime] = olusturma_col()
     guncelleme: Mapped[datetime] = guncelleme_col()
@@ -65,7 +67,8 @@ class AjanTestiTalebi(ProjeKapsamli, Base):
         ForeignKey("requirement.id", ondelete="CASCADE")
     )
     urun_kodu: Mapped[str]
-    talep_no: Mapped[str]
+    ai_system_id: Mapped[str | None]  # 0054
+    talep_no: Mapped[str]  # AP sözleşmesinde `ticket_id`
     durum: Mapped[str] = mapped_column(server_default="queued", default="queued")
     ozet: Mapped[str] = mapped_column(server_default="", default="")
     sonuc: Mapped[dict[str, Any]] = mapped_column(
@@ -107,4 +110,6 @@ class AsistanDenetim(ProjeKapsamli, Base):
     talep_no: Mapped[str | None]
     ai_call_id: Mapped[uuid.UUID | None]
     sure_ms: Mapped[int | None] = mapped_column(Integer)
+    # 0055: Koruma modunda paralel AP guard_check kimliği (`APG-…`; etkileşimin `check_ids`'i).
+    ap_check_id: Mapped[str | None]
     olusturma: Mapped[datetime] = olusturma_col()

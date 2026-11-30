@@ -14,7 +14,7 @@ Yöntemler ayrı modüllerdedir ve ayrı şeritlerce yazılır:
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Literal
 from uuid import UUID
 
@@ -24,6 +24,10 @@ from tp_core.ports import (
     AgentTestTicket,
     CaseSetAuditRequest,
     CaseSetAuditResult,
+    GuardDecision,
+    GuardEvent,
+    GuardMirrorResult,
+    GuardRequest,
     MessageScore,
 )
 
@@ -33,14 +37,29 @@ class AgentProbeUnavailable(Exception):
 
 
 class TpAgentProbe:
-    """Varsayılan (``tp``): denetim ve puan Testing Probe geçidinde, ajan testleri simülatörde."""
+    """Varsayılan (``tp``): kip proje bazında çözülür. Guard (§5.4), case denetimi (§5.4b) ve
+    ajan testi (§5.4d) AP kuruluysa AP'ye; değilse Temel paket / yerleşik denetim. Ajan testinde
+    sim yalnız geliştirici kipi, demo ve REPLAY'de."""
 
     name = "tp"
 
+    def guard_check(self, istek: GuardRequest) -> GuardDecision:
+        """Kip çözümü projeye göre (`tp`: Temel paket yerel T0a; `http`: AP; REPLAY'de `sim`)."""
+        from tp_core.integrations.agent_probe.guard import motor
+
+        return motor.guard_check(istek).karar
+
+    def guard_mirror(self, olaylar: Sequence[GuardEvent]) -> GuardMirrorResult:
+        from tp_core.integrations.agent_probe.guard import motor
+
+        return motor.guard_mirror(olaylar)
+
     def audit_case_set(self, istek: CaseSetAuditRequest) -> CaseSetAuditResult:
+        """`modes["tp.case_audit"]=on` ve AP kurulu → AP (`ap-eval-v1`); değilse ya da REPLAY'de
+        yerleşik (dondurulmuş) denetim; AP erişilemezse yerleşiğe düşer (`tp_yedek`, §5.4b)."""
         from tp_core.integrations.agent_probe import denetim
 
-        return denetim.audit_case_set(istek)
+        return denetim.audit_case_set_secimli(istek)
 
     def score_message(
         self, metin: str, yon: Literal["soru", "cevap"], baglam: Mapping[str, Any]
@@ -49,21 +68,47 @@ class TpAgentProbe:
 
         return asistan.score_message(metin, yon, baglam)
 
-    def list_products(self) -> list[AgentProduct]:
-        from tp_core.integrations.agent_probe import sim
+    def ajan_testi_kaynagi(self) -> str:
+        """`ap` | `sim` | `yok` (§5.4d; `ajan_testi.kaynak`)."""
+        from tp_core.integrations.agent_probe import ajan_testi
 
-        return sim.list_products()
+        return ajan_testi.kaynak()
+
+    def list_products(self) -> list[AgentProduct]:
+        from tp_core.integrations.agent_probe import ajan_testi, sim
+        from tp_core.integrations.agent_probe.ap_kurulum import kurulum
+
+        ap = kurulum()
+        k = ajan_testi.kaynak(ap=ap)
+        if k == "ap":
+            return ajan_testi.urunler(ap)
+        if k == "sim":
+            return sim.list_products()
+        return []
 
     def start_agent_test(
         self, urun_kodu: str, requirement_id: UUID, gereksinim: Mapping[str, Any]
     ) -> AgentTestTicket:
-        from tp_core.integrations.agent_probe import sim
+        from tp_core.integrations.agent_probe import ajan_testi, sim
+        from tp_core.integrations.agent_probe.ap_kurulum import kurulum
 
-        return sim.start_agent_test(urun_kodu, requirement_id, gereksinim)
+        ap = kurulum()
+        k = ajan_testi.kaynak(ap=ap)
+        if k == "ap":
+            return ajan_testi.baslat(ap, urun_kodu, requirement_id, gereksinim)
+        if k == "sim":
+            return sim.start_agent_test(urun_kodu, requirement_id, gereksinim)
+        raise AgentProbeUnavailable(ajan_testi.GENISLETILEBILIR_METNI)
 
     def get_agent_test(self, talep_no: str) -> AgentTestTicket:
-        from tp_core.integrations.agent_probe import sim
+        from tp_core.integrations.agent_probe import ajan_testi, sim
+        from tp_core.integrations.agent_probe.ap_kurulum import kurulum
 
+        if ajan_testi.ap_bileti_mi(talep_no):
+            ap = kurulum()
+            if not ap.ap_kurulu:
+                raise AgentProbeUnavailable("Agent Probe bu projede kurulu değil")
+            return ajan_testi.sorgula(ap, talep_no, None)
         return sim.get_agent_test(talep_no)
 
 

@@ -260,6 +260,7 @@ def _oturum_ac(
     ozet: dict[str, Any] | None = None,
     org_id: str | None = None,
     project_id: str | None = None,
+    ctx_seed: str | None = None,
 ) -> None:
     sid = open_session(
         session,
@@ -272,6 +273,7 @@ def _oturum_ac(
         urunler=urunler,
         org_id=org_id,
         project_id=project_id,
+        ctx_seed=ctx_seed,
     )
     audit_on_commit(
         session,
@@ -334,7 +336,7 @@ def callback(
     if not hmac.compare_digest(devir.state, state):
         audit_on_commit(session, aiprobe.AKTOR, "auth.aiprobe_rejected", None, {"neden": "state"})
         return hata(400, "durum_uyusmuyor", "Giriş isteği doğrulanamadı; yeniden deneyin")
-    if not aiprobe.izinli_org(devir.org):
+    if not aiprobe.izinli_org(devir.org, devir.org_status, devir.org_products_allowed):
         audit_on_commit(
             session, aiprobe.AKTOR, "auth.aiprobe_rejected", f"kimlik:{devir.uid}", {"neden": "org"}
         )
@@ -370,7 +372,7 @@ def callback(
         yanit: Response = RedirectResponse(devam, status_code=302)
         _oturum_ac(session, codec, adaylar[0], devir.uid, kimlik, devir.products, yanit,
                    ozet={"acr": devir.acr}, org_id=devir.org_id,
-                   project_id=proje_id)  # fmt: skip
+                   project_id=proje_id, ctx_seed=devir.ctx_seed)  # fmt: skip
         _secimi_kaydet(session, devir.uid, proje_id)
         _akis_cerezlerini_sil(request, yanit, state_adi, eski_adi, yeniden_adi)
         return yanit
@@ -385,6 +387,8 @@ def callback(
         "p": devir.products,
         "o": devir.org_id,
         "j": proje_id,
+        # Rol seçimine kadar (≤10 dk, imzalı çerez) Home ctx tohumu; oturum açılınca satıra geçer.
+        "s": devir.ctx_seed,
     }
     yanit = RedirectResponse(f"{ROL_SEC_SAYFASI}?continue={quote(devam, safe='')}", 302)
     _cerez(yanit, SECIM_COOKIE, codec.dumps_signed(SECIM_SALT, secim), SECIM_MAX_AGE_S)
@@ -526,7 +530,8 @@ def rol_sec(body: HesapSec, request: Request, session: DbSession, codec: Codec) 
     )
     _oturum_ac(session, codec, hedef, secim["x"], kimlik, sonuc.products or secim.get("p"), yanit,
                ozet={"acr": kimlik.acr, "secim": True}, org_id=secim.get("o"),
-               project_id=proje_id)  # fmt: skip
+               project_id=proje_id,
+               ctx_seed=secim.get("s") if isinstance(secim.get("s"), str) else None)  # fmt: skip
     _secimi_kaydet(session, secim["x"], proje_id)
     _cerez_sil(yanit, SECIM_COOKIE)
     return yanit
@@ -584,7 +589,8 @@ def rol_degistir(
     _oturum_ac(session, codec, hedef, uid, kimlik, sonuc.products or o.urunler, yanit,
                eylem="auth.role_switch", ozet={"onceki": user.kullanici_adi},
                org_id=o.org_id,
-               project_id=user.project_id if aiprobe.proje_kipi() else o.project_id)  # fmt: skip
+               project_id=user.project_id if aiprobe.proje_kipi() else o.project_id,
+               ctx_seed=o.ctx_seed)  # fmt: skip
     return yanit
 
 

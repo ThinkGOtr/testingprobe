@@ -37,11 +37,15 @@ from sqlalchemy.orm import Session
 
 from tp_core import db as tp_db
 from tp_core.config import get_settings
+from tp_core.db.migrasyon_koruma import YIKICI_BAYRAK
 
 PG_IMAGE = (
     "postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab"
 )
 CORE_DIR = Path(__file__).resolve().parents[2]
+# AP-ÜRÜNLEŞTİRME G10: test paketi CI'dır; TP_ORTAM=prod ile açılan uygulama/worker testleri
+# `CONFIG_SOURCE=env`'in açık CI istisnasıyla koşar (G10 testleri bunu kendisi kaldırır).
+os.environ.setdefault("TP_CONFIG_ENV_ISTISNA", "ci")
 SESSION_SECRET = "test-session-secret-" + "x" * 32
 
 
@@ -96,11 +100,20 @@ def alembic_config() -> Config:
 
 def run_alembic(url: str, hedef: str, yon: str = "upgrade") -> None:
     eski = os.environ.get("TP_DATABASE_URL")
+    eski_bayrak = os.environ.get(YIKICI_BAYRAK)
     os.environ["TP_DATABASE_URL"] = url
+    if (
+        yon == "downgrade"
+    ):  # test DB'leri geçici; denetim satırı koruması (ikinci onay) yine geçerli
+        os.environ[YIKICI_BAYRAK] = "1"
     get_settings.cache_clear()
     try:
         getattr(command, yon)(alembic_config(), hedef)
     finally:
+        if eski_bayrak is None:
+            os.environ.pop(YIKICI_BAYRAK, None)
+        else:
+            os.environ[YIKICI_BAYRAK] = eski_bayrak
         if eski is None:
             os.environ.pop("TP_DATABASE_URL", None)
         else:
@@ -282,10 +295,17 @@ def _red_tekrar_suzgeci_temiz() -> None:
 def _jira_sim_onbellegi_temiz() -> None:
     """`ayarlar.jira_sim_mi` sonucu süreç içinde önbelleklenir (olumsuz sonuç `SIM_NEGATIF_S`):
     önceki bir testin Jira'sız ortamı sonraki testin tetik varsayılanını (`acik`) etkilemesin
-    (dev birleştirmesinde test sırası değişince görüldü)."""
+    (dev birleştirmesinde test sırası değişince görüldü).
+
+    `get_jira_settings` önbelleği de temizlenir: anahtarı `(pid, surum)` ve env kipinde sürüm
+    sabittir ("env"); önceki testin varsayılan (sim) Jira ayarı, sonraki testin `JIRA_BASE_URL`
+    monkeypatch'ini örtüyordu (kod-tur3 QA Y3-Ö1: `test_ap_cagrisi`/`test_denetim` →
+    `test_core_api_ucu_senkron_dis_cagri_yapmaz`)."""
     from tp_core.features.otomasyon.ayarlar import sim_onbellegini_temizle
+    from tp_core.integrations.jira import get_jira_settings
 
     sim_onbellegini_temizle()
+    get_jira_settings.cache_clear()
 
 
 # ------------------------------------------------- çok proje (TP-COK-PROJE-PLANI §2.4, §7 Ş0)

@@ -107,7 +107,7 @@ def sohbet_ozeti(s: AsistanSohbet) -> dict[str, Any]:
 # Saklanan cevabın istemciye gitmeyen iç alanları (specs/013 §5.2: girdi sinyali kimlikleri DB'de
 # ve güvenlik olayında kalır; istemciye dönseler dedektörün neyi yakaladığı deneme yanılmayla
 # öğrenilirdi).
-CEVAP_IC_ALANLARI = frozenset({"sinyaller"})
+CEVAP_IC_ALANLARI = frozenset({"sinyaller", "_ap"})  # `_ap`: etkileşim izi (Ö10)
 
 
 def _istemci_cevabi(cevap: Any) -> Any:
@@ -248,7 +248,12 @@ def durum(session: DbSession, user: AsistanKullanicisi) -> dict[str, Any]:
 def sohbetler(session: DbSession, user: AsistanKullanicisi) -> list[dict[str, Any]]:
     satirlar = (
         session.query(AsistanSohbet)
-        .filter(AsistanSohbet.kullanici_id == user.id, AsistanSohbet.silindi.is_(False))
+        .filter(
+            AsistanSohbet.kullanici_id == user.id,
+            AsistanSohbet.silindi.is_(False),
+            # AP çağrısı sohbetleri (gizli sistem sahibi, §5.4a) hiçbir listede görünmez.
+            AsistanSohbet.gizli.is_(False),
+        )
         .order_by(AsistanSohbet.guncelleme.desc(), AsistanSohbet.olusturma.desc())
         .limit(SOHBET_LISTE_AZAMI)
         .all()
@@ -306,6 +311,10 @@ def sohbet_sil(sohbet_id: uuid.UUID, session: DbSession, user: AsistanKullanicis
         ilk = False
     s.silindi = True
     s.silinme = datetime.now(UTC)
+    # §11.2-12: AP'ye gönderilmiş etkileşimlerin içeriği AP'den de silinir (outbox referansı).
+    from tp_core.features.assistant import etkilesim
+
+    etkilesim.silme_yaz(session.connection(), sohbet_id=s.id)
     return Response(status_code=204)
 
 
@@ -661,7 +670,28 @@ def soru_gonder(
 
 @router.get("/assistant/messages/{mesaj_id}")
 def mesaj(mesaj_id: uuid.UUID, session: DbSession, user: AsistanKullanicisi) -> dict[str, Any]:
-    return mesaj_ozeti(_mesaj(session, mesaj_id, user))
+    m = _mesaj(session, mesaj_id, user)
+    out = mesaj_ozeti(m)
+    # AP skoru senkron çekilmez (kod-tur1 Ö11): önbellek döner, yenileme arka planda.
+    out["etkilesim_skoru"] = _etkilesim_skoru(m, ag=True, arka_plan=True)
+    return out
+
+
+def _etkilesim_skoru(
+    m: AsistanMesaj, *, ag: bool, arka_plan: bool = False
+) -> dict[str, Any] | None:
+    """ "Etkileşim skoru NN/100 · Agent Probe" (Kontrol ayrıntısı; §4A.5-4, §11.2-2): AP'nin
+    kanonik skoru aynen; AP yoksa/ulaşılamazsa None. Skor hatası mesajı düşürmez."""
+    if m.rol != "assistant" or m.durum != "done":
+        return None
+    from tp_core.features.assistant import etkilesim
+
+    try:
+        skor = etkilesim.etkilesim_skoru(m.id, ag=ag, arka_plan=arka_plan)
+    except Exception as exc:
+        log.info("etkileşim skoru gösterilemedi (%s)", type(exc).__name__)
+        return None
+    return etkilesim.skorlama_zaman_asimi(skor, m.tamamlanma or m.olusturma)
 
 
 def _iptal_et(session: Session, m: AsistanMesaj, user: Principal) -> None:

@@ -47,6 +47,23 @@ HOME_RUN_URL_ENV = "AIPROBE_HOME_RUN_URL"
 SIR_PROJESI_ENV = "SECRETS_PROJECT"
 LKG_ENV = "TP_CONFIG_LKG_PATH"
 ZAMAN_ASIMI_S = 5.0
+# G5 (AP-ÜRÜNLEŞTİRME §8.0.4): `.env` sırlarının çözümü Home sır aracısından. `on` (varsayılan):
+# aracı; uç yoksa / Home ulaşılamazsa G9'a kadar doğrudan Secret Manager'a geri dönüş. `only`: geri
+# dönüş yok. `off`: doğrudan Secret Manager (bugünkü yol).
+SIR_ARACISI_ENV = "TP_SECRET_BROKER"
+SIR_ARACISI_AMACI = "tp-boot-env"
+# G10: dağıtım kademesi (`TP_ORTAM`, mevcut; `DEPLOYMENT_TIER` yalnız TP_ORTAM yoksa) ve
+# `CONFIG_SOURCE=env` için açık istisna (CI, REPLAY provası, eval).
+KADEME_ENV = "TP_ORTAM"
+KADEME_YEDEK_ENV = "DEPLOYMENT_TIER"
+ENV_ISTISNA_ENV = "TP_CONFIG_ENV_ISTISNA"
+ENV_ISTISNALARI = frozenset({"ci", "replay", "eval"})
+# L1: Home'a ulaşılamazken LKG ile en çok bu kadar çalışılır; sonra "AI Probe bekleniyor" kipi.
+LKG_UST_SINIR_ENV = "TP_LKG_MAX_S"
+VARSAYILAN_LKG_UST_SINIR_S = 24 * 3600.0
+# Açılış betiğinin (LKG 24 saatten eski) çalışan süreçlere bıraktığı bakım işareti.
+BAKIM_ENV = "TP_BAKIM_KIPI"
+BAKIM_HOME_BEKLENIYOR = "home_bekleniyor"
 
 # Home'un hiçbir koşulda yazamayacağı anahtarlar (Deployment sınıfı ve güvenlik bayrakları).
 KORUNAN: frozenset[str] = frozenset(
@@ -57,6 +74,11 @@ KORUNAN: frozenset[str] = frozenset(
         URL_ENV,
         SIR_PROJESI_ENV,
         LKG_ENV,
+        SIR_ARACISI_ENV,
+        KADEME_YEDEK_ENV,
+        ENV_ISTISNA_ENV,
+        LKG_UST_SINIR_ENV,
+        BAKIM_ENV,
         "TP_BAGLANTI_TOKENI",
         "TP_CONFIG_YENILEME_S",
         "TP_DATABASE_URL",
@@ -140,6 +162,41 @@ def kaynak(env: Mapping[str, str] | None = None) -> str:
     """`home` yalnız açıkça istenirse; diğer her değer (boş dahil) `env`."""
     e = os.environ if env is None else env
     return "home" if (e.get(KAYNAK_ENV) or "").strip().lower() == "home" else "env"
+
+
+def kademe(env: Mapping[str, str] | None = None) -> str:
+    """Dağıtım kademesi (`TP_ORTAM`; yoksa `DEPLOYMENT_TIER`; o da yoksa `dev`), küçük harf."""
+    e = os.environ if env is None else env
+    return ((e.get(KADEME_ENV) or "").strip() or (e.get(KADEME_YEDEK_ENV) or "").strip()
+            or "dev").lower()  # fmt: skip
+
+
+def env_kipi_reddi(env: Mapping[str, str] | None = None) -> str | None:
+    """G10: `CONFIG_SOURCE=env` yalnız geliştirici kipinde. Kademe `prod` iken env kipi, açık
+    istisna (`TP_CONFIG_ENV_ISTISNA=ci|replay|eval`) yoksa reddedilir: ret iletisi; aksi `None`."""
+    e = os.environ if env is None else env
+    if kaynak(e) == "home" or kademe(e) != "prod":
+        return None
+    istisna = (e.get(ENV_ISTISNA_ENV) or "").strip().lower()
+    if istisna in ENV_ISTISNALARI:
+        return None
+    return (
+        "CONFIG_SOURCE=env üretimde (TP_ORTAM=prod) kullanılamaz: Testing Probe config'i "
+        "AI Probe'dan "
+        "alır (CONFIG_SOURCE=home). Yalnız CI / REPLAY provası / eval için "
+        "TP_CONFIG_ENV_ISTISNA=ci|replay|eval açık istisnadır."
+    )
+
+
+def lkg_ust_sinir_s(env: Mapping[str, str] | None = None) -> float:
+    """L1: LKG ile çalışmanın üst sınırı (sn; varsayılan 24 saat, en az 60 sn)."""
+    e = os.environ if env is None else env
+    try:
+        return max(
+            60.0, float((e.get(LKG_UST_SINIR_ENV) or "").strip() or VARSAYILAN_LKG_UST_SINIR_S)
+        )
+    except ValueError:
+        return VARSAYILAN_LKG_UST_SINIR_S
 
 
 def korunan_mi(anahtar: str) -> bool:
@@ -373,6 +430,158 @@ class SecretManagerCozucu:
             raise SozlesmeHatasi("Secret Manager yanıtı") from exc
 
 
+# ------------------------------------------------------------------ Home sır aracısı (G5)
+
+
+class AraciReddi(Reddedildi):
+    """Home sır aracısı erişimi KARARLA reddetti (`403 not_consumer | consent_missing |
+    connection_not_allowed | …`, `404 secret_not_in_scope`). Fail-closed: doğrudan Secret
+    Manager'a düşülmez."""
+
+    def __init__(self, durum: int, kod: str) -> None:
+        super().__init__(durum, kod or "aracı reddi")
+        self.kod = kod
+
+
+class AraciYok(Exception):
+    """Aracı ucu bu Home'da yok (404 `error` alanı olmadan / 405): geri dönüş adayı."""
+
+
+def _hata_kodu(r: HttpYanit) -> str | None:
+    """JSON gövdedeki `error` (Home `ApiError`); yoksa `None`."""
+    try:
+        v = r.json()
+    except SozlesmeHatasi:
+        return None
+    kod = v.get("error") if isinstance(v, Mapping) else None
+    return str(kod) if isinstance(kod, str) and kod else None
+
+
+class SirAracisiCozucu:
+    """`POST {home}/v1/secrets/access {project, ref, purpose}` → değer (CONTRACT v1.8).
+
+    Kimlik: config uçlarıyla aynı (VM SA'sının ID token'ı, audience `AIPROBE_HOME_RUN_URL`).
+    Karar:
+    - 200 → `value`.
+    - 403 (her `error` kodu: `not_consumer`, `consent_missing`, `connection_not_allowed`,
+      `product_disabled` …) ve `404 secret_not_in_scope` → `AraciReddi` (fail-closed; geri dönüş
+      YOK, çağıran `cozulemeyen` listesine yazar).
+    - Uç yok (404 `error`'suz, 405) ya da ağ/5xx/408/429 → `kip=on` ise `yedek` (doğrudan Secret
+      Manager, G9'a kadar) + log; `kip=only` ise `Ulasilamaz`.
+    - Diğer 4xx (400, 401, `error`'lu 404) → `Reddedildi` (geri dönüş yok; yapılandırma hatası
+      sessizce doğrudan okumayla örtülmez).
+    Değer hiçbir koşulda loglanmaz; log yalnız referansın son kısmını ve durum kodunu yazar."""
+
+    def __init__(
+        self,
+        base_url: str,
+        proje: str,
+        id_token: Callable[[str], str],
+        *,
+        audience: str | None = None,
+        http: Http = urllib_http,
+        yedek: Callable[[str], str] | None = None,
+        kip: str = "on",
+        sir_projesi: str | None = None,
+        amac: str = SIR_ARACISI_AMACI,
+        zaman_asimi: float = ZAMAN_ASIMI_S,
+    ) -> None:
+        if not base_url or not proje:
+            raise ValueError("Home adresi ve proje gerekli")
+        self.base_url = base_url.rstrip("/")
+        self.proje = proje
+        self.audience = (audience or self.base_url).rstrip("/")
+        self._id_token = id_token
+        self._http = http
+        self._yedek = yedek if kip != "only" else None
+        self.kip = kip
+        self._sir_projesi = sir_projesi
+        self._amac = amac
+        self._zaman_asimi = zaman_asimi
+        # Geri dönüşle çözülen sır adları (rapor: G9 öncesi hangi sırlar hâlâ doğrudan okunuyor).
+        self.geri_donus: list[str] = []
+        self.reddedilen: list[str] = []
+
+    def _geri_don(self, ref: str, neden: str) -> str:
+        kisa = ref.rsplit("/secrets/", 1)[-1][:80]
+        if self._yedek is None:
+            log.error("sır aracısı kullanılamadı (%s) ve geri dönüş kapalı: %s", neden, kisa)
+            raise Ulasilamaz(f"sır aracısı: {neden}")
+        log.warning("sır aracısı kullanılamadı (%s): doğrudan Secret Manager (G9'a kadar): %s",
+                    neden, kisa)  # fmt: skip
+        deger = self._yedek(ref)
+        self.geri_donus.append(kisa)
+        return deger
+
+    def __call__(self, ref: str) -> str:
+        if not sir_ref_gecerli(ref, self._sir_projesi):
+            raise Reddedildi(400, "sır referansı kabul edilmedi")
+        try:
+            token = self._id_token(self.audience)
+            r = self._http(
+                "POST",
+                f"{self.base_url}/v1/secrets/access",
+                {
+                    "Authorization": f"Bearer {token}",
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                },
+                json.dumps({"project": self.proje, "ref": ref, "purpose": self._amac}).encode(),
+                self._zaman_asimi,
+            )
+        except Ulasilamaz:
+            return self._geri_don(ref, "Home erişilemedi")
+        if r.durum == 200:
+            try:
+                v = r.json()
+                deger = v["value"]
+            except (KeyError, TypeError, SozlesmeHatasi) as exc:
+                raise SozlesmeHatasi("sır aracısı yanıtı") from exc
+            if not isinstance(deger, str):
+                raise SozlesmeHatasi("sır aracısı yanıtı: value metin değil")
+            return deger
+        kod = _hata_kodu(r)
+        if r.durum == 403 or (r.durum == 404 and kod == "secret_not_in_scope"):
+            self.reddedilen.append(ref.rsplit("/secrets/", 1)[-1][:80])
+            log.error("sır aracısı erişimi reddetti (%s %s): değer yazılmayacak, doğrudan okumaya "
+                      "düşülmez", r.durum, kod or "kod yok")  # fmt: skip
+            raise AraciReddi(r.durum, kod or "")
+        if (r.durum == 404 and kod is None) or r.durum == 405:
+            return self._geri_don(ref, f"uç yok ({r.durum})")
+        if r.durum >= 500 or r.durum in GECICI:
+            return self._geri_don(ref, f"Home {r.durum}")
+        raise Reddedildi(r.durum, f"sır aracısı {kod or ''}".strip())
+
+
+def sir_aracisi_kipi(env: Mapping[str, str] | None = None) -> str:
+    """`TP_SECRET_BROKER`: `on` (varsayılan) | `off` | `only`; bilinmeyen değer → `on`."""
+    e = os.environ if env is None else env
+    v = (e.get(SIR_ARACISI_ENV) or "").strip().lower()
+    return v if v in ("on", "off", "only") else "on"
+
+
+def sir_cozucu_kur(
+    env: Mapping[str, str],
+    proje: str,
+    id_token: Callable[[str], str],
+    erisim_tokeni: Callable[[], str],
+    *,
+    http: Http = urllib_http,
+    amac: str = SIR_ARACISI_AMACI,
+) -> Callable[[str], str]:
+    """Bayrağa göre sır çözücü: aracı (geri dönüşlü ya da geri dönüşsüz) ya da Secret Manager."""
+    sir_projesi = ayar(env, SIR_PROJESI_ENV) or None
+    dogrudan = SecretManagerCozucu(erisim_tokeni, http, sir_projesi)
+    kip = sir_aracisi_kipi(env)
+    url, audience = home_adresi(env)
+    if kip == "off" or not url or not proje:
+        return dogrudan
+    return SirAracisiCozucu(
+        url, proje, id_token, audience=audience, http=http, yedek=dogrudan, kip=kip,
+        sir_projesi=sir_projesi, amac=amac,
+    )  # fmt: skip
+
+
 # ------------------------------------------------------------------ etkin config
 
 
@@ -456,6 +665,25 @@ class EtkinConfig:
         o = self.ham.get("environment")
         return o if isinstance(o, Mapping) else {}
 
+    @property
+    def installs(self) -> Mapping[str, Any]:
+        """L4 (§8.0.3): projedeki ürün kurulumları, salt okunur (`installs.{tp,ap}`). Env
+        görünümüne girmez; eski Home yanıtında alan yok → `{}`."""
+        v = self.ham.get("installs")
+        return v if isinstance(v, Mapping) else {}
+
+    @property
+    def home_links(self) -> Mapping[str, str]:
+        """Derin bağlantılar ("AI Probe'da düzenle →", CONTRACT v1.8); yalnız http(s) adresler."""
+        v = self.ham.get("home_links")
+        if not isinstance(v, Mapping):
+            return {}
+        return {
+            str(k): str(u)
+            for k, u in v.items()
+            if isinstance(u, str) and u.startswith(("https://", "http://"))
+        }
+
     def baglanti(self, tur: str) -> Mapping[str, Any]:
         b = (self.ham.get("connections") or {}).get(tur)
         return b if isinstance(b, Mapping) else {}
@@ -524,19 +752,26 @@ LKG_SURUM = 1
 
 
 def lkg_oku(yol: str | None) -> EtkinConfig | None:
+    return lkg_oku_zamanli(yol)[0]
+
+
+def lkg_oku_zamanli(yol: str | None) -> tuple[EtkinConfig | None, float | None]:
+    """LKG ve Home'dan son doğrulandığı an (`alindi`, epoch sn; yoksa `None` = yaşı bilinmiyor)."""
     if not yol:
-        return None
+        return None, None
     try:
         with open(yol, encoding="utf-8") as f:
             v = json.load(f)
         if v.get("surum") != LKG_SURUM:
-            return None
-        return EtkinConfig.coz(v["yanit"], v.get("etag"))
+            return None, None
+        alindi = v.get("alindi")
+        zaman = float(alindi) if isinstance(alindi, (int, float)) else None
+        return EtkinConfig.coz(v["yanit"], v.get("etag")), zaman
     except FileNotFoundError:
-        return None
+        return None, None
     except (OSError, ValueError, KeyError, TypeError, AttributeError, SozlesmeHatasi):
         log.warning("home config LKG okunamadı (bozuk ya da eski biçim); yok sayılıyor")
-        return None
+        return None, None
 
 
 def atomik_yaz(yol: str, metin: str, kip: int = 0o600) -> None:
@@ -588,6 +823,18 @@ class YuklemeSonucu:
     # `reddedildi`de: geri çekilen son config (bellekteki ya da LKG) — çalışan süreç bunun
     # anahtarlarını env görünümünden kaldırır. Yalnız ad kümesi için kullanılır.
     geri_cekilen: EtkinConfig | None = None
+    # Config'in Home'dan son doğrulandığı an (epoch sn; 200 ya da 304). `lkg` kaynağında LKG
+    # dosyasının `alindi`'si; bilinmiyorsa `None`. L1 24 saat sınırı buna bakar.
+    dogrulandi: float | None = None
+
+    def lkg_yasi(self, simdi: float | None = None) -> float | None:
+        """`lkg` kaynağında config'in yaşı (sn); diğer kaynaklarda `None`. Yaşı bilinmeyen LKG
+        (eski biçim, `alindi` yok) sınırsız eski sayılır (fail-closed)."""
+        if self.kaynak != "lkg":
+            return None
+        if self.dogrulandi is None:
+            return float("inf")
+        return max(0.0, (time.time() if simdi is None else simdi) - self.dogrulandi)
 
 
 class Yukleyici:
@@ -597,13 +844,31 @@ class Yukleyici:
     geri alınmış bir projenin değerleri/sırları bir sonraki ağ kesintisinde geri gelmesin).
     Ağ hatası / 5xx / diğer 4xx → LKG (varsa)."""
 
-    def __init__(self, istemci: HomeConfigIstemcisi, lkg_yolu: str | None) -> None:
+    # 304'te LKG'nin `alindi`'si en çok bu aralıkla tazelenir (her turda disk yazımı olmasın).
+    LKG_TAZELEME_S = 3600.0
+
+    def __init__(
+        self,
+        istemci: HomeConfigIstemcisi,
+        lkg_yolu: str | None,
+        saat: Callable[[], float] = time.time,
+    ) -> None:
         self.istemci = istemci
         self.lkg_yolu = lkg_yolu
         self.son: EtkinConfig | None = None
+        self._saat = saat
+        # Config'in Home'dan son doğrulandığı an (LKG'den açılışta dosyanın `alindi`'si).
+        self.dogrulandi: float | None = None
+        self._lkg_yazildi: float | None = None
 
     def yukle(self) -> YuklemeSonucu:
-        onceki = self.son or lkg_oku(self.lkg_yolu)
+        if self.son is not None:
+            onceki: EtkinConfig | None = self.son
+        else:
+            onceki, zaman = lkg_oku_zamanli(self.lkg_yolu)
+            if onceki is not None and self.dogrulandi is None:
+                self.dogrulandi = zaman
+                self._lkg_yazildi = zaman
         try:
             yeni = self.istemci.cek(onceki.etag if onceki else None)
         except (Ulasilamaz, Reddedildi, SozlesmeHatasi) as exc:
@@ -616,17 +881,24 @@ class Yukleyici:
             log.warning("aiprobe-home config alınamadı (%s)", hata)
             if onceki is not None:
                 self.son = onceki
-                return YuklemeSonucu(onceki, "lkg", hata=hata)
+                return YuklemeSonucu(onceki, "lkg", hata=hata, dogrulandi=self.dogrulandi)
             return YuklemeSonucu(None, "env", hata=hata)
+        simdi = self._saat()
         if yeni is None:  # 304
             if onceki is None:  # olmamalı: ETag göndermedik
                 return YuklemeSonucu(None, "env", hata="304 ama önbellek yok")
             self.son = onceki
-            return YuklemeSonucu(onceki, "home")
+            self.dogrulandi = simdi
+            if self._lkg_yazildi is None or simdi - self._lkg_yazildi >= self.LKG_TAZELEME_S:
+                lkg_yaz(self.lkg_yolu, onceki, lambda: simdi)
+                self._lkg_yazildi = simdi
+            return YuklemeSonucu(onceki, "home", dogrulandi=simdi)
         degisti = onceki is None or dict(onceki.ham) != dict(yeni.ham)
         self.son = yeni
-        lkg_yaz(self.lkg_yolu, yeni)
-        return YuklemeSonucu(yeni, "home", degisti=degisti)
+        self.dogrulandi = simdi
+        lkg_yaz(self.lkg_yolu, yeni, lambda: simdi)
+        self._lkg_yazildi = simdi
+        return YuklemeSonucu(yeni, "home", degisti=degisti, dogrulandi=simdi)
 
 
 # ------------------------------------------------------------------ env görünümü

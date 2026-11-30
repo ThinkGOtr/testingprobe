@@ -143,6 +143,10 @@ class Settings(BaseSettings):
 
     # --- Oturum ve kimlik
     session_secret: SecretStr | None = Field(default=None, validation_alias="TP_SESSION_SECRET")
+    # AP'ye giden etkileşim aktörü takma adının anahtarı (veri-KVKK Y-Ö5): oturum sırrından ayrı
+    # ve DÖNDÜRÜLMEZ (döndürme kişi ↔ kayıt eşleşmesini bozar). Yoksa geriye uyumlu olarak oturum
+    # sırrı kullanılır; ikisi de varsa kişi çözümleme ucu iki takma adı da döndürür.
+    ap_actor_key: SecretStr | None = Field(default=None, validation_alias="TP_AP_ACTOR_KEY")
     session_max_age_s: int = Field(default=12 * 3600, validation_alias="TP_SESSION_MAX_AGE_S")
     # Yerel demo http üzerinden çalışır; TLS arkasında True yapılır.
     session_cookie_secure: bool = Field(default=False, validation_alias="TP_SESSION_COOKIE_SECURE")
@@ -163,6 +167,12 @@ class Settings(BaseSettings):
     # /admin/kimlik-bagi'yi çağırabilecek tek servis hesabı (aiprobe-home) ve beklenen `aud`.
     aiprobe_home_sa: str = Field(default="", validation_alias="AIPROBE_HOME_SA")
     aiprobe_tp_audience: str = Field(default="", validation_alias="AIPROBE_TP_AUDIENCE")
+    # CONTRACT v1.7: TP'ye gelen ürünler arası çağrılar (AP → `/api/ap/v1/agents/assistant/jobs`)
+    # için kabul edilen AP servis hesabı (Home SA `AIPROBE_HOME_SA` ile birlikte SA listesi).
+    aiprobe_ap_sa: str = Field(default="", validation_alias="AIPROBE_AP_SA")
+    # CONTRACT v1.7 org kaydı kapısı: `env` (geçiş: env listesi VE varsa org kaydı) | `record`
+    # (yalnız org kaydı: kaydı/alanı olmayan reddedilir).
+    aiprobe_org_gate: str = Field(default="env", validation_alias="AIPROBE_ORG_GATE")
     aiprobe_session_check_s: int = Field(default=60, validation_alias="AIPROBE_SESSION_CHECK_S")
     aiprobe_idle_s: int = Field(default=30 * 60, validation_alias="AIPROBE_IDLE_S")
     aiprobe_absolute_s: int = Field(default=8 * 3600, validation_alias="AIPROBE_ABSOLUTE_S")
@@ -279,7 +289,8 @@ class _OrtamAyari(BaseSettings):
 
 
 def baslangic_denetimi(ayar: Settings | None = None) -> None:
-    """core-api ve core-worker açılışında koşar: üretimde demo kipi açık olamaz."""
+    """core-api ve core-worker açılışında koşar: üretimde demo kipi açık olamaz; üretimde
+    `CONFIG_SOURCE=env` (açık istisna yoksa) olamaz (AP-ÜRÜNLEŞTİRME G10)."""
     bayrak: Settings | _OrtamAyari
     if ayar is not None:
         bayrak = ayar
@@ -294,6 +305,11 @@ def baslangic_denetimi(ayar: Settings | None = None) -> None:
             "sıfırlama) üretim ortamında çalıştırılmaz. TP_DEMO_MODE=0 yapın ya da TP_ORTAM'ı "
             "düzeltin."
         )
+    from tp_core.home_config import yukleyici as home_yukleyici
+
+    ret = home_yukleyici.env_kipi_reddi()
+    if ret is not None:
+        raise RuntimeError(ret)
 
 
 class _AyarOnbellegi:

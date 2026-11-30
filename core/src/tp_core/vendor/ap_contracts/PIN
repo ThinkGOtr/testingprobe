@@ -1,0 +1,7 @@
+# ap-contracts (Şerit C) — vendor sabitlemesi. Elle DÜZENLEMEYİN; güncelleme:
+#   scripts/ap_contracts_vendor.sh <aiprobe-platform yolu> <git sha>
+kaynak: ThinkGOtr/aiprobe-platform
+dal: fix/apu-k1-s
+sha: d4528b85014f1c9282a378e5a4bd0d30b1cfebe9
+paket: packages/ap-contracts-py/ap_contracts (1.2.0)
+sozlesmeler: contracts/ (fikstürler hariç; SHA256SUMS ile doğrulanır; tests/unit/integrations/ap_guard/test_ap_contracts_vendor.py)

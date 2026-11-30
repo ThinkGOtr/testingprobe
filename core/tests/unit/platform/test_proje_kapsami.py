@@ -44,6 +44,16 @@ SERITLER = (1, 2, 3, 4, 5)
 # §1.1 A — planlanan kapsamlı tablolar (mixin uygulanınca `kapsamli_tablolar()` ile birleşir).
 PLAN_KAPSAMLI: frozenset[str] = frozenset(
     [
+        # AP entegrasyonu (0053/0054; AP-URUNLESTIRME v4.1 §5.4, §5.4a, §5.4d)
+        "ai_sistemi_eslemesi",
+        "ap_asistan_isi",
+        "guard_bulgu",
+        "guard_feed_imlec",
+        "guard_gonderildi",
+        "guard_icerik",
+        "guard_istisna",
+        "guard_karar",
+        "guard_outbox",
         "requirement",
         "requirement_review",
         "requirement_review_ek",
@@ -115,6 +125,9 @@ TUM_PROJELER_IZINLI_FONKSIYON: frozenset[tuple[str, str]] = frozenset(
     [
         # Kişi geneli token iptali: iptal kişiye özgüdür, projeye değil.
         ("tp_core/auth/aiprobe.py", "eski_oturumlari_iptal_et"),
+        # Downgrade koruması: append-only denetim tablosunun KURULUM GENELİ doluluğu (göç
+        # tüm projelerin satırlarını düşürür; proje süzgeci yanlış "boş" derdi).
+        ("tp_core/db/migrasyon_koruma.py", "denetim_bos_olmali"),
     ]
 )
 JOB_IZINLI = ("tp_core/workflow/jobs.py", "tp_core/worker/")
