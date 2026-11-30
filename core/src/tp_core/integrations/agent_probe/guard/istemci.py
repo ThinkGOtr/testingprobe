@@ -11,7 +11,14 @@
     yeniler, o çağrı için `tp` kipine düşer, denetim olayı yazmaz.
   - `ApErisilemez`: zaman aşımı, bağlantı, `5xx`, `429` → fail-mode matrisi (gözlemde iş sürer,
     korumada fail-defer). Kota kaynaklı `degraded` yanıt erişilemezlik sayılmaz.
-- Devre kesici (proje başına): art arda 3 erişim hatası → 60 sn çağrı yapılmaz (`ApErisilemez`).
+- `ApKaliciIstekHatasi` (`ApYapilandirmaHatasi` alt sınıfı): `400/409/413/422`, `403 cross_project`
+  — isteğin kendisi kalıcı olarak reddedildi; outbox bu satırları `rejected` yazar (kuyruk
+  tıkanmaz). `ApUcYok`: `404` — uç bu AP sürümünde yok; outbox o türü bekletir, diğerlerini sürer.
+- Zaman aşımı kanal bütçesinden türer: istekte `budget_ms` varsa istemci `budget_ms + AG_PAYI_S`
+  bekler (toplu girdi 15 sn → 17 sn; asistan 1,2 sn → 1,5 sn). AP bütçe aşımında `200 + degraded` döner.
+- Devre kesici (proje başına) yalnız GERÇEK erişilemezlikte sayar: bağlantı hatası/bağlantı zaman
+  aşımı, servis kimliği alınamaması, `5xx`. İstemci tarafı okuma zaman aşımı ve `429` sayılmaz
+  (AP ayakta ama yavaş/meşgul). Art arda 3 sayım → 60 sn çağrı yapılmaz (`ApErisilemez`).
 """
 
 from __future__ import annotations
@@ -33,6 +40,7 @@ from tp_core.vendor.ap_contracts import guard as wire
 log = logging.getLogger(__name__)
 
 ZAMAN_ASIMI_S: Final = 5.0
+AG_PAYI_S: Final = 2.0  # budget_ms üstüne ağ/serileştirme payı
 DEVRE_ESIGI: Final = 3
 DEVRE_SURESI_S: Final = 60.0
 YARIS_KODLARI: Final = frozenset({"consent_missing", "not_installed"})
@@ -47,6 +55,25 @@ class ApHatasi(Exception):
 
 class ApYapilandirmaHatasi(ApHatasi):
     """401 / 403 cross_org / eksik org ya da adres."""
+
+
+class ApKaliciIstekHatasi(ApYapilandirmaHatasi):
+    """400/409/413/422 ya da 403 cross_project: istek kalıcı olarak reddedildi (yeniden denenmez)."""
+
+
+class ApUcYok(ApYapilandirmaHatasi):
+    """404: uç bu AP sürümünde yok (ör. ap-eval-v1 1.1 öncesi `delete-content`)."""
+
+
+KALICI_DURUMLAR: Final = frozenset({400, 409, 413, 422})
+
+
+def zaman_asimi(budget_ms: int | None, varsayilan: float = ZAMAN_ASIMI_S) -> float:
+    """Kanal bütçesiyle uyumlu istemci zaman aşımı (`budget_ms + AG_PAYI_S`)."""
+    if budget_ms and budget_ms > 0:
+        b = budget_ms / 1000.0
+        return b + min(AG_PAYI_S, max(0.3, b * 0.25))
+    return varsayilan
 
 
 class ApYarisi(ApHatasi):
@@ -171,23 +198,29 @@ class HttpAgentProbe:
                 params=params,
                 timeout=zaman_asimi_s or ZAMAN_ASIMI_S,
             )
+        except (httpx.ReadTimeout, httpx.WriteTimeout, httpx.PoolTimeout) as exc:
+            # AP'ye ulaşıldı ama bütçe içinde yanıt gelmedi: erişilemez gibi işlenir, devre SAYMAZ.
+            raise ApErisilemez(type(exc).__name__, kod="timeout") from exc
         except httpx.HTTPError as exc:
             self._hata(ap.pid)
             raise ApErisilemez(type(exc).__name__, kod="network") from exc
+        durum = yanit.status_code
         kod = _hata_kodu(yanit)
-        if yanit.status_code == 401 or (yanit.status_code == 403 and kod == "cross_org"):
-            raise ApYapilandirmaHatasi(
-                f"AP {yanit.status_code} {kod}", durum=yanit.status_code, kod=kod
-            )
-        if yanit.status_code == 403 and kod in YARIS_KODLARI:
+        if durum == 401 or (durum == 403 and kod in ("cross_org", "invalid_caller")):
+            raise ApYapilandirmaHatasi(f"AP {durum} {kod}", durum=durum, kod=kod)
+        if durum == 403 and kod in YARIS_KODLARI:
             raise ApYarisi(f"AP 403 {kod}", durum=403, kod=kod)
-        if yanit.status_code == 429 or yanit.status_code >= 500:
+        if durum == 429:
+            raise ApErisilemez("AP 429", durum=durum, kod=kod)  # meşgul: devre saymaz
+        if durum >= 500:
             self._hata(ap.pid)
-            raise ApErisilemez(f"AP {yanit.status_code}", durum=yanit.status_code, kod=kod)
-        if yanit.status_code >= 400:
-            raise ApYapilandirmaHatasi(
-                f"AP {yanit.status_code} {kod}", durum=yanit.status_code, kod=kod
-            )
+            raise ApErisilemez(f"AP {durum}", durum=durum, kod=kod)
+        if durum in KALICI_DURUMLAR or (durum == 403 and kod == "cross_project"):
+            raise ApKaliciIstekHatasi(f"AP {durum} {kod}", durum=durum, kod=kod)
+        if durum == 404:
+            raise ApUcYok(f"AP 404 {kod}", durum=durum, kod=kod)
+        if durum >= 400:
+            raise ApYapilandirmaHatasi(f"AP {durum} {kod}", durum=durum, kod=kod)
         self._basari(ap.pid)
         if yanit.status_code == 204 or not yanit.content:
             return None
@@ -202,7 +235,11 @@ class HttpAgentProbe:
         self, ap: ApKurulum, istek: wire.GuardCheckRequest, *, zaman_asimi_s: float | None = None
     ) -> wire.GuardCheckResponse:
         ham = self._istek(
-            ap, "POST", "/v1/guard/check", govde=_tel(istek), zaman_asimi_s=zaman_asimi_s
+            ap,
+            "POST",
+            "/v1/guard/check",
+            govde=_tel(istek),
+            zaman_asimi_s=zaman_asimi_s or zaman_asimi(istek.budget_ms),
         )
         try:
             return wire.GuardCheckResponse.model_validate(ham)
