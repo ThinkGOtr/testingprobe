@@ -445,7 +445,7 @@ class CaseAuditRequest(WireModel):
     requirement_block: str = Field(max_length=262144)
     case_set: CaseSet
     review_result: dict[str, Any] | None = None
-    policies: list[Annotated[str, StringConstraints(max_length=128)]] | None = Field(default=None, max_length=64)
+    policies: list[Annotated[str, StringConstraints(max_length=2000)]] | None = Field(default=None, max_length=64)  # 1.2: TP politikaları tam cümle
     test_data_block: str | None = Field(default=None, max_length=262144)
     allowed_hosts: list[Annotated[str, StringConstraints(max_length=255)]] | None = Field(default=None, max_length=64)
     dims: list[CheckCode] | None = Field(default=None, max_length=64)

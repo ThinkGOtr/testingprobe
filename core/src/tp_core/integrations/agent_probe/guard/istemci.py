@@ -43,6 +43,7 @@ from tp_core.vendor.ap_contracts import guard as wire
 log = logging.getLogger(__name__)
 
 ZAMAN_ASIMI_S: Final = 5.0
+CASE_AUDIT_ZAMAN_ASIMI_S: Final = 600.0  # AP-S: Opus + effort high denetimi uzun sürer
 AG_PAYI_S: Final = 2.0  # budget_ms üstüne ağ/serileştirme payı
 DEVRE_ESIGI: Final = 3
 DEVRE_SURESI_S: Final = 60.0
@@ -349,7 +350,11 @@ class HttpAgentProbe:
         return _dogrula(ev.AgentTestTicket, ham)
 
     def case_audit(
-        self, ap: ApKurulum, istek: ev.CaseAuditRequest, *, zaman_asimi_s: float = 120.0
+        self,
+        ap: ApKurulum,
+        istek: ev.CaseAuditRequest,
+        *,
+        zaman_asimi_s: float = CASE_AUDIT_ZAMAN_ASIMI_S,
     ) -> ev.CaseAuditResult:
         ham = self._istek(
             _eval(ap),

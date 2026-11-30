@@ -72,16 +72,43 @@ def urunler(ap: ApKurulum) -> list[AgentProduct]:
     ]
 
 
+SONUCSUZ: Final = "inconclusive"
+GEREKSINIM_YOK: Final = "requirement_unavailable"
+HATA_METINLERI: Final = {
+    SONUCSUZ: (
+        "Sonuçsuz: Agent Probe senaryoların yeterli bölümünü değerlendiremedi (geçme oranı yok). "
+        "Bu bir başarısızlık değildir; ajan erişilebilir olduğunda testi yeniden başlatın."
+    ),
+    GEREKSINIM_YOK: (
+        "Agent Probe gereksinim metnine ulaşamadı: bu Jira anahtarı için Agent Probe'da önce case "
+        "denetimi çalıştırılmalı. Case'leri denetime gönderip testi yeniden başlatın."
+    ),
+}
+
+
 def _sonuc(ham: Any) -> dict[str, Any]:
-    """AP `AgentTestResult` → TP talep sonucu (portal `toplam/gecen/kalan` alanlarını okur)."""
+    """AP `AgentTestResult` → TP talep sonucu (portal `toplam/gecen/kalan` alanlarını okur).
+
+    `error=inconclusive` (pass_rate null) "kaldı" DEĞİLDİR: `sonucsuz=True` ayrı durum olarak
+    gösterilir; sayılar türetilmez (AP-S)."""
     if ham is None:
         return {}
     d = ham.model_dump(exclude_none=True)
+    if d.get("error") == SONUCSUZ:
+        d["sonucsuz"] = True
+        return d
     cases, oran = d.get("cases"), d.get("pass_rate")
     if isinstance(cases, int) and isinstance(oran, (int, float)):
         gecen = round(cases * float(oran))
         d.update(toplam=cases, gecen=gecen, kalan=cases - gecen)
     return d
+
+
+def _ozet(t: Any) -> str:
+    kod = getattr(getattr(t, "sonuc", None), "error", None)
+    if t.durum == "error" and kod in HATA_METINLERI:
+        return HATA_METINLERI[kod]
+    return t.ozet or ""
 
 
 def _bilet(t: Any, requirement_id: UUID) -> AgentTestTicket:
@@ -90,7 +117,7 @@ def _bilet(t: Any, requirement_id: UUID) -> AgentTestTicket:
         urun_kodu=t.ai_system_id,
         requirement_id=requirement_id,
         durum=t.durum,
-        ozet=t.ozet or "",
+        ozet=_ozet(t),
         sonuc=_sonuc(t.sonuc),
         url=t.url,
         simulasyon=bool(t.simulasyon),

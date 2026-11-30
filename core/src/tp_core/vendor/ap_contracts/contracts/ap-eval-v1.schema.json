@@ -1571,7 +1571,7 @@
           "maxItems": 64,
           "items": {
             "type": "string",
-            "maxLength": 128
+            "maxLength": 2000
           }
         },
         "test_data_block": {

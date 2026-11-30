@@ -501,6 +501,19 @@ def _isle(session: Session, req: Requirement, talep: AjanTestiTalebi) -> None:
             "Kalan senaryolar bulgu olarak listelendi; ajan düzeltildikten sonra testi yeniden "
             "başlatın. Bulgu kaydı Agent Probe'dadır."
         )
+    elif (talep.sonuc or {}).get("sonucsuz"):
+        # AP-S: `inconclusive` (pass_rate null) kaldı değildir; gereksinim değişmez.
+        talep.surec = "hata"
+        talep.surec_notu = (
+            "Sonuçsuz: Agent Probe senaryoları değerlendiremedi. Bu bir başarısızlık değildir; "
+            "testi yeniden başlatabilirsiniz."
+        )
+    elif (talep.sonuc or {}).get("error") == "requirement_unavailable":
+        talep.surec = "hata"
+        talep.surec_notu = (
+            "Agent Probe gereksinim metnine ulaşamadı: önce bu gereksinimin case'lerini Agent "
+            "Probe denetimine gönderin (case denetimi), sonra testi yeniden başlatın."
+        )
     else:
         talep.surec = "hata"
         talep.surec_notu = "Agent Probe talebi hata ile bitti; testi yeniden başlatabilirsiniz."
@@ -513,6 +526,7 @@ def _isle(session: Session, req: Requirement, talep: AjanTestiTalebi) -> None:
             "talep_no": talep.talep_no,
             "durum": talep.durum,
             "surec": talep.surec,
+            "sonucsuz": bool((talep.sonuc or {}).get("sonucsuz")),
             "gecen": (talep.sonuc or {}).get("gecen"),
             "kalan": (talep.sonuc or {}).get("kalan"),
         },

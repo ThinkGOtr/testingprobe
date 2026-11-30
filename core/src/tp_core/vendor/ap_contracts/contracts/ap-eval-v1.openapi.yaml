@@ -1,11 +1,12 @@
 openapi: 3.1.0
 info:
   title: Agent Probe Evaluation (ap-eval-v1)
-  version: "1.1"
+  version: "1.2"
   description: |
     Etkileşim kaydı + kanonik etkileşim skoru, değerlendirme koşuları, Manuel skorlama, ajan testi,
     case denetimi ve veri seti uçları. Şemaların tek kaynağı `ap-eval-v1.schema.json`'dır.
     1.1 (eklemeli): `POST /v1/interactions:delete-content` (TP'de silinen sohbetin AP içeriği silinir).
+    1.2 (eklemeli): `CaseAuditRequest.policies[]` öğe sınırı 128 → 2000 karakter (TP politikaları tam cümle).
     Kurallar (kanonik skor tanımı, sürüm, yetki): `docs/contracts/ap-eval-v1.md`.
 
     Kimlik: servisten servise uçlar (TP → AP) ap-guard-v1 ile aynı OIDC kimliğini ve başlıkları kullanır.
