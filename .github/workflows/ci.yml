@@ -86,6 +86,7 @@ jobs:
       guard_tool: ${{ steps.decide.outputs.guard_tool }}
       goldens: ${{ steps.decide.outputs.goldens }}
       generated: ${{ steps.decide.outputs.generated }}
+      portal: ${{ steps.decide.outputs.portal }}
       trigger: ${{ steps.decide.outputs.trigger }}
     steps:
       - name: Değişiklikleri tespit et (yalnızca PR)
@@ -112,6 +113,10 @@ jobs:
             guard_tool:
               - 'toolchain/ast-guard/**'
               - 'scripts/github-ast-guard-mode.sh'
+            # review-portal: tip denetimi + vitest (SRE-Ö10).
+            portal:
+              - 'review-portal/**'
+              - '.github/workflows/ci.yml'
             goldens:
               - 'demo-app/**'
               - 'rules/**'
@@ -146,6 +151,7 @@ jobs:
           GUARD_TOOL: ${{ steps.filter.outputs.guard_tool }}
           GOLDENS: ${{ steps.filter.outputs.goldens }}
           GENERATED: ${{ steps.filter.outputs.generated }}
+          PORTAL: ${{ steps.filter.outputs.portal }}
           DISPATCH_TETIK: ${{ inputs.tetik }}
         run: |
           set -euo pipefail
@@ -163,15 +169,16 @@ jobs:
           esac
           if [ "$EVENT" = "pull_request" ]; then
             run_tests="${APP:-false}"; pages="${PAGES:-false}"; guard_tool="${GUARD_TOOL:-false}"
-            goldens="${GOLDENS:-false}"; generated="${GENERATED:-false}"
+            goldens="${GOLDENS:-false}"; generated="${GENERATED:-false}"; portal="${PORTAL:-false}"
           else
             # push / gece / deploy / elle: testler her zaman koşar.
-            run_tests=true; pages=true; guard_tool=false; goldens=true; generated=false
+            run_tests=true; pages=true; guard_tool=false; goldens=true; generated=false; portal=true
           fi
           {
             echo "run_tests=$run_tests"
             echo "goldens=$goldens"
             echo "generated=$generated"
+            echo "portal=$portal"
             echo "pages=$pages"
             echo "guard_tool=$guard_tool"
             echo "trigger=$trigger"
@@ -538,6 +545,57 @@ jobs:
           path: semgrep.json
           retention-days: 14
           if-no-files-found: ignore
+
+  gitleaks:
+    # Sır taraması (SRE-Ö10): repo herkese açık; elle tarama CI güvencesi sayılmaz. Home ci.yml
+    # deseni; gitleaks-action org hesaplarında lisans istediğinden CLI imajı doğrudan, digest'le
+    # sabit çalışır. Tam geçmiş taranır (fetch-depth: 0). İstisna gerekirse .gitleaks.toml.
+    name: sır taraması
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout (tam geçmiş)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: gitleaks
+        run: |
+          docker run --rm -v "$PWD:/repo" -w /repo \
+            zricethezav/gitleaks:v8.21.2@sha256:0e99e8821643ea5b235718642b93bb32486af9c8162c8b8731f7cbdc951a7f46 \
+            detect --source /repo --redact --no-banner -v
+
+  review-portal:
+    # SRE-Ö10: portal yalnız Docker derlemesinde (deploy anı) doğrulanıyordu; PR'da tip denetimi
+    # (uygulama + test + e2e tsconfig'leri) ve vitest birim testleri koşar.
+    name: review-portal
+    needs: changes
+    if: needs.changes.outputs.portal == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: review-portal
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Node kurulumu
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Bağımlılıklar
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Tip denetimi
+        run: npm run typecheck
+
+      - name: Birim testleri (vitest)
+        run: npm test
 
   demo-serve-smoke:
     # Sauce job'unun uygulama başlatma yolunu (scripts/github-demo-serve.sh) kimlik gerektirmeden
