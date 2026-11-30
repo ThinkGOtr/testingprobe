@@ -186,3 +186,49 @@ def test_org_yoksa_istek_gonderilmez() -> None:
     with pytest.raises(ist.ApYapilandirmaHatasi) as e:
         c.check(ApKurulum(pid=AP.pid, ap_url="https://ap.test"), _istek(1000))
     assert e.value.kod == "org_missing"
+
+
+def _jwt(email: str) -> str:
+    import base64
+    import json
+
+    yuk = base64.urlsafe_b64encode(json.dumps({"email": email}).encode()).decode().rstrip("=")
+    return f"e30.{yuk}.imza"
+
+
+def test_installs_tp_service_account_kucuk_harf_okunur() -> None:
+    cfg = {
+        "org": {"oid": "fedcba987654"},
+        "installs": {
+            "tp": {"service_account": " TP-fedcba987654-Run@Plat.iam.gserviceaccount.com "},
+            "ap": {"state": "enforce", "consent": True, "guard_endpoint": "https://ap.test"},
+        },
+    }
+    ap = installs_ayristir(AP.pid, cfg, None)
+    assert ap is not None and ap.tp_sa == "tp-fedcba987654-run@plat.iam.gserviceaccount.com"
+
+
+def test_sa_uyusmazligi_bir_kez_hata_logu(caplog: pytest.LogCaptureFixture) -> None:
+    from dataclasses import replace
+
+    tp_sa = "tp-0123456789ab-run@plat.iam.gserviceaccount.com"
+    yanit = {
+        "check_id": "APG-01JF8Q0000000000000000ABCD",
+        "decision": "allow",
+        "mode": "enforce",
+        "policy_version": "p-3",
+        "detector_bundle": "d-2026.11.3",
+        "tiers_run": ["t0"],
+        "degraded": False,
+    }
+    ap = replace(AP, tp_sa=tp_sa)
+    for email, beklenen in ((tp_sa.upper(), 0), ("tp-vm-run@eski.iam.gserviceaccount.com", 1)):
+        c = ist.HttpAgentProbe(
+            token=lambda aud, e=email: _jwt(e),
+            transport=httpx.MockTransport(lambda req: httpx.Response(200, json=yanit)),
+        )
+        caplog.clear()
+        with caplog.at_level("ERROR"):
+            c.check(ap, _istek(1000))
+            c.check(ap, _istek(1000))
+        assert sum("uyuşmuyor" in r.message for r in caplog.records) == beklenen

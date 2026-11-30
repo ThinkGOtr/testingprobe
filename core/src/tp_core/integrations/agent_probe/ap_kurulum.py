@@ -98,6 +98,9 @@ class ApKurulum:
     tp_assistant_bagli: bool = False
     observed_state: str | None = None
     eval_url: str | None = None
+    # CONTRACT v1.10 (1): Home `installs.tp.service_account` — bu projeye erişebilen tek TP
+    # çağıranının SA'sı (küçük harf). AP çağıranı buna göre kabul eder (AP-1).
+    tp_sa: str | None = None
 
     @property
     def ap_kurulu(self) -> bool:
@@ -284,6 +287,9 @@ def installs_ayristir(
 
     installs = cfg_ham.get("installs")
     k_listesi = ai_systems_ham(cfg_ham)
+    tp_ham = installs.get("tp") if isinstance(installs, Mapping) else None
+    tp_sa_ham = tp_ham.get("service_account") if isinstance(tp_ham, Mapping) else None
+    tp_sa = tp_sa_ham.strip().lower() if isinstance(tp_sa_ham, str) and tp_sa_ham.strip() else None
     if not isinstance(installs, Mapping) and k_listesi is None:
         return None
     org = cfg_ham.get("org") if isinstance(cfg_ham.get("org"), Mapping) else {}
@@ -298,7 +304,9 @@ def installs_ayristir(
         return replace(taban, ai_systems=sistemler, tp_assistant_bagli=tp_bagli)
     ap_ham = installs.get("ap")
     if not isinstance(ap_ham, Mapping):  # L5: AP projede kurulu değil → off
-        return ApKurulum(pid=pid, org_id=oid, ai_systems=sistemler, tp_assistant_bagli=tp_bagli)
+        return ApKurulum(
+            pid=pid, org_id=oid, ai_systems=sistemler, tp_assistant_bagli=tp_bagli, tp_sa=tp_sa
+        )
     v = ap_blogu(ap_ham)
     onay = v["consent"]
     state = v["state"]
@@ -323,6 +331,7 @@ def installs_ayristir(
         ai_systems=sistemler,
         tp_assistant_bagli=tp_bagli,
         observed_state=v["observed_state"],
+        tp_sa=tp_sa,
     )
 
 

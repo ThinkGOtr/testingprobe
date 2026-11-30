@@ -4,6 +4,7 @@ owner açışı tek saat (K10), QA Ö-18/Ö-19/Ö-20, K-1."""
 
 from __future__ import annotations
 
+import json
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -30,10 +31,11 @@ H = "c" * 64
 def _yanit(
     decision="allow", *, mode="enforce", degraded=False, reason=None, gecikme=0.0, durum=200
 ):
-    s = {"n": 0, "t": None}
+    s: dict = {"n": 0, "t": None, "govde": None}
 
     def h(req: httpx.Request) -> httpx.Response:
         s["n"] += 1
+        s["govde"] = json.loads(req.content)
         s["t"] = req.extensions["timeout"]["read"]
         if gecikme:
             time.sleep(gecikme)
@@ -461,3 +463,19 @@ def test_qa_k1_skorlama_zaman_asimi_denetlenmedi() -> None:
     )
     tamam = {"durum": "scored", "overall": 72, "karar": "pass"}
     assert etkilesim.skorlama_zaman_asimi(tamam, simdi - timedelta(days=3), simdi) == tamam
+
+
+def test_ap1_korumada_asistan_check_interaction_id_tasir(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AP-1: korumadaki asistan guard check'i `correlation.interaction_id` taşır (AP check_id'yi
+    etkileşime bağlar); değer etkileşim kaydının kimliğidir (cevap mesajı)."""
+    from tp_core.features.assistant import ap_denetim
+
+    monkeypatch.setenv("TP_MODEL_MODE", "live")
+    _ap("enforce")
+    mid = uuid.uuid4()
+    for yon in ("soru", "cevap"):
+        s = _yanit("allow")
+        ap_denetim.birlestir(_skor("gec"), ap_denetim.baslat("x", yon, mid), yon)  # type: ignore[arg-type]
+        assert s["govde"]["correlation"]["interaction_id"] == str(mid)

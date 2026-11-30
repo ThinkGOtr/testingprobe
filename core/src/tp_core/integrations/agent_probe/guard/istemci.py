@@ -154,6 +154,7 @@ class HttpAgentProbe:
         self._saat = saat
         self._kilit = threading.Lock()
         self._devreler: dict[str, _Devre] = {}
+        self._sa_uyari: set[tuple[str, str]] = set()
 
     # ------------------------------------------------------------ devre kesici
 
@@ -189,6 +190,35 @@ class HttpAgentProbe:
                 log.warning("devre bildirimi yazılamadı (proje %s)", pid)
         return acildi
 
+    def _sa_uyumu(self, ap: ApKurulum, token: str) -> None:
+        """CONTRACT v1.10 (1): TP'nin token e-postası Home `installs.tp.service_account` ile
+        (küçük harf) birebir aynı olmalı; değilse AP `403 cross_org` döner. Uyuşmazlık
+        (proje × SA) bir kez error log + `agent_probe.guard_dusus` (kod `sa_mismatch`) olarak
+        görünür kılınır; istek yine gönderilir (karar AP'nindir)."""
+        if not ap.tp_sa:
+            return
+        email = _token_email(token)
+        if email is None or email == ap.tp_sa:
+            return
+        anahtar = (ap.pid, email)
+        with self._kilit:
+            if anahtar in self._sa_uyari:
+                return
+            self._sa_uyari.add(anahtar)
+        log.error(
+            "TP servis hesabı Home installs.tp.service_account ile uyuşmuyor (proje %s): AP "
+            "403 cross_org dönecek",
+            ap.pid,
+        )
+        try:
+            from tp_core.integrations.agent_probe.ap_kurulum import _denetim_sinyali
+
+            _denetim_sinyali(
+                ap.pid, "agent_probe.guard_dusus", {"kanal": "kimlik", "kod": "sa_mismatch"}
+            )
+        except Exception:
+            log.debug("sa_mismatch denetimi yazılamadı")
+
     # ------------------------------------------------------------ çekirdek istek
 
     def _istek(
@@ -215,6 +245,7 @@ class HttpAgentProbe:
         except Exception as exc:
             self._hata(ap.pid)
             raise ApErisilemez("servis kimliği alınamadı", kod="token") from exc
+        self._sa_uyumu(ap, token)
         basliklar = {
             "Authorization": f"Bearer {token}",
             "X-Aiprobe-Project": ap.pid,
@@ -417,6 +448,19 @@ def _tel(model: Any) -> dict[str, Any]:
     from tp_core.vendor.ap_contracts import to_wire
 
     return to_wire(model)
+
+
+def _token_email(token: str) -> str | None:
+    """ID token yükündeki `email` (imza doğrulanmaz: yalnız kendi token'ımızın tanısı)."""
+    import base64
+
+    try:
+        govde = token.split(".")[1]
+        veri = json.loads(base64.urlsafe_b64decode(govde + "=" * (-len(govde) % 4)))
+    except Exception:
+        return None
+    e = veri.get("email") if isinstance(veri, Mapping) else None
+    return e.strip().lower() if isinstance(e, str) and e.strip() else None
 
 
 def _hata_kodu(yanit: httpx.Response) -> str | None:
