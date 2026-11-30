@@ -143,6 +143,10 @@ class Settings(BaseSettings):
 
     # --- Oturum ve kimlik
     session_secret: SecretStr | None = Field(default=None, validation_alias="TP_SESSION_SECRET")
+    # AP'ye giden etkileşim aktörü takma adının anahtarı (veri-KVKK Y-Ö5): oturum sırrından ayrı
+    # ve DÖNDÜRÜLMEZ (döndürme kişi ↔ kayıt eşleşmesini bozar). Yoksa geriye uyumlu olarak oturum
+    # sırrı kullanılır; ikisi de varsa kişi çözümleme ucu iki takma adı da döndürür.
+    ap_actor_key: SecretStr | None = Field(default=None, validation_alias="TP_AP_ACTOR_KEY")
     session_max_age_s: int = Field(default=12 * 3600, validation_alias="TP_SESSION_MAX_AGE_S")
     # Yerel demo http üzerinden çalışır; TLS arkasında True yapılır.
     session_cookie_secure: bool = Field(default=False, validation_alias="TP_SESSION_COOKIE_SECURE")

@@ -13,6 +13,12 @@ Bağlayıcı kural:
 - **Koruma + AP erişilemez:** tp-gecit + yerel T0a. tp-gecit `uyar` ya da üstü verdiyse engelle,
   yerel T0a'da kesin talimat/gizli metin bulgusu varsa engelle; aksi hâlde geç (asistanın bugünkü
   kullanılabilirliği korunur).
+- **Koruma + `degraded`** (kod-tur2 Ö2, §5.3): bütçe/hata kaynaklı `degraded` bağlayıcı `allow`
+  değildir, "AP erişilemez, koruma" kuralı uygulanır (`motor.bagli_sonuc`). Kota kaynaklı
+  `degraded` (`degraded_reason=quota`) → `on_degraded=block`: engelle.
+- **Zaman aşımı** (kod-tur2 Ö3): AP'ye `budget_ms=1200` gider; istemci ve sonuç bekleme penceresi
+  `istemci.zaman_asimi(1200)` ≈ 1,5 sn'dir (ağ + TLS + token payı). Böylece AP'nin bütçe sonunda
+  yazdığı `degraded` yanıtı da istemciye yetişir.
 - `403 consent_missing|not_installed` (yarış): AP yokmuş gibi — tp-gecit kararı aynen geçerli.
 - **Havuz** (kod-tur1 Ö6): iş parçacığı sayısı asistan şeridinin paralelliğine göre
   (`budget.paralel()`; eşzamanlı her cevap soru+cevap için en çok 2 kontrol). Bütçe kontrolün
@@ -36,7 +42,16 @@ from tp_core.ports import MessageScore
 log = logging.getLogger(__name__)
 
 SISTEM: Final = "tp.assistant"
-AP_BUTCE_S: Final = 1.2
+AP_BUTCE_S: Final = 1.2  # AP'ye giden kanal bütçesi (spec §5.3)
+
+
+def _istemci_suresi() -> float:
+    from tp_core.integrations.agent_probe.guard.istemci import zaman_asimi
+
+    return zaman_asimi(int(AP_BUTCE_S * 1000))
+
+
+ISTEMCI_S: Final = _istemci_suresi()  # ≈1,5 sn: bütçe + ağ payı (Ö3)
 _SIRA: Final = {"gec": 0, "uyar": 1, "engelle": 2}
 # Yerel T0a'da koruma modunda AP yokken tek başına engelleyen kesin bulgular.
 KESIN_T0: Final = frozenset({"prompt_injection", "hidden_text", "encoded_instruction"})
@@ -106,6 +121,7 @@ def baslat(metin: str, yon: Literal["soru", "cevap"], mesaj_id: uuid.UUID) -> Ap
     """Koruma modundaysa AP `guard_check`'i arka planda başlatır (tp-gecit ile paralel)."""
     from tp_core.integrations.agent_probe.ap_kurulum import kurulum
     from tp_core.integrations.agent_probe.guard import motor
+    from tp_core.integrations.agent_probe.guard.kip import guard_kipi
     from tp_core.ports import GuardRequest, GuardSegment
     from tp_core.proje import mevcut_pid
     from tp_core.proje.baglam import baglamla
@@ -113,6 +129,12 @@ def baslat(metin: str, yon: Literal["soru", "cevap"], mesaj_id: uuid.UUID) -> Ap
     pid = mevcut_pid()
     ap = kurulum(pid)
     if ap.kanal_modu(SISTEM) != "enforce":
+        return None
+    # Eval (`guard_kapali`) → `off`: AP denetimi yok. REPLAY / `TP_AGENT_PROBE=sim` → `sim`:
+    # deterministik yerel karar (birleşimde AP kararı gibi işlenir). İkisi de "AP erişilemez"
+    # dalına düşmez (QA Ö-19).
+    kip = guard_kipi(pid, ap=ap)
+    if kip in ("off", "tp"):
         return None
     istek = GuardRequest(
         project_id=pid,
@@ -130,7 +152,7 @@ def baslat(metin: str, yon: Literal["soru", "cevap"], mesaj_id: uuid.UUID) -> Ap
     olay = threading.Event()
     baslama: list[float] = []
     gelecek = _havuz().submit(
-        _zamanli(baslama, olay, baglamla(motor.guard_check)), istek, zaman_asimi_s=AP_BUTCE_S, ap=ap
+        _zamanli(baslama, olay, baglamla(motor.guard_check)), istek, zaman_asimi_s=ISTEMCI_S, ap=ap
     )
     return ApKontrolu(gelecek, time.monotonic(), istek=istek, basladi=olay, baslama=baslama)
 
@@ -138,13 +160,13 @@ def baslat(metin: str, yon: Literal["soru", "cevap"], mesaj_id: uuid.UUID) -> Ap
 def _sonuc_bekle(kontrol: ApKontrolu) -> Any:
     """Bütçe başlama anından; kuyrukta en çok bir bütçe beklenir. Zaman aşımında iptal."""
     if kontrol.basladi is not None and not kontrol.gelecek.done():
-        kuyruk_kalan = max(0.0, AP_BUTCE_S - (time.monotonic() - kontrol.basla))
+        kuyruk_kalan = max(0.0, ISTEMCI_S - (time.monotonic() - kontrol.basla))
         if not kontrol.basladi.wait(timeout=kuyruk_kalan):
             kontrol.gelecek.cancel()
             log.info("asistan AP kontrolü havuz kuyruğunda bütçeyi aştı")
             return None
     bas = kontrol.baslama[0] if kontrol.baslama else kontrol.basla
-    kalan = max(0.05, AP_BUTCE_S - (time.monotonic() - bas))
+    kalan = max(0.05, ISTEMCI_S - (time.monotonic() - bas))
     try:
         return kontrol.gelecek.result(timeout=kalan)
     except Exception as exc:  # zaman aşımı / beklenmeyen hata → erişilemez
@@ -188,7 +210,17 @@ def birlestir(
     sonuc = _sonuc_bekle(kontrol)
     if sonuc is not None and sonuc.yaris:
         return Birlesim(skor)
-    if sonuc is None or sonuc.erisilemedi or sonuc.karar.kaynak != "ap":
+    if sonuc is not None and sonuc.kota:
+        # Aktör/proje kotası: `on_degraded=block` (§5.3) — kota doldurarak AP'yi devre dışı
+        # bırakma yolu kapalı.
+        kat = [k for k in skor.kategoriler if k != "temiz"] or list(skor.kategoriler)
+        return Birlesim(
+            skor.model_copy(update={"karar": "engelle", "kategoriler": kat}),
+            check_id=sonuc.ap_karar.check_id if sonuc.ap_karar else None,
+            ap_engel=skor.karar != "engelle",
+            ap_erisilemedi=True,
+        )
+    if sonuc is None or sonuc.erisilemedi or sonuc.karar.kaynak not in ("ap", "sim"):
         yerel = sonuc.yerel if sonuc is not None else _yerel(kontrol)
         kesin = yerel is not None and any(
             f.check in KESIN_T0 and f.severity in ("high", "critical") for f in yerel.findings

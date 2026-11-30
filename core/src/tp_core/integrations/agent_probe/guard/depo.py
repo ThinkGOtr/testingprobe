@@ -188,8 +188,8 @@ def bulgu_yaz(
         text(
             "INSERT INTO guard_bulgu (project_id, check_id, system, channel, decision, mode, "
             "severity, bulgu, kaynak, kaynak_hash, workflow_id, requirement_id, korelasyon, "
-            "feed_seq) VALUES (:pid, :c, :s, :ch, :d, :m, :sv, :b, :k, :h, :w, :r, "
-            "CAST(:kor AS jsonb), :f) ON CONFLICT DO NOTHING"
+            "feed_seq, olusturma) VALUES (:pid, :c, :s, :ch, :d, :m, :sv, :b, :k, :h, :w, :r, "
+            "CAST(:kor AS jsonb), :f, clock_timestamp()) ON CONFLICT DO NOTHING"
         ),
         {
             "pid": pid,
@@ -227,7 +227,7 @@ def acik_yuksek_bulgu(
     - İstisna `istisna_gecerli` ile aynı kurala bağlıdır: verilmiş, geri alınmamış, süresi
       dolmamış (kod-tur1 Ö3).
     - `sonra` verilirse yalnız o andan SONRA oluşan bulgular sayılır (owner açışı yalnız açılış
-      anındaki bulguları kapsar).
+      anındaki bulguları kapsar). İki taraf da DB saatidir (`clock_timestamp()`; K10).
     - Dönüş: AP bulgusunda `check_id`, Temel paket (yerel T0) bulgusunda `'T0'`."""
     if workflow_id is None and requirement_id is None:
         return None
@@ -356,17 +356,22 @@ def bekleyenler(
     return [OutboxSatiri(**dict(r)) for r in rows]
 
 
-def bekleyen_silme(conn: Connection, pid: str) -> tuple[int, datetime | None]:
-    """(bekleyen silme olayı sayısı, en eskisinin zamanı) — portal/denetim uyarısı için."""
+def bekleyen_silme(conn: Connection, pid: str) -> tuple[int, datetime | None, int]:
+    """(bekleyen silme olayı sayısı, en eskisinin zamanı, AP'nin kalıcı reddettiği silme sayısı)
+    — portal/denetim uyarısı için. Reddedilen silme terminaldir ama yükümlülük yerine gelmemiştir
+    (KVKK §11.2-12); sayısı ayrıca döner (Ö4)."""
     r = conn.execute(
         text(
-            "SELECT count(*), min(o.olusturma) FROM guard_outbox o WHERE o.project_id = :pid "
-            "AND o.tur = 'silme' AND NOT EXISTS (SELECT 1 FROM guard_gonderildi g "
-            "WHERE g.outbox_id = o.id)"
+            "SELECT count(*) FILTER (WHERE g.id IS NULL), "
+            "min(o.olusturma) FILTER (WHERE g.id IS NULL), "
+            "count(*) FILTER (WHERE g.sonuc = 'rejected') "
+            "FROM guard_outbox o LEFT JOIN guard_gonderildi g ON g.outbox_id = o.id "
+            "AND g.project_id = o.project_id "
+            "WHERE o.project_id = :pid AND o.tur = 'silme'"
         ),
         {"pid": pid},
     ).first()
-    return (int(r[0] or 0), r[1]) if r else (0, None)
+    return (int(r[0] or 0), r[1], int(r[2] or 0)) if r else (0, None, 0)
 
 
 def bekleyen_projeler(conn: Connection) -> list[str]:

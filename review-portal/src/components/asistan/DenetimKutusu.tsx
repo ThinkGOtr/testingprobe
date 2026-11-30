@@ -65,9 +65,18 @@ export function etkilesimSkoruMetni(s: EtkilesimSkoru | null | undefined): strin
     case "tp_blocked":
       return "TP engelledi";
     case "tp_check_failed":
-      return "TP denetimi çalışmadı";
+      // AP skoru TP denetimi çalışmasa da verir (kanonik sayı aynen gösterilir; QA K-2).
+      return s.overall == null
+        ? "TP denetimi çalışmadı"
+        : `TP denetimi çalışmadı · Etkileşim skoru ${s.overall}/100 · Agent Probe`;
     case "judge_error":
       return "Etkileşim skoru alınamadı · Agent Probe";
+    case "unchecked":
+      return "Denetlenmedi · Agent Probe";
+    case "content_expired":
+      return s.overall == null
+        ? "İçerik süresi doldu · Agent Probe"
+        : `Etkileşim skoru ${s.overall}/100 · İçerik süresi doldu · Agent Probe`;
     default:
       return null;
   }

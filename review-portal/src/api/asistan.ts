@@ -63,7 +63,15 @@ export interface CevapDenetimi {
 }
 /** Agent Probe etkileşim skoru (kanonik sayı; TP hesaplamaz). */
 export interface EtkilesimSkoru {
-  durum: "scoring" | "scored" | "not_sampled" | "tp_blocked" | "tp_check_failed" | "judge_error" | "unchecked";
+  durum:
+    | "scoring"
+    | "scored"
+    | "not_sampled"
+    | "tp_blocked"
+    | "tp_check_failed"
+    | "judge_error"
+    | "unchecked"
+    | "content_expired";
   overall: number | null;
   karar: "pass" | "warn" | "fail" | "blocked" | null;
 }

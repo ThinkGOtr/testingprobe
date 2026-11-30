@@ -168,6 +168,46 @@ class JiraSim:
             {"update": {"labels": [{"add": "tp-po-approved"}]}},
         )
 
+    def story_olustur(self, proje: str, ozet: str, aciklama: str) -> str:
+        """Bot (yazma) kullanıcısıyla düz metin açıklamalı Story (guard provası); anahtar döner."""
+        y = self._istek(
+            "writer@sim.local",
+            "yazma",
+            "POST",
+            "/rest/api/3/issue",
+            {
+                "fields": {
+                    "project": {"key": proje},
+                    "issuetype": {"name": "Story"},
+                    "summary": ozet,
+                    "description": adf(aciklama),
+                }
+            },
+        )
+        return str(y["key"])
+
+    def aciklama_yaz(self, anahtar: str, aciklama: str) -> None:
+        self._istek(
+            "writer@sim.local",
+            "yazma",
+            "PUT",
+            f"/rest/api/3/issue/{anahtar}",
+            {"fields": {"description": adf(aciklama)}},
+        )
+
+
+def adf(metin: str) -> dict:
+    """Düz metin → ADF (satır başına paragraf)."""
+    return {
+        "type": "doc",
+        "version": 1,
+        "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": s}]}
+            for s in metin.splitlines()
+            if s.strip()
+        ],
+    }
+
 
 def baglantilar(issue: dict) -> list[tuple[str, str]]:
     """issuelinks → [(tür adı, karşı anahtar)]."""

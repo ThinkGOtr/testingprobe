@@ -17,10 +17,14 @@
 - Zaman aşımı kanal bütçesinden türer: istekte `budget_ms` varsa istemci `budget_ms + AG_PAYI_S`
   bekler (toplu girdi 15 sn → 17 sn; asistan 1,2 sn → 1,5 sn). AP bütçe aşımında
   `200 + degraded` döner.
-- Devre kesici (proje başına) yalnız GERÇEK erişilemezlikte sayar: bağlantı hatası/bağlantı zaman
-  aşımı, servis kimliği alınamaması, `5xx`, Guard ucunda `401`/`404` (SRE-E4: Guard bağlanmamış;
-  ayrıca Home bildirimi). İstemci tarafı okuma zaman aşımı ve `429` sayılmaz
-  (AP ayakta ama yavaş/meşgul). Art arda 3 sayım → 60 sn çağrı yapılmaz (`ApErisilemez`).
+- Devre kesici (proje başına) erişilemezlikte sayar: bağlantı hatası/bağlantı zaman aşımı, servis
+  kimliği alınamaması, `5xx`, Guard ucunda `401`/`404` (SRE-E4: Guard bağlanmamış; ayrıca Home
+  bildirimi) ve **bütçeli çağrıda okuma zaman aşımı** (kod-tur2 Ö1: AP sözleşmesi bütçe aşımında
+  `200 + degraded` döner; istemci `budget_ms + ağ payı` kadar bekleyip yanıt alamadıysa AP
+  takılmıştır, "yavaş ama sağlıklı" değildir). Art arda 3 sayım → 60 sn çağrı yapılmaz
+  (`ApErisilemez`). Bütçesiz çağrılarda (`events`, `feed`, skor, case denetimi) okuma zaman aşımı
+  ayrı "yavaşlık" sayacına gider: art arda `YAVAS_ESIGI` (5) → devre 60 sn açılır. `429` ve check
+  ucunda `409 policy_publishing` (kısa süreli; K1) erişilemez sayılır ama devreyi saymaz.
 """
 
 from __future__ import annotations
@@ -46,6 +50,7 @@ ZAMAN_ASIMI_S: Final = 5.0
 CASE_AUDIT_ZAMAN_ASIMI_S: Final = 600.0  # AP-S: Opus + effort high denetimi uzun sürer
 AG_PAYI_S: Final = 2.0  # budget_ms üstüne ağ/serileştirme payı
 DEVRE_ESIGI: Final = 3
+YAVAS_ESIGI: Final = 5  # bütçesiz çağrıda art arda okuma zaman aşımı (Ö1)
 DEVRE_SURESI_S: Final = 60.0
 YARIS_KODLARI: Final = frozenset({"consent_missing", "not_installed"})
 
@@ -96,6 +101,7 @@ class ApSozlesmeHatasi(ApHatasi):
 @dataclass
 class _Devre:
     hata: int = 0
+    yavas: int = 0
     acik_until: float = 0.0
 
 
@@ -148,6 +154,7 @@ class HttpAgentProbe:
         self._saat = saat
         self._kilit = threading.Lock()
         self._devreler: dict[str, _Devre] = {}
+        self._sa_uyari: set[tuple[str, str]] = set()
 
     # ------------------------------------------------------------ devre kesici
 
@@ -160,14 +167,19 @@ class HttpAgentProbe:
         with self._kilit:
             self._devreler.pop(pid, None)
 
-    def _hata(self, pid: str) -> bool:
-        """Hata sayar; devre bu hatayla açıldıysa True (çağıran bildirim yazabilir)."""
+    def _hata(self, pid: str, *, yavas: bool = False) -> bool:
+        """Hata sayar; devre bu hatayla açıldıysa True (çağıran bildirim yazabilir).
+        `yavas=True`: bütçesiz çağrıda okuma zaman aşımı (ayrı sayaç, eşik `YAVAS_ESIGI`)."""
         with self._kilit:
             d = self._devreler.setdefault(pid, _Devre())
-            d.hata += 1
-            if d.hata >= DEVRE_ESIGI and d.acik_until <= self._saat():
+            if yavas:
+                d.yavas += 1
+            else:
+                d.hata += 1
+            if (d.hata >= DEVRE_ESIGI or d.yavas >= YAVAS_ESIGI) and d.acik_until <= self._saat():
                 d.acik_until = self._saat() + DEVRE_SURESI_S
                 d.hata = 0
+                d.yavas = 0
                 acildi = True
             else:
                 acildi = False
@@ -177,6 +189,35 @@ class HttpAgentProbe:
             except Exception:  # bildirim hatası çağrıyı etkilemez
                 log.warning("devre bildirimi yazılamadı (proje %s)", pid)
         return acildi
+
+    def _sa_uyumu(self, ap: ApKurulum, token: str) -> None:
+        """CONTRACT v1.10 (1): TP'nin token e-postası Home `installs.tp.service_account` ile
+        (küçük harf) birebir aynı olmalı; değilse AP `403 cross_org` döner. Uyuşmazlık
+        (proje × SA) bir kez error log + `agent_probe.guard_dusus` (kod `sa_mismatch`) olarak
+        görünür kılınır; istek yine gönderilir (karar AP'nindir)."""
+        if not ap.tp_sa:
+            return
+        email = _token_email(token)
+        if email is None or email == ap.tp_sa:
+            return
+        anahtar = (ap.pid, email)
+        with self._kilit:
+            if anahtar in self._sa_uyari:
+                return
+            self._sa_uyari.add(anahtar)
+        log.error(
+            "TP servis hesabı Home installs.tp.service_account ile uyuşmuyor (proje %s): AP "
+            "403 cross_org dönecek",
+            ap.pid,
+        )
+        try:
+            from tp_core.integrations.agent_probe.ap_kurulum import _denetim_sinyali
+
+            _denetim_sinyali(
+                ap.pid, "agent_probe.guard_dusus", {"kanal": "kimlik", "kod": "sa_mismatch"}
+            )
+        except Exception:
+            log.debug("sa_mismatch denetimi yazılamadı")
 
     # ------------------------------------------------------------ çekirdek istek
 
@@ -189,7 +230,10 @@ class HttpAgentProbe:
         govde: Mapping[str, Any] | None = None,
         params: Mapping[str, str] | None = None,
         zaman_asimi_s: float | None = None,
+        butceli: bool = False,
     ) -> Any:
+        """`butceli=True`: istekte `budget_ms` var ve istemci `budget_ms + ağ payı` bekliyor; okuma
+        zaman aşımı AP'nin sözleşmeyi çiğnediği (takıldığı) anlamına gelir → devre sayar (Ö1)."""
         if not ap.ap_url:
             raise ApYapilandirmaHatasi("AP adresi yok", kod="not_configured")
         if not ap.org_id:
@@ -201,6 +245,7 @@ class HttpAgentProbe:
         except Exception as exc:
             self._hata(ap.pid)
             raise ApErisilemez("servis kimliği alınamadı", kod="token") from exc
+        self._sa_uyumu(ap, token)
         basliklar = {
             "Authorization": f"Bearer {token}",
             "X-Aiprobe-Project": ap.pid,
@@ -217,7 +262,9 @@ class HttpAgentProbe:
                 timeout=zaman_asimi_s or ZAMAN_ASIMI_S,
             )
         except (httpx.ReadTimeout, httpx.WriteTimeout, httpx.PoolTimeout) as exc:
-            # AP'ye ulaşıldı ama bütçe içinde yanıt gelmedi: erişilemez gibi işlenir, devre SAYMAZ.
+            # AP'ye ulaşıldı ama yanıt gelmedi. Bütçeli çağrıda AP sözleşmesi (`200 + degraded`)
+            # çiğnenmiştir: devre sayar. Bütçesizde ayrı yavaşlık sayacı (Ö1).
+            self._hata(ap.pid, yavas=not butceli)
             raise ApErisilemez(type(exc).__name__, kod="timeout") from exc
         except httpx.HTTPError as exc:
             self._hata(ap.pid)
@@ -238,6 +285,10 @@ class HttpAgentProbe:
             raise ApYarisi(f"AP 403 {kod}", durum=403, kod=kod)
         if durum == 429:
             raise ApErisilemez("AP 429", durum=durum, kod=kod)  # meşgul: devre saymaz
+        if durum == 409 and yol == "/v1/guard/check":
+            # ap-guard-v1: politika yayını sürüyor, kısa süre sonra yeniden denenir (K1). Kalıcı
+            # istek hatası ya da yapılandırma düşüşü değildir; devre saymaz.
+            raise ApErisilemez(f"AP 409 {kod}", durum=durum, kod=kod or "policy_publishing")
         if durum >= 500:
             self._hata(ap.pid)
             raise ApErisilemez(f"AP {durum}", durum=durum, kod=kod)
@@ -260,12 +311,16 @@ class HttpAgentProbe:
     def check(
         self, ap: ApKurulum, istek: wire.GuardCheckRequest, *, zaman_asimi_s: float | None = None
     ) -> wire.GuardCheckResponse:
+        sozlesme_s = zaman_asimi(istek.budget_ms)
+        za = zaman_asimi_s or sozlesme_s
         ham = self._istek(
             ap,
             "POST",
             "/v1/guard/check",
             govde=_tel(istek),
-            zaman_asimi_s=zaman_asimi_s or zaman_asimi(istek.budget_ms),
+            zaman_asimi_s=za,
+            # Çağıran sözleşme süresinden KISA bekliyorsa zaman aşımı AP'nin kusuru değildir.
+            butceli=bool(istek.budget_ms) and za >= sozlesme_s - 1e-6,
         )
         try:
             return wire.GuardCheckResponse.model_validate(ham)
@@ -393,6 +448,19 @@ def _tel(model: Any) -> dict[str, Any]:
     from tp_core.vendor.ap_contracts import to_wire
 
     return to_wire(model)
+
+
+def _token_email(token: str) -> str | None:
+    """ID token yükündeki `email` (imza doğrulanmaz: yalnız kendi token'ımızın tanısı)."""
+    import base64
+
+    try:
+        govde = token.split(".")[1]
+        veri = json.loads(base64.urlsafe_b64decode(govde + "=" * (-len(govde) % 4)))
+    except Exception:
+        return None
+    e = veri.get("email") if isinstance(veri, Mapping) else None
+    return e.strip().lower() if isinstance(e, str) and e.strip() else None
 
 
 def _hata_kodu(yanit: httpx.Response) -> str | None:

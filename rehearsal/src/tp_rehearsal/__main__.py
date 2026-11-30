@@ -72,6 +72,12 @@ def _arguman() -> argparse.ArgumentParser:
         help="isteğe bağlı C6: kırma taslağını yeni Bug olarak yayınla (Relates + Test bağı)",
     )
     p.add_argument(
+        "--guard-provasi",
+        action="store_true",
+        help="Guard provası G1/G2 (core TP_AP_SIM_MODE=enforce): gizli talimatlı story → failed "
+        "+ rozet; düzeltilmiş içerik → geçer",
+    )
+    p.add_argument(
         "--kosu-no", type=int, default=None, help="scripts/demo-prova.sh'ın koşu sırası (rapora)"
     )
     p.add_argument("--repo", type=Path, default=REPO)
@@ -124,7 +130,7 @@ def main(argv: list[str] | None = None) -> int:
     baslangic = datetime.now().astimezone().isoformat(timespec="seconds")
     t0 = time.monotonic()
     sonuclar = Calistirici(
-        adimlar(kirma_yayinla=a.kirma_yayinla),
+        adimlar(kirma_yayinla=a.kirma_yayinla, guard_provasi=a.guard_provasi),
         b,
         devam=a.devam,
         butce_uyari=a.butce_uyari,

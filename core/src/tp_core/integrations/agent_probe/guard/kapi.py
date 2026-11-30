@@ -11,6 +11,16 @@ TP DB'si sorgulanır (AP'ye gidilmez). Kapı şu durumlarda kapanır:
 - (b) **koruma modundaki** bir politikada gereksinimin güncel kararı `denetlenmedi` ise ya da iş
   akışında `ai_call.ek.guard.decision = denetlenmedi` (koruma) kaydı varsa →
   `GateClosed('AP denetimi bekleniyor')`.
+- (c) gereksinimin son `guard_karar` satırı BAĞLAYICI moddaki (`enforce` ya da sim-koruma)
+  `block` ise ve o içerik hash'i için geçerli istisna yoksa → `GateClosed('AP bulgusu: APG-…')`
+  (kod-tur2 E1). Gereksinim girdisi kararı `guard_bulgu`'ya yazılmaz; (a) onu görmez. Bu koşul
+  `guard_girdi.tuketici_engeli` ile aynı kuraldır ve iki yolu kapatır: `defer_then_open` ile
+  süren işte telafinin sonradan `block` dönmesi, istisnayla üretilmiş case'lerin istisna geri
+  alındıktan sonra yayımlanması.
+
+Zaman karşılaştırmaları (owner açışı "sonra" kuralı) tek saatle yapılır: DB saati
+(`clock_timestamp()`; kod-tur2 K10). Açılış anı denetim özetine `db_zaman` olarak yazılır;
+`guard_bulgu` ve `guard_karar` satırları da `clock_timestamp()` ile yazılır.
 
 Owner (TP `admin`) kapıyı **tek iş için** gerekçeyle açabilir (kod-tur1 Ö4): açılış append-only
 denetim zincirine `guard.kapi_acildi` olarak yazılır. Açılış (i) `ACILIS_TTL` içinde geçerlidir,
@@ -46,7 +56,8 @@ def _acilis(conn: Connection, pid: str, eylem: str, nesne: str) -> tuple[int, da
     """`(eylem, nesne)` için tüketilmemiş, süresi dolmamış son açılış (denetim kimliği, zaman)."""
     r = conn.execute(
         text(
-            "SELECT a.id, a.zaman FROM audit_event a WHERE a.project_id = :pid AND a.eylem = :e "
+            "SELECT a.id, coalesce(CAST(a.ozet ->> 'db_zaman' AS timestamptz), a.zaman) "
+            "FROM audit_event a WHERE a.project_id = :pid AND a.eylem = :e "
             "AND a.nesne = :n AND a.ozet ->> 'kapi' = :k AND a.zaman > now() - :ttl "
             "AND NOT EXISTS (SELECT 1 FROM audit_event t WHERE t.project_id = a.project_id "
             "AND t.eylem = :te AND t.nesne = a.nesne AND t.ozet ->> 'acilis' = a.id::text) "
@@ -113,6 +124,29 @@ def _denetlenmedi_koruma(
     return False
 
 
+def _gereksinim_engeli(
+    conn: Connection, pid: str, requirement_id: uuid.UUID, sonra: datetime | None
+) -> str | None:
+    """(c) Gereksinimin son kararı bağlayıcı `block` ve istisnasızsa engel metni (E1)."""
+    from tp_core.integrations.agent_probe.guard.kip import baglayici
+
+    son = conn.execute(
+        text(
+            "SELECT check_id, decision, mode, kaynak_hash, olusturma FROM guard_karar "
+            "WHERE project_id = :pid AND requirement_id = :r ORDER BY olusturma DESC, id LIMIT 1"
+        ),
+        {"pid": pid, "r": requirement_id},
+    ).first()
+    if son is None or son.decision != "block" or not baglayici(son.mode):
+        return None
+    if sonra is not None and son.olusturma <= sonra:
+        return None  # owner açışı, açılış anındaki kararı kapsar
+    simdi = conn.execute(text("SELECT clock_timestamp()")).scalar_one()
+    if depo.istisna_gecerli(conn, pid, son.kaynak_hash, simdi):
+        return None
+    return _bulgu_metni(son.check_id or "APG-?")
+
+
 def kapi_engeli(
     conn: Connection,
     pid: str,
@@ -139,6 +173,10 @@ def kapi_engeli(
     )
     if cid:
         return _bulgu_metni(cid)
+    if requirement_id is not None:
+        g = _gereksinim_engeli(conn, pid, requirement_id, acilis[1] if acilis else None)
+        if g:
+            return g
     if acilis is not None:
         if tuket:
             _tuket(conn, pid, eylem, nesne, acilis[0])
@@ -163,12 +201,13 @@ def kapiyi_ac(
     gerekce = (gerekce or "").strip()
     if len(gerekce) < 10:
         raise ValueError("gerekçe en az 10 karakter olmalı")
+    db_zaman = conn.execute(text("SELECT clock_timestamp()")).scalar_one()
     append_audit(
         conn,
         aktor,
         "guard.kapi_acildi",
         nesne,
-        {"kapi": eylem, "gerekce": gerekce[:1000]},
+        {"kapi": eylem, "gerekce": gerekce[:1000], "db_zaman": db_zaman.isoformat()},
         project_id=pid,
     )
 
