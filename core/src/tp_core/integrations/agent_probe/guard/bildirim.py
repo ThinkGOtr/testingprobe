@@ -66,7 +66,8 @@ def devre_acildi(pid: str) -> None:
 
 
 def yapilandirma_hatasi(pid: str, durum: int, kod: str | None) -> None:
-    """AP Guard ucu 401/404 döndü (Guard bağlanmamış ya da TP SA'sı tanınmıyor; SRE-E4).
+    """AP Guard ucu 401/404 döndü (Guard bağlanmamış ya da TP SA'sı tanınmıyor; SRE-E4) ya da
+    TP SA ↔ org bağı tutmuyor (`403 cross_org` / `invalid_caller` / `sa_mismatch`; T3-Ö4).
     Saatte en çok bir bildirim (proje × durum)."""
     saat = int(time.time() // 3600)
     gonder(

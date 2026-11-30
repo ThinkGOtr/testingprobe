@@ -25,6 +25,10 @@
   (`ApErisilemez`). Bütçesiz çağrılarda (`events`, `feed`, skor, case denetimi) okuma zaman aşımı
   ayrı "yavaşlık" sayacına gider: art arda `YAVAS_ESIGI` (5) → devre 60 sn açılır. `429` ve check
   ucunda `409 policy_publishing` (kısa süreli; K1) erişilemez sayılır ama devreyi saymaz.
+- `403 cross_org` / `invalid_caller` ve SA uyuşmazlığı (`sa_mismatch`) kalıcı yanlış
+  yapılandırmadır (kod-tur3 T3-Ö4): Home bildirimi (`tp.ap_guard.misconfigured`) yazılır, devre
+  sayar; devre bu nedenle açıkken çağıran `ApErisilemez` değil `ApYapilandirmaHatasi` (aynı kod)
+  alır — koruma modunda gereksinim girdisi `defer_then_open` ile açık geçmez.
 """
 
 from __future__ import annotations
@@ -53,6 +57,9 @@ DEVRE_ESIGI: Final = 3
 YAVAS_ESIGI: Final = 5  # bütçesiz çağrıda art arda okuma zaman aşımı (Ö1)
 DEVRE_SURESI_S: Final = 60.0
 YARIS_KODLARI: Final = frozenset({"consent_missing", "not_installed"})
+# Kalıcı yanlış yapılandırma (kod-tur3 T3-Ö4): TP SA ↔ org bağı tutmuyor. Home bildirimi gider,
+# devre sayar; koruma modunda gereksinim girdisi `defer_then_open` ile açık geçmez.
+YANLIS_YAPILANDIRMA_KODLARI: Final = frozenset({"cross_org", "invalid_caller", "sa_mismatch"})
 
 
 class ApHatasi(Exception):
@@ -103,6 +110,7 @@ class _Devre:
     hata: int = 0
     yavas: int = 0
     acik_until: float = 0.0
+    neden: str | None = None  # devreyi açan son hata yanlış yapılandırmaysa kodu (T3-Ö4)
 
 
 TokenSaglayici = Callable[[str], str]
@@ -167,11 +175,22 @@ class HttpAgentProbe:
         with self._kilit:
             self._devreler.pop(pid, None)
 
-    def _hata(self, pid: str, *, yavas: bool = False) -> bool:
+    def _yanlis_yapilandirma(self, pid: str) -> str | None:
+        """Devre açık ve onu açan son hata yanlış yapılandırmaysa kodu (yoksa None)."""
+        with self._kilit:
+            d = self._devreler.get(pid)
+            if d and d.acik_until > self._saat():
+                return d.neden
+            return None
+
+    def _hata(self, pid: str, *, yavas: bool = False, neden: str | None = None) -> bool:
         """Hata sayar; devre bu hatayla açıldıysa True (çağıran bildirim yazabilir).
-        `yavas=True`: bütçesiz çağrıda okuma zaman aşımı (ayrı sayaç, eşik `YAVAS_ESIGI`)."""
+        `yavas=True`: bütçesiz çağrıda okuma zaman aşımı (ayrı sayaç, eşik `YAVAS_ESIGI`).
+        `neden`: yanlış yapılandırma kodu (devre açıkken çağıran `ApYapilandirmaHatasi` alır)."""
         with self._kilit:
             d = self._devreler.setdefault(pid, _Devre())
+            if d.acik_until <= self._saat():
+                d.neden = neden
             if yavas:
                 d.yavas += 1
             else:
@@ -190,21 +209,26 @@ class HttpAgentProbe:
                 log.warning("devre bildirimi yazılamadı (proje %s)", pid)
         return acildi
 
-    def _sa_uyumu(self, ap: ApKurulum, token: str) -> None:
+    def _sa_uyumu(self, ap: ApKurulum, token: str) -> bool:
         """CONTRACT v1.10 (1): TP'nin token e-postası Home `installs.tp.service_account` ile
         (küçük harf) birebir aynı olmalı; değilse AP `403 cross_org` döner. Uyuşmazlık
-        (proje × SA) bir kez error log + `agent_probe.guard_dusus` (kod `sa_mismatch`) olarak
-        görünür kılınır; istek yine gönderilir (karar AP'nindir)."""
+        (proje × SA) bir kez error log + `agent_probe.guard_dusus` (kod `sa_mismatch`) + Home
+        bildirimi (`tp.ap_guard.misconfigured`, T3-Ö4) olarak görünür kılınır; istek yine
+        gönderilir (karar AP'nindir). Uyuşmazlık varsa True (her çağrıda)."""
         if not ap.tp_sa:
-            return
+            return False
         email = _token_email(token)
         if email is None or email == ap.tp_sa:
-            return
+            return False
         anahtar = (ap.pid, email)
         with self._kilit:
             if anahtar in self._sa_uyari:
-                return
+                return True
             self._sa_uyari.add(anahtar)
+        try:
+            self._yapilandirma(ap.pid, 403, "sa_mismatch")
+        except Exception:
+            log.warning("yapılandırma bildirimi yazılamadı (proje %s)", ap.pid)
         log.error(
             "TP servis hesabı Home installs.tp.service_account ile uyuşmuyor (proje %s): AP "
             "403 cross_org dönecek",
@@ -218,6 +242,7 @@ class HttpAgentProbe:
             )
         except Exception:
             log.debug("sa_mismatch denetimi yazılamadı")
+        return True
 
     # ------------------------------------------------------------ çekirdek istek
 
@@ -239,13 +264,16 @@ class HttpAgentProbe:
         if not ap.org_id:
             raise ApYapilandirmaHatasi("org kimliği yok", kod="org_missing")
         if self.devre_acik(ap.pid):
+            neden = self._yanlis_yapilandirma(ap.pid)
+            if neden:  # devreyi yanlış yapılandırma açtı: erişilemezlik değil (T3-Ö4)
+                raise ApYapilandirmaHatasi(f"devre açık ({neden})", durum=403, kod=neden)
             raise ApErisilemez("devre açık", kod="circuit_open")
         try:
             token = self._token(ap.audience)
         except Exception as exc:
             self._hata(ap.pid)
             raise ApErisilemez("servis kimliği alınamadı", kod="token") from exc
-        self._sa_uyumu(ap, token)
+        sa_uyusmaz = self._sa_uyumu(ap, token)
         basliklar = {
             "Authorization": f"Bearer {token}",
             "X-Aiprobe-Project": ap.pid,
@@ -279,7 +307,16 @@ class HttpAgentProbe:
                 self._yapilandirma(ap.pid, durum, kod)
             except Exception:
                 log.warning("yapılandırma bildirimi yazılamadı (proje %s)", ap.pid)
-        if durum == 401 or (durum == 403 and kod in ("cross_org", "invalid_caller")):
+        if durum == 403 and kod in YANLIS_YAPILANDIRMA_KODLARI:
+            # T3-Ö4: TP SA ↔ org bağı tutmuyor (kalıcı). Devre sayar (her istek AP'ye gitmez) ve
+            # Home bildirimi yazılır (dedupe saatte bir); SA uyuşmazlığı kendi koduyla taşınır.
+            kod = "sa_mismatch" if sa_uyusmaz else kod
+            self._hata(ap.pid, neden=kod)
+            try:
+                self._yapilandirma(ap.pid, durum, kod)
+            except Exception:
+                log.warning("yapılandırma bildirimi yazılamadı (proje %s)", ap.pid)
+        if durum == 401 or (durum == 403 and kod in YANLIS_YAPILANDIRMA_KODLARI):
             raise ApYapilandirmaHatasi(f"AP {durum} {kod}", durum=durum, kod=kod)
         if durum == 403 and kod in YARIS_KODLARI:
             raise ApYarisi(f"AP 403 {kod}", durum=403, kod=kod)

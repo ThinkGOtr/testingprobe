@@ -43,7 +43,10 @@ from tp_core.audit.chain import append_audit
 from tp_core.integrations.agent_probe.ap_kurulum import ApKurulum, kurulum
 from tp_core.integrations.agent_probe.guard import depo, motor
 from tp_core.integrations.agent_probe.guard.hazirla import PidUyusmazligi
-from tp_core.integrations.agent_probe.guard.istemci import ApYapilandirmaHatasi
+from tp_core.integrations.agent_probe.guard.istemci import (
+    YANLIS_YAPILANDIRMA_KODLARI,
+    ApYapilandirmaHatasi,
+)
 from tp_core.integrations.agent_probe.guard.kip import baglayici, etkin_mod, guard_kipi
 from tp_core.ports import GuardDecision, GuardRequest, GuardSegment
 from tp_core.proje import mevcut_pid
@@ -223,6 +226,7 @@ def girdi_denetimi(
     if kip == "http" and mode == "shadow":
         return _gozlem(engine, istek, req_id, kaynak_hash, istisna)
     hata: str | None = None
+    yanlis_yapilandirma = False
     try:
         sonuc = motor.guard_check(
             istek,
@@ -232,6 +236,11 @@ def girdi_denetimi(
         )
     except ApYapilandirmaHatasi as exc:
         hata = "guard_dusus"
+        # T3-Ö4: TP SA ↔ org bağı tutmuyor → yanlış yapılandırma; açık geçiş yok (kota gibi).
+        # (401 bu sınıfa girmez: Guard bağlanmamış / token sorunu — erişilemez kuralı sürer.)
+        yanlis_yapilandirma = exc.durum == 403 and exc.kod in YANLIS_YAPILANDIRMA_KODLARI
+        if yanlis_yapilandirma:
+            hata = f"yapilandirma:{exc.kod}"
         _audit(
             engine,
             "agent_probe.guard_dusus",
@@ -274,12 +283,15 @@ def girdi_denetimi(
     if (
         ap.on_unavailable == "defer_then_open"
         and not kota  # kota kaynaklı degraded erişilemezlik değildir (§5.3)
+        and not yanlis_yapilandirma  # TP SA ↔ org bağı tutmuyor: kapalı yön (T3-Ö4)
         and yerel.decision in ("allow", "allow_quoted")
     ):
         return GirdiSonucu("denetlenmedi", mode, None, False, istisna)
-    raise PermanentJobError(
-        "AP kotası dolu: denetlenmedi" if kota else "AP erişilemedi: denetlenmedi"
-    )
+    if kota:
+        raise PermanentJobError("AP kotası dolu: denetlenmedi")
+    if yanlis_yapilandirma:
+        raise PermanentJobError(f"AP yapılandırması hatalı ({hata}): denetlenmedi")
+    raise PermanentJobError("AP erişilemedi: denetlenmedi")
 
 
 def _gozlem(
