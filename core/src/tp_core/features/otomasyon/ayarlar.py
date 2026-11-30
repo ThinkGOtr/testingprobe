@@ -97,10 +97,13 @@ def jira_sim_mi() -> bool:
     """Bağlı Jira simülatör mü: yapılandırma sim'i gösterir VE uç `/health`'te kendini jira-sim
     olarak tanıtır (önbellekli). Belirlenemezse gerçek sayılır (False)."""
     try:
-        from tp_core.integrations.jira import get_jira_settings
+        from tp_core.integrations.jira import get_jira_settings, oauth_kipi
 
         ayar = get_jira_settings()
-        if not ayar.is_simulator:
+        # Gerçek Jira (token/App ya da OAuth: taban `api.atlassian.com`) burada döner: core-api'de
+        # Jira istemcisi kurulmaz, dış çağrı yapılmaz. Yalnız sim adresinde sim'in `/health`'i
+        # (önbellekli) sorulur (kod-tur3 QA Y3-Ö1 doğrulaması).
+        if not ayar.is_simulator or oauth_kipi(ayar.pid):
             return False
         anahtar = str(ayar.jira_base_url)
     except Exception:

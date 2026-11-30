@@ -1112,9 +1112,10 @@ def _jira_sim_mi() -> bool:
     if f is not None:
         return bool(f())
     from tp_core.features.requirements import services as req_services
-    from tp_core.integrations.jira import get_jira_settings
+    from tp_core.integrations.jira import get_jira_settings, oauth_kipi
 
-    if not get_jira_settings().is_simulator:
+    ayar = get_jira_settings()
+    if not ayar.is_simulator or oauth_kipi(ayar.pid):  # gerçek Jira: istemci kurulmaz
         return False
     dogrula = getattr(req_services.jira(), "simulator_mu", None)
     return bool(dogrula()) if callable(dogrula) else False

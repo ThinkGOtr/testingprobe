@@ -295,10 +295,17 @@ def _red_tekrar_suzgeci_temiz() -> None:
 def _jira_sim_onbellegi_temiz() -> None:
     """`ayarlar.jira_sim_mi` sonucu süreç içinde önbelleklenir (olumsuz sonuç `SIM_NEGATIF_S`):
     önceki bir testin Jira'sız ortamı sonraki testin tetik varsayılanını (`acik`) etkilemesin
-    (dev birleştirmesinde test sırası değişince görüldü)."""
+    (dev birleştirmesinde test sırası değişince görüldü).
+
+    `get_jira_settings` önbelleği de temizlenir: anahtarı `(pid, surum)` ve env kipinde sürüm
+    sabittir ("env"); önceki testin varsayılan (sim) Jira ayarı, sonraki testin `JIRA_BASE_URL`
+    monkeypatch'ini örtüyordu (kod-tur3 QA Y3-Ö1: `test_ap_cagrisi`/`test_denetim` →
+    `test_core_api_ucu_senkron_dis_cagri_yapmaz`)."""
     from tp_core.features.otomasyon.ayarlar import sim_onbellegini_temizle
+    from tp_core.integrations.jira import get_jira_settings
 
     sim_onbellegini_temizle()
+    get_jira_settings.cache_clear()
 
 
 # ------------------------------------------------- çok proje (TP-COK-PROJE-PLANI §2.4, §7 Ş0)
