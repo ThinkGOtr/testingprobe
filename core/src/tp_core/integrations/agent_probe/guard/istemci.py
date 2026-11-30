@@ -15,9 +15,11 @@
   — isteğin kendisi kalıcı olarak reddedildi; outbox bu satırları `rejected` yazar (kuyruk
   tıkanmaz). `ApUcYok`: `404` — uç bu AP sürümünde yok; outbox o türü bekletir, diğerlerini sürer.
 - Zaman aşımı kanal bütçesinden türer: istekte `budget_ms` varsa istemci `budget_ms + AG_PAYI_S`
-  bekler (toplu girdi 15 sn → 17 sn; asistan 1,2 sn → 1,5 sn). AP bütçe aşımında `200 + degraded` döner.
+  bekler (toplu girdi 15 sn → 17 sn; asistan 1,2 sn → 1,5 sn). AP bütçe aşımında
+  `200 + degraded` döner.
 - Devre kesici (proje başına) yalnız GERÇEK erişilemezlikte sayar: bağlantı hatası/bağlantı zaman
-  aşımı, servis kimliği alınamaması, `5xx`. İstemci tarafı okuma zaman aşımı ve `429` sayılmaz
+  aşımı, servis kimliği alınamaması, `5xx`, Guard ucunda `401`/`404` (SRE-E4: Guard bağlanmamış;
+  ayrıca Home bildirimi). İstemci tarafı okuma zaman aşımı ve `429` sayılmaz
   (AP ayakta ama yavaş/meşgul). Art arda 3 sayım → 60 sn çağrı yapılmaz (`ApErisilemez`).
 """
 
@@ -59,7 +61,8 @@ class ApYapilandirmaHatasi(ApHatasi):
 
 
 class ApKaliciIstekHatasi(ApYapilandirmaHatasi):
-    """400/409/413/422 ya da 403 cross_project: istek kalıcı olarak reddedildi (yeniden denenmez)."""
+    """400/409/413/422 ya da 403 cross_project: istek kalıcı olarak reddedildi (yeniden
+    denenmez)."""
 
 
 class ApUcYok(ApYapilandirmaHatasi):
@@ -104,6 +107,12 @@ def _varsayilan_bildirim(pid: str) -> None:
     bildirim.devre_acildi(pid)
 
 
+def _varsayilan_yapilandirma_bildirimi(pid: str, durum: int, kod: str | None) -> None:
+    from tp_core.integrations.agent_probe.guard import bildirim
+
+    bildirim.yapilandirma_hatasi(pid, durum, kod)
+
+
 def _varsayilan_token(audience: str) -> str:
     from tp_core.auth import aiprobe
 
@@ -121,8 +130,15 @@ class HttpAgentProbe:
         saat: Callable[[], float] = time.monotonic,
         zaman_asimi_s: float = ZAMAN_ASIMI_S,
         devre_acildi: Callable[[str], None] | None = None,
+        yapilandirma_bildirimi: Callable[[str, int, str | None], None] | None = None,
     ) -> None:
         self._token = token or _varsayilan_token
+        # Guard ucunda 401/404 (SRE-E4): Home bildirimi (`bildirim.yapilandirma_hatasi`, dedupe).
+        self._yapilandirma = (
+            yapilandirma_bildirimi
+            if yapilandirma_bildirimi is not None
+            else _varsayilan_yapilandirma_bildirimi
+        )
         # Devre açılınca (proje başına) çağrılır: Home bildirim merkezi (`bildirim.devre_acildi`).
         self._devre_acildi = devre_acildi if devre_acildi is not None else _varsayilan_bildirim
         self._client = httpx.Client(
@@ -207,6 +223,14 @@ class HttpAgentProbe:
             raise ApErisilemez(type(exc).__name__, kod="network") from exc
         durum = yanit.status_code
         kod = _hata_kodu(yanit)
+        if durum == 401 or (durum == 404 and yol.startswith("/v1/guard/")):
+            # SRE-E4: Guard bağlanmamış / kimlik yanlış — AP'ye fiilen ulaşılamıyor: devre sayar,
+            # Home bildirimi yazılır (dedupe); çağıran "denetlenmedi" bandına düşer.
+            self._hata(ap.pid)
+            try:
+                self._yapilandirma(ap.pid, durum, kod)
+            except Exception:
+                log.warning("yapılandırma bildirimi yazılamadı (proje %s)", ap.pid)
         if durum == 401 or (durum == 403 and kod in ("cross_org", "invalid_caller")):
             raise ApYapilandirmaHatasi(f"AP {durum} {kod}", durum=durum, kod=kod)
         if durum == 403 and kod in YARIS_KODLARI:

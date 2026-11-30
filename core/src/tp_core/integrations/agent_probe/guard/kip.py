@@ -7,6 +7,10 @@
 | `installs.ap.state != off` ve AP kurulu/onaylı | `http` (AP; yerel T0a da çalışır) |
 | diğer | `tp` (Temel güvenlik paketi: yalnız yerel T0a) |
 
+Kanal modu (`etkin_mod`): `http` kipinde `modes[system]`; kanal açıkça `off` ise o kanal için
+`tp` (Temel paket: yalnız yerel T0a, AP'ye gidilmez, `guard_karar.mode='tp'`). `sim` kipinde
+`TP_AP_SIM_MODE=enforce` ise sim kararı koruma gibi bağlayıcıdır (prova senaryosu; kod-tur1 Ö5).
+
 Guard kararı replay anahtarına ve `input_hash`'e **girmez**; record kipinde kayda yazılmaz.
 """
 
@@ -21,6 +25,7 @@ from typing import Literal
 from tp_core.integrations.agent_probe.ap_kurulum import ApKurulum, kurulum
 
 GuardKipi = Literal["off", "sim", "tp", "http"]
+EtkinMod = Literal["tp", "sim", "shadow", "enforce"]
 
 _KAPALI: contextvars.ContextVar[bool] = contextvars.ContextVar("tp_guard_kapali", default=False)
 
@@ -58,3 +63,23 @@ def guard_kipi(
         return "sim"
     k = ap or kurulum(pid)
     return "http" if k.guard_acik else "tp"
+
+
+def etkin_mod(kip: str, ap: ApKurulum, system: str) -> EtkinMod:
+    """Kanalın etkin modu: `http` → `modes[system]` (`off` → `tp`); diğer kipler aynen."""
+    if kip == "http":
+        m = ap.kanal_modu(system)
+        return "tp" if m == "off" else m  # type: ignore[return-value]
+    return kip  # type: ignore[return-value]
+
+
+def sim_koruma() -> bool:
+    """`sim` kipinde koruma semantiği (yalnız geliştirici/REPLAY provası).
+
+    `TP_AP_SIM_MODE=enforce` ile açılır."""
+    return (os.environ.get("TP_AP_SIM_MODE") or "").strip().lower() == "enforce"
+
+
+def baglayici(mode: str) -> bool:
+    """Bu moddaki karar iş akışını durdurabilir mi (koruma ya da sim-koruma)."""
+    return mode == "enforce" or (mode == "sim" and sim_koruma())

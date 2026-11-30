@@ -257,3 +257,89 @@ def test_l5_home_tp_ap_kurulu_degil(monkeypatch: pytest.MonkeyPatch) -> None:
     assert ajan_testi.kaynak("abcdef012345", ap=g) == "yok"
     assert installs.installs_ap("abcdef012345")["kurulu"] is False
     assert not installs.ap_etkin("abcdef012345")
+
+
+# ------------------------------------------------------------------ kod-tur1 Ö12 / Ö14
+
+
+def test_home_kipinde_legacy_yedek_kapali(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ö12/K5: CONFIG_SOURCE=home iken Home config yoksa legacy env okunmaz (görünüm off)."""
+    from tp_core.home_config import durum
+
+    class Yedek:
+        def oku(self, pid: str) -> k.ApKurulum:
+            raise AssertionError("home kipinde legacy okunmamalı")
+
+    monkeypatch.setattr(k, "_home_kipi", lambda: True)
+    monkeypatch.setattr(durum, "etkin", lambda pid=None: None)
+    g = k.HomeInstallsKaynagi(Yedek()).oku("p")
+    assert g.state == "off" and not g.ap_kurulu
+
+
+def test_home_kipinde_audience_installs_ten(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from tp_core.home_config import durum
+
+    ham = _cfg(
+        {
+            "state": "shadow",
+            "consent": True,
+            "guard_endpoint": "https://ap/v1/guard",
+            "audience": "ap-aud",
+            "on_unavailable": "defer_then_open",
+        },
+        values={"project.ai_systems": [{"id": "bayi-bot", "kind": "http"}]},
+    )
+    monkeypatch.setattr(k, "_home_kipi", lambda: True)
+    monkeypatch.setattr(durum, "etkin", lambda pid=None: SimpleNamespace(ham=ham))
+    g = k.HomeInstallsKaynagi().oku("p")
+    assert g.audience == "ap-aud" and g.on_unavailable == "defer_then_open"
+
+
+def test_g3_gocu_eksikse_legacy_urunler_ezilmez(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from tp_core.home_config import durum
+
+    ham = _cfg(
+        None, values={"project.ai_systems": [{"id": "tp-assistant", "kind": "tp_assistant"}]}
+    )
+    monkeypatch.setattr(k, "_home_kipi", lambda: True)
+    monkeypatch.setattr(durum, "etkin", lambda pid=None: SimpleNamespace(ham=ham))
+    monkeypatch.setattr(
+        "tp_core.proje.ayar.ayar",
+        lambda ad, pid=None: (
+            '[{"id": "bayi-bot", "ad": "Bayi"}]' if ad == k.ANAHTAR_AI_SYSTEMS else None
+        ),
+    )
+    sinyal: list = []
+    monkeypatch.setattr(k, "_denetim_sinyali", lambda pid, eylem, ozet: sinyal.append(eylem))
+    g = k.HomeInstallsKaynagi().oku("p")
+    assert [s.id for s in g.ai_systems] == ["tp-assistant", "bayi-bot"]
+    assert sinyal == ["agent_probe.g3_gocu_eksik"]
+
+
+def test_okuma_hatasinda_son_basarili_gorunum(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ö12: görünüm okunamazsa Guard sessizce kapanmaz — LKG + denetim sinyali."""
+    sinyal: list = []
+    monkeypatch.setattr(k, "_denetim_sinyali", lambda pid, eylem, ozet: sinyal.append(eylem))
+
+    class Degisken:
+        bozuk = False
+
+        def oku(self, pid: str) -> k.ApKurulum:
+            if self.bozuk:
+                raise ValueError("beklenmeyen modes biçimi")
+            return k.ApKurulum(pid=pid, state="enforce", onay=True, ap_url="https://ap")
+
+    kaynak = Degisken()
+    k.kaynak_ayarla(kaynak)
+    try:
+        assert k.kurulum("p").state == "enforce"
+        kaynak.bozuk = True
+        assert k.kurulum("p").state == "enforce"
+        assert sinyal == ["agent_probe.guard_dusus"]
+        assert k.kurulum("q").state == "off"  # LKG yok → Temel paket
+    finally:
+        k.kaynak_ayarla(None)

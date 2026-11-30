@@ -43,7 +43,13 @@ export function GuardDurumu({
   const rol = useOturum().kullanici?.rol ?? null;
   if (!guard) return null;
   const gozlemSatiri =
-    guard.gozlem_olay_sayisi != null && rol && GOZLEM_ROLLERI.has(rol) ? (
+    // Gözlem modu TP'yi asla bloklamaz: yalnız bilgi satırı (admin/denetçi), ve yalnız gözlem
+    // modunda gerçekten olay varken (AP'siz/temiz projede "0 olay" gösterilmez; kod-tur1 K12).
+    guard.gozlem_olay_sayisi != null &&
+    guard.gozlem_olay_sayisi > 0 &&
+    guard.mode === "shadow" &&
+    rol &&
+    GOZLEM_ROLLERI.has(rol) ? (
       <p className="soluk kucuk" data-testid="guard-gozlem">
         Agent Probe gözlem: {guard.gozlem_olay_sayisi} olay{guard.olay_no || guard.check_id ? ` (${guard.olay_no ?? guard.check_id})` : ""}
       </p>

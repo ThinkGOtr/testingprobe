@@ -76,6 +76,24 @@ UST_SINIR: Final = 10_000
 TUR_PARTI_SINIRI: Final = 20  # turda en çok 2000 olay (uzun kuyruk birkaç turda boşalır)
 FEED_SAYFA: Final = 5
 SEGMENT_TAVANI: Final = 32 * 1024
+OLAY_METIN_TAVANI: Final = 224 * 1024  # AP istek yumuşak sınırı 256 KB (Ö-13: 32 KB'ta kırpma yok)
+
+
+def _segmentler(segment_id: str, metin: str) -> list[GuardSegment]:
+    """Uzun içerik ≤32 KB parçalara bölünür (AP segment sınırı); toplam ≤`OLAY_METIN_TAVANI`."""
+    metin = metin[:OLAY_METIN_TAVANI]
+    if len(metin) <= SEGMENT_TAVANI:
+        return [GuardSegment(id=segment_id, text=metin, source="model")]
+    return [
+        GuardSegment(
+            id=f"{segment_id}#{i // SEGMENT_TAVANI}",
+            text=metin[i : i + SEGMENT_TAVANI],
+            source="model",
+        )
+        for i in range(0, len(metin), SEGMENT_TAVANI)
+    ]
+
+
 PARTI_BAYT: Final = 900 * 1024  # AP `/v1/guard/events` ve `:ingest` gövde sınırı 1 MB
 TARAMA_PENCERESI_GUN: Final = depo.TARAMA_PENCERESI_GUN
 TUR_SILME: Final = depo.TUR_SILME
@@ -198,7 +216,7 @@ def guard_event_kur(conn: Connection, o: depo.OutboxSatiri) -> GuardEvent | None
         occurred_at=o.olusturma,
         system=o.system,
         channel=kanal,  # type: ignore[arg-type]
-        segments=[GuardSegment(id=segment_id, text=metin[:SEGMENT_TAVANI], source="model")],
+        segments=_segmentler(segment_id, metin),
         correlation=korelasyon,
         local_decision=yerel,
         reason=o.reason if o.reason in ("mirror", "telafi", "sample") else "mirror",  # type: ignore[arg-type]

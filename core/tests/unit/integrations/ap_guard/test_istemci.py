@@ -181,3 +181,20 @@ def test_zaman_asimi_butceden_turer() -> None:
     _istemci(h).check(AP, ISTEK.model_copy(update={"budget_ms": 1200}))
     assert gorulen["t"] == pytest.approx(1.5)
     assert ist.zaman_asimi(None) == ist.ZAMAN_ASIMI_S
+
+
+def test_guard_ucunda_401_404_devre_sayar_ve_bildirir() -> None:
+    """SRE-E4: Guard bağlanmamış (404) / kimlik yanlış (401) → devre + Home bildirimi."""
+    bildirimler: list = []
+    c = ist.HttpAgentProbe(
+        token=lambda a: "t",
+        transport=httpx.MockTransport(lambda r: httpx.Response(404, json={"error": "nf"})),
+        saat=lambda: 0.0,
+        devre_acildi=lambda pid: None,
+        yapilandirma_bildirimi=lambda pid, d, k: bildirimler.append((pid, d)),
+    )
+    for _ in range(3):
+        with pytest.raises(ist.ApYapilandirmaHatasi):
+            c.check(AP, ISTEK)
+    assert c.devre_acik(AP.pid)
+    assert bildirimler and bildirimler[0] == (AP.pid, 404)

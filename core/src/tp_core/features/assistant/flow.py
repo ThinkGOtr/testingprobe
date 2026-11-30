@@ -1329,41 +1329,44 @@ def cevapla(
 
         ekran = _dil_durumu_ekle(_ekran_baglami(m, oneri_baglami), m)
         try:
-            sonuc = gw.run_agent(
-                m.hedef_amac,
-                BUNDLE,
-                ilk_mesaj(
-                    m,
-                    ekran=ekran,
-                    kural_onerileri=kural_onerileri,
-                    gecmis=gecmis,
-                    sir_degerleri=ab.sir_degerleri,
-                    sinyaller=sinyaller,
-                    rules_dir=rules_dir,
-                ),
-                araclar.specs,
-                araclar.execute,
-                sema,
-                replay_key={},
-                max_turns=MAX_TURNS,
-                workflow_id=None,
-                on_step=adim,
-                is_snapshot=lambda *_: False,
-                call_id=cid,
-                tool_channel="asistan",
-                caller_user_id=m.kullanici_id,
-                ek={
-                    "kanal": "asistan",
-                    "kullanici_id": str(m.kullanici_id),
-                    "mesaj_id": str(m.id),
-                    **({"tetik": AP_TETIK} if ap_cagrisi else {}),
-                },
-                masking_session=oturum,
-                bitis=bitis,
-                should_stop=mesaj_durumu.durdurma_kontrolu(engine, m.id),
-                toparlama=True,
-                sistem_eki=guvenlik_cikti.sistem_eki(),
-            )
+            from tp_core.integrations.agent_probe.guard.kancalar import sentetik
+
+            with sentetik(ap_cagrisi):  # AP çağrısı: araç sonuçları AP'ye aynalanmaz
+                sonuc = gw.run_agent(
+                    m.hedef_amac,
+                    BUNDLE,
+                    ilk_mesaj(
+                        m,
+                        ekran=ekran,
+                        kural_onerileri=kural_onerileri,
+                        gecmis=gecmis,
+                        sir_degerleri=ab.sir_degerleri,
+                        sinyaller=sinyaller,
+                        rules_dir=rules_dir,
+                    ),
+                    araclar.specs,
+                    araclar.execute,
+                    sema,
+                    replay_key={},
+                    max_turns=MAX_TURNS,
+                    workflow_id=None,
+                    on_step=adim,
+                    is_snapshot=lambda *_: False,
+                    call_id=cid,
+                    tool_channel="asistan",
+                    caller_user_id=m.kullanici_id,
+                    ek={
+                        "kanal": "asistan",
+                        "kullanici_id": str(m.kullanici_id),
+                        "mesaj_id": str(m.id),
+                        **({"tetik": AP_TETIK} if ap_cagrisi else {}),
+                    },
+                    masking_session=oturum,
+                    bitis=bitis,
+                    should_stop=mesaj_durumu.durdurma_kontrolu(engine, m.id),
+                    toparlama=True,
+                    sistem_eki=guvenlik_cikti.sistem_eki(),
+                )
             with engine.begin() as conn:
                 _adim(conn, m, ADIM_DOGRULANIYOR)
             harcama = harcama_oku(engine, cid, gw)

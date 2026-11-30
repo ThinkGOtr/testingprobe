@@ -8,11 +8,15 @@ Tüketici amaçlar (consistency_check, design_model, case_generation, case_deepe
 decision_table_draft) AP'ye gitmez, `tuketici_engeli` ile bu satırı okur.
 
 Mod × kanal (gereksinim girdisi satırı):
-- `tp` / `sim` (Temel paket, REPLAY): yerel T0a bulgusu yalnız uyarıdır; iş asla durmaz.
+- `tp` / `sim` (Temel paket, REPLAY; kanal modu `off` da `tp`'dir): yerel T0a bulgusu yalnız
+  uyarıdır; iş durmaz. İstisna: `TP_AP_SIM_MODE=enforce` ile sim provası koruma gibi davranır
+  (kesin T0 bulgusu → `block` → `failed` + rozet; kod-tur1 Ö5).
 - Gözlem: AP senkron (3 s) çağrılır ama bağlayıcı değildir; erişilemezse iş hemen sürer ve
   karar `denetlenmedi` yazılır (telafi T-A2).
-- Koruma: AP kararı bağlayıcıdır (`block` → `PermanentJobError('AP engelledi: APG-…')`);
-  erişilemezse fail-defer: `GuardErtele` 1/5/15 dk, toplam >30 dk → `on_unavailable`.
+- Koruma: AP kararı bağlayıcıdır (`block` → `PermanentJobError('AP engelledi: APG-…')`). İstek
+  `budget_ms=15000` taşır; istemci ≈17 sn bekler (E1). Kota dışı `degraded` yanıt bağlayıcı
+  sayılmaz, ertelenir ve önbelleğe alınmaz (Ö1). Erişilemezse fail-defer: `GuardErtele`
+  1/5/15 dk, toplam >30 dk → `on_unavailable`.
 
 İstisna (`guard_istisna`, aynı `kaynak_hash`) varsa içerik yine denetlenir ama engellenmez.
 Yarış (`403 consent_missing|not_installed`) → o çağrı `tp` kipinde; olay yazılmaz. Yapılandırma
@@ -36,7 +40,7 @@ from tp_core.integrations.agent_probe.ap_kurulum import ApKurulum, kurulum
 from tp_core.integrations.agent_probe.guard import depo, motor
 from tp_core.integrations.agent_probe.guard.hazirla import PidUyusmazligi
 from tp_core.integrations.agent_probe.guard.istemci import ApYapilandirmaHatasi
-from tp_core.integrations.agent_probe.guard.kip import guard_kipi
+from tp_core.integrations.agent_probe.guard.kip import baglayici, etkin_mod, guard_kipi
 from tp_core.ports import GuardDecision, GuardRequest, GuardSegment
 from tp_core.proje import mevcut_pid
 from tp_core.workflow.jobs import PermanentJobError
@@ -46,6 +50,8 @@ log = logging.getLogger(__name__)
 SYSTEM: Final = "tp.requirement_review"
 AKTOR: Final = "system"
 GOZLEM_ZAMAN_ASIMI_S: Final = 3.0
+TOPLU_BUTCE_MS: Final = 15000  # AP toplu kanal bütçesi; istemci budget_ms + ağ payı bekler (E1)
+GOZLEM_BUTCE_MS: Final = 3000  # gözlem: AP bütçeye uyar, hakemi arka planda bitirir (AP-G)
 ERTELEME_S: Final = (60.0, 300.0, 900.0)
 ERTELEME_TOPLAM_S: Final = 30 * 60
 GECERLILIK: Final = timedelta(seconds=depo.KARAR_GECERLILIK_S)
@@ -97,7 +103,7 @@ def _ertele_durumu(yuk: Mapping[str, Any], simdi: datetime) -> tuple[int, float]
 
 
 def _kanal_modu(kip: str, ap: ApKurulum) -> str:
-    return ap.kanal_modu(SYSTEM) if kip == "http" else kip
+    return etkin_mod(kip, ap, SYSTEM)
 
 
 def _audit(engine: Engine, eylem_kodu: str, req_id: uuid.UUID, ozet: Mapping[str, Any]) -> None:
@@ -186,6 +192,7 @@ def girdi_denetimi(
         son is not None
         and son.mode == mode
         and son.decision != "denetlenmedi"
+        and not son.degraded  # degraded satır önbellekte "yeniden sor" sayılır (Ö1)
         and simdi - son.olusturma < GECERLILIK
     ):
         _engel_mi(son.decision, son.mode, son.check_id, istisna, engine, req_id, kaynak_hash)
@@ -207,6 +214,7 @@ def girdi_denetimi(
             "content_hash": kaynak_hash,
             "requirement_ref": jira_key or str(req_id),
         },
+        budget_ms=GOZLEM_BUTCE_MS if mode == "shadow" else TOPLU_BUTCE_MS,
     )
     hata: str | None = None
     try:
@@ -214,7 +222,7 @@ def girdi_denetimi(
             istek,
             gateway_mode=gateway_mode,
             ap=ap,
-            zaman_asimi_s=GOZLEM_ZAMAN_ASIMI_S if mode == "shadow" else None,
+            zaman_asimi_s=None,  # budget_ms + ağ payı (istemci)
         )
     except ApYapilandirmaHatasi as exc:
         hata = "guard_dusus"
@@ -230,6 +238,19 @@ def girdi_denetimi(
         _audit(engine, "agent_probe.pid_uyusmazligi", req_id, {"system": SYSTEM})
         sonuc = None
 
+    # Koruma modunda AP bütçe aşımıyla dönen `degraded` karar (kota dışı) bağlayıcı `allow`
+    # sayılmaz: erişilemez gibi ertelenir; önbelleğe yazılmaz (Ö1). Gözlemde satır `degraded`
+    # işaretiyle yazılır ve sonraki çağrıda yeniden sorulur.
+    degraded = (
+        sonuc is not None
+        and not sonuc.erisilemedi
+        and sonuc.karar.kaynak == "ap"
+        and sonuc.karar.degraded
+        and sonuc.karar.degraded_reason != "quota"
+    )
+    if degraded and mode == "enforce":
+        hata = "degraded"
+        sonuc = motor.GuardSonucu(sonuc.kip, sonuc.yerel, sonuc.yerel, erisilemedi=True)
     if sonuc is not None and not sonuc.erisilemedi:
         karar = sonuc.karar
         # Yarışta (403 consent/not_installed) kip `tp`'ye düşmüştür: satır `tp` modunda yazılır.
@@ -266,10 +287,11 @@ def _engel_mi(
     req_id: uuid.UUID,
     kaynak_hash: str,
 ) -> None:
-    """Yalnız koruma modundaki AP `block` kararı bağlayıcıdır (istisna yoksa). Engelde Jira
+    """Yalnız koruma modundaki (ya da `TP_AP_SIM_MODE=enforce` sim provasındaki) `block` kararı
+    bağlayıcıdır (istisna yoksa). Engelde Jira
     etiketi (K6) kuyruğa girer; engel yoksa ve daha önce etiket eklendiyse kaldırma kuyruğa girer.
     Etiket işi `(kaynak_hash, check_id)` başına idempotenttir; hatası işi etkilemez."""
-    engel = mode == "enforce" and decision == "block" and not istisna
+    engel = baglayici(mode) and decision == "block" and not istisna
     _jira_etiketi(engine, req_id, kaynak_hash, check_id, kaldir=not engel)
     if engel:
         raise PermanentJobError(f"AP engelledi: {check_id or 'APG-?'}")
@@ -301,7 +323,7 @@ def tuketici_engeli(engine: Engine, req_id: uuid.UUID, kaynak_hash: str) -> str 
     pid = mevcut_pid()
     with engine.connect() as c:
         son = depo.son_karar(c, pid, req_id, kaynak_hash)
-        if son is None or son.mode != "enforce":
+        if son is None or not baglayici(son.mode):
             return None
         if depo.istisna_gecerli(c, pid, kaynak_hash, datetime.now(UTC)):
             return None

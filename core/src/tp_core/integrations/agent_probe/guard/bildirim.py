@@ -14,6 +14,7 @@ from typing import Any
 log = logging.getLogger(__name__)
 
 SABLON_DEVRE: str = "tp.ap_guard.circuit_open"
+SABLON_YAPILANDIRMA: str = "tp.ap_guard.misconfigured"
 
 
 def gonder(
@@ -61,4 +62,17 @@ def devre_acildi(pid: str) -> None:
         params={"sure_s": 60},
         severity="warning",
         dedupe_key=f"ap-devre:{pid}:{saat}",
+    )
+
+
+def yapilandirma_hatasi(pid: str, durum: int, kod: str | None) -> None:
+    """AP Guard ucu 401/404 döndü (Guard bağlanmamış ya da TP SA'sı tanınmıyor; SRE-E4).
+    Saatte en çok bir bildirim (proje × durum)."""
+    saat = int(time.time() // 3600)
+    gonder(
+        pid,
+        SABLON_YAPILANDIRMA,
+        params={"durum": durum, "kod": kod or ""},
+        severity="error",
+        dedupe_key=f"ap-yapilandirma:{pid}:{durum}:{saat}",
     )

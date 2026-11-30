@@ -217,21 +217,37 @@ def acik_yuksek_bulgu(
     *,
     workflow_id: uuid.UUID | None = None,
     requirement_id: uuid.UUID | None = None,
+    sonra: datetime | None = None,
 ) -> str | None:
-    """Dış yazım kapısı (a): bu iş akışında/gereksinimde istisnasız yüksek ciddiyetli bulgu."""
+    """Dış yazım kapısı (a): bu iş akışında/gereksinimde geçerli istisnası olmayan, yüksek
+    ciddiyetli, BAĞLAYICI moddaki (`shadow` değil) `block`/`redact` bulgusu.
+
+    - Gözlem (`mode='shadow'`) bulguları kapıyı kapatmaz (karar: gözlem modu TP'yi asla
+      bloklamaz; portalda yalnız bilgi satırı).
+    - İstisna `istisna_gecerli` ile aynı kurala bağlıdır: verilmiş, geri alınmamış, süresi
+      dolmamış (kod-tur1 Ö3).
+    - `sonra` verilirse yalnız o andan SONRA oluşan bulgular sayılır (owner açışı yalnız açılış
+      anındaki bulguları kapsar).
+    - Dönüş: AP bulgusunda `check_id`, Temel paket (yerel T0) bulgusunda `'T0'`."""
     if workflow_id is None and requirement_id is None:
         return None
     r = conn.execute(
         text(
             "SELECT coalesce(b.check_id, 'T0') FROM guard_bulgu b WHERE b.project_id = :pid "
             "AND b.severity IN ('high', 'critical') AND b.decision IN ('block', 'redact') "
+            "AND b.mode <> 'shadow' "
+            "AND (CAST(:sonra AS timestamptz) IS NULL "
+            "OR b.olusturma > CAST(:sonra AS timestamptz)) "
             "AND ((CAST(:w AS uuid) IS NOT NULL AND b.workflow_id = CAST(:w AS uuid)) OR "
             "(CAST(:r AS uuid) IS NOT NULL AND b.requirement_id = CAST(:r AS uuid))) "
             "AND NOT EXISTS (SELECT 1 FROM guard_istisna i WHERE i.project_id = b.project_id "
-            "AND i.check_id = b.check_id AND i.olay = 'granted') "
+            "AND i.check_id = b.check_id AND i.olay = 'granted' "
+            "AND (i.son_gecerlilik IS NULL OR i.son_gecerlilik > now()) "
+            "AND NOT EXISTS (SELECT 1 FROM guard_istisna x WHERE x.project_id = i.project_id "
+            "AND x.exception_id = i.exception_id AND x.olay = 'revoked')) "
             "ORDER BY b.olusturma DESC LIMIT 1"
         ),
-        {"pid": pid, "w": workflow_id, "r": requirement_id},
+        {"pid": pid, "w": workflow_id, "r": requirement_id, "sonra": sonra},
     ).scalar()
     return r
 

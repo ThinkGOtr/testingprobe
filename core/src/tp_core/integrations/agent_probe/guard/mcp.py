@@ -22,7 +22,7 @@ from tp_core.integrations.agent_probe.ap_kurulum import kurulum
 from tp_core.integrations.agent_probe.guard import depo, motor, t0
 from tp_core.integrations.agent_probe.guard.hazirla import PidUyusmazligi
 from tp_core.integrations.agent_probe.guard.istemci import ApYapilandirmaHatasi
-from tp_core.integrations.agent_probe.guard.kip import guard_kipi, model_kipi
+from tp_core.integrations.agent_probe.guard.kip import etkin_mod, guard_kipi, model_kipi
 from tp_core.ports import GuardRequest, GuardSegment
 
 SYSTEM: Final = "tp.mcp"
@@ -56,7 +56,7 @@ def get_requirement_guard(
     kip = guard_kipi(pid, gateway_mode=gm, ap=ap)
     if kip != "http":
         return dict(sonuc)  # AP'siz projede (Temel paket) ve REPLAY'de kanal değişmez
-    mode = ap.kanal_modu(SYSTEM) if kip == "http" else kip
+    mode = etkin_mod(kip, ap, SYSTEM)
     rid = uuid.UUID(str(sonuc["requirement_id"]))
     kaynak_hash = str(sonuc.get("onaylanan_hash") or "")
     engine = get_engine()
@@ -141,7 +141,7 @@ def submit_guard(
     kip = guard_kipi(pid, gateway_mode=gateway_mode or model_kipi(), ap=ap)
     if kip != "http":
         return None
-    mode = ap.kanal_modu(SYSTEM) if kip == "http" else kip
+    mode = etkin_mod(kip, ap, SYSTEM)
     metin = json.dumps({"cases": list(cases or []), "ozet": ozet}, ensure_ascii=False, default=str)
     sonuc = t0.tara([("mcp:submit_draft_cases", metin)], "input")
     kodlar = sorted({f.check for f in sonuc.findings})

@@ -231,30 +231,61 @@ def record_ai_call(
 
 
 def _guard_outbox(conn: Connection, pid: str, values: Mapping[str, Any]) -> None:
-    """AP Guard asenkron yansıtma (v4.1 §5.4): çıktı kancası satırın `ek.guard_mirror`'ına işaret
-    koyduysa outbox'a **referans** (içerik değil) aynı bağlantıyla, aynı işlemde eklenir."""
+    """AP Guard asenkron yansıtma (v4.1 §5.4): çıktı kancası satırın `ek.guard_mirror`'ına,
+    gözlemdeki ön kontrol `ek.guard.mirror_input`'una işaret koyduysa outbox'a **referans**
+    (içerik değil) aynı bağlantıyla, aynı işlemde eklenir."""
     ek = values.get("ek")
     if isinstance(ek, str):
         try:
             ek = json.loads(ek)
         except ValueError:
             return
-    isaret = ek.get("guard_mirror") if isinstance(ek, Mapping) else None
-    if not isinstance(isaret, Mapping) or not isaret.get("system"):
+    if not isinstance(ek, Mapping):
         return
+    guard = ek.get("guard")
+    isaretler = [
+        ek.get("guard_mirror"),
+        guard.get("mirror_input") if isinstance(guard, Mapping) else None,
+    ]
+    for isaret in isaretler:
+        if not isinstance(isaret, Mapping) or not isaret.get("system"):
+            continue
+        _outbox_isareti(conn, pid, "ai_call", values["id"], isaret, "output")
+
+
+def _outbox_isareti(
+    conn: Connection,
+    pid: str,
+    kaynak_tablo: str,
+    kaynak_id: Any,
+    isaret: Mapping[str, Any],
+    varsayilan_kanal: str,
+) -> None:
     from tp_core.integrations.agent_probe.guard import depo
 
     depo.outbox_ekle(
         conn,
         pid,
         tur="guard_event",
-        kaynak_tablo="ai_call",
-        kaynak_id=values["id"],
+        kaynak_tablo=kaynak_tablo,
+        kaynak_id=kaynak_id,
         system=str(isaret["system"]),
-        channel=str(isaret.get("channel") or "output"),
+        channel=str(isaret.get("channel") or varsayilan_kanal),
         reason=str(isaret.get("reason") or "mirror"),
         meta={k: v for k, v in isaret.items() if k in ("workflow_id", "karar", "kaynak")},
     )
+
+
+def _arac_aynasi(conn: Connection, pid: str, tool_call_id: Any) -> None:
+    """Gözlemde araç sonucu AP'ye asenkron (kod-tur1 Ö9): kancanın bıraktığı işaret tüketilir."""
+    try:
+        from tp_core.integrations.agent_probe.guard.kancalar import arac_aynasi_al
+
+        isaret = arac_aynasi_al()
+    except Exception:
+        return
+    if isinstance(isaret, Mapping) and isaret.get("system"):
+        _outbox_isareti(conn, pid, "tool_call", tool_call_id, isaret, "tool_result")
 
 
 def record_tool_call(
@@ -279,6 +310,7 @@ def record_tool_call(
             },
             project_id=pid,
         )
+        _arac_aynasi(conn, pid, values["id"])
     return values["id"]
 
 

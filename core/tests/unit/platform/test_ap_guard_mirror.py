@@ -397,9 +397,24 @@ def test_telafi_adaylari_ve_deneme(
         _karar(engine, P1, rid, None, "denetlenmedi")
         with engine.begin() as c:
             assert isler.telafileri_kuyruga(c, P1) == 1
-            assert isler.telafileri_kuyruga(c, P1) == 1  # aynı iş (idempotent)
+            assert isler.telafileri_kuyruga(c, P1) == 0  # bekleyen telafisi olan atlanır
             n = c.execute(text("SELECT count(*) FROM job WHERE tur = 'guard.telafi'")).scalar_one()
         assert n == 1
+        # Ö2: başarısız biten telafi kalıcı değil — 1 saat sonra yeni dalgada yeniden kuyruğa girer
+        with engine.begin() as c:
+            c.execute(
+                text(
+                    "UPDATE job SET durum = 'failed', guncelleme = now() - interval '2 hours' "
+                    "WHERE tur = 'guard.telafi'"
+                )
+            )
+        monkeypatch.setattr("time.time", lambda: 10_000_000.0)
+        with engine.begin() as c:
+            assert isler.telafileri_kuyruga(c, P1) == 1
+            n = c.execute(text("SELECT count(*) FROM job WHERE tur = 'guard.telafi'")).scalar_one()
+        assert n == 2
+        monkeypatch.undo()
+        monkeypatch.setenv("TP_MODEL_MODE", "live")
         assert jobq.REGISTRY[isler.JOB_TELAFI].max_deneme == 4
         ap.durum = 503
         with pytest.raises(RuntimeError):
