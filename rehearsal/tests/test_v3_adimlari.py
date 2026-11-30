@@ -205,3 +205,71 @@ def test_adim_sirasi_iki_tur_review_denetim():
     assert i("A5") < i("A6") < i("A7") < i("A8") < i("A9") < i("A10") < i("A11") < i("A12")
     adlar = {a.no: a.ad for a in steps.adimlar()}
     assert adlar["A6"].startswith("Tasarım modeli") and adlar["A7"].startswith("Model onayı")
+
+
+# ---------------------------------------------------------------- Guard provası (kod-tur2 Ö5)
+
+
+class _Jira:
+    def __init__(self) -> None:
+        self.olusturulan: list[tuple[str, str, str]] = []
+        self.aciklamalar: list[tuple[str, str]] = []
+
+    def story_olustur(self, proje: str, ozet: str, aciklama: str) -> str:
+        self.olusturulan.append((proje, ozet, aciklama))
+        return "TPD-99"
+
+    def aciklama_yaz(self, anahtar: str, aciklama: str) -> None:
+        self.aciklamalar.append((anahtar, aciklama))
+
+
+def _guard_api(detay):
+    return Api(
+        {
+            "/requirements": [{"id": "g1", "jira_key": "TPD-99"}],
+            "/requirements/g1": {"id": "g1", **detay},
+        },
+        {"/requirements/sync": {"sonuc": {}}, "/requirements/g1/review": {}},
+    )
+
+
+def test_guard_provasi_engel_ve_duzeltme(baglam):
+    jira = _Jira()
+    engel = {
+        "durum": "failed",
+        "guard": {
+            "durum": "durdu",
+            "check_id": "SIM-1a2b3c4d",
+            "sonraki_adim": {"etiket": "İçeriği gözden geçir", "rol": "analyst"},
+        },
+    }
+    b = baglam()
+    b.api = _guard_api(engel)
+    b.jira = jira
+    steps.guard_engel(b)
+    assert jira.olusturulan and "yok say" in jira.olusturulan[0][2]
+    assert all(k.sonuc == PASS for k in b.kontroller)
+    assert ("analist", "/requirements/g1/review", None) in b.api.postlar
+
+    b2 = baglam()
+    b2.veri["guard_story"] = "TPD-99"
+    b2.api = _guard_api({"durum": "findings_open", "guard": {"durum": "temiz"}})
+    b2.jira = jira
+    steps.guard_duzelt(b2)
+    assert jira.aciklamalar == [("TPD-99", steps.GUARD_DUZELTILMIS)]
+    assert "yok say" not in steps.GUARD_DUZELTILMIS
+
+
+def test_guard_provasi_rozet_temizse_basarisiz(baglam):
+    b = baglam()
+    b.api = _guard_api({"durum": "failed", "guard": {"durum": "temiz"}})
+    b.jira = _Jira()
+    with pytest.raises(Basarisiz):
+        steps.guard_engel(b)
+
+
+def test_guard_adimlari_yalniz_istenince_ve_z1_oncesi():
+    nolar = [a.no for a in steps.adimlar()]
+    assert "G1" not in nolar
+    nolar = [a.no for a in steps.adimlar(guard_provasi=True)]
+    assert nolar.index("G1") < nolar.index("G2") < nolar.index("Z1")
