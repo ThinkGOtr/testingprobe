@@ -14,6 +14,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
+from tp_core.db.migrasyon_koruma import yikici_downgrade_izni
+
 revision: str = "0055"
 down_revision: str | None = "0054"
 branch_labels: str | Sequence[str] | None = None
@@ -25,4 +27,5 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    yikici_downgrade_izni(revision, "asistan_denetim.ap_check_id")
     op.drop_column("asistan_denetim", "ap_check_id")

@@ -21,6 +21,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
+from tp_core.db.migrasyon_koruma import yikici_downgrade_izni
+
 revision: str = "0054"
 down_revision: str | None = "0053"
 branch_labels: str | Sequence[str] | None = None
@@ -95,6 +97,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    yikici_downgrade_izni(
+        revision, "ap_asistan_isi, ai_sistemi_eslemesi, ai_system_id ve asistan_sohbet.gizli"
+    )
     baglanti = op.get_bind()
     sayi = baglanti.execute(sa.text("SELECT count(*) FROM asistan_mesaj WHERE tetik = 'ap'"))
     if sayi.scalar_one():
