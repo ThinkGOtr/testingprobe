@@ -15,6 +15,7 @@ import { paneliAc, sekmeSec, useAsistanHazir } from "./asistan/kontrol";
 import { Ikon, type IkonAdi } from "./Ikon";
 import { KabukDurumuSaglayici, useKabukDurumu } from "./KabukDurumu";
 import { AiprobeDegistirici, useCikis } from "./AiprobeDegistirici";
+import { BildirimZili } from "./BildirimZili";
 import { useBildirim } from "./Bildirim";
 import { sayfaAcildi } from "./ui";
 import { RolSecici } from "./RolSecici";
@@ -399,6 +400,8 @@ function KabukIcerik() {
               </span>
             )
           )}
+          {/* UX Ö16: AP ve Home üst çubuğu gibi zil + ürün değiştirici; bildirim merkezi Home'dadır (yalnız AI Probe kipi). */}
+          {kip.kip !== "local" && kullanici && <BildirimZili />}
           {kip.kip !== "local" && <AiprobeDegistirici />}
           <button type="button" className="dugme dugme-hayalet dugme-kucuk" onClick={temaDegistir} aria-label={`${TEMA_ETIKETI[tema]} (değiştir)`}>
             <Ikon ad={tema === "koyu" ? "ay" : tema === "acik" ? "gunes" : "sistem"} />

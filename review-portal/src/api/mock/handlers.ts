@@ -3,6 +3,7 @@
 // demo edilebilir ve ekran testine girebilir. Tüm üretilen çıktılar mode alanıyla işaretlidir.
 import { mockCaseKalitesi } from "./caseKalitesi";
 import { islerimRotalari } from "./islerim";
+import { bildirimRotalari } from "./bildirimler";
 import { ApiError, DEMO_KAPALI, mockOturumu, mockOturumuAyarla } from "../http";
 import type {
   AjanAdimi,
@@ -2746,6 +2747,8 @@ const ROTALAR: Rota[] = [
   ...guardRotalari(izinGerekli, (id) => veri.gereksinimler.find((g) => g.id === id)?.jira_key ?? null),
   // 012/Ş8 ekilmiş hata koşusu (ANALIZ §4.6): api/mock/kule.ts.
   ...kuleRotalari(girisGerekli, izinGerekli),
+  // UX Ö16: üst çubuk bildirim zili (Home `/v1/inbox` vekili) — api/mock/bildirimler.ts.
+  ...bildirimRotalari(girisGerekli),
   // TP UX IA-01/05/16: İşlerim, kayıt yeri ve insan sınıflandırması (api/mock/islerim.ts).
   ...islerimRotalari(girisGerekli, izinGerekli, () => veri, (eylem, nesne, ozet) => {
     denetimEkle(eylem, nesne, ozet);

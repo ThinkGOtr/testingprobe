@@ -870,6 +870,102 @@ button.atla {
   color: var(--text);
 }
 
+/* Bildirim zili (UX Ö16; BildirimZili.tsx): kabuk düğmeleriyle aynı 32×32 kutu, okunmamış sayısı köşede. */
+.bildirim-zili {
+  position: relative;
+  display: inline-flex;
+}
+.bildirim-zili-dugme {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-2);
+}
+.bildirim-zili-dugme:hover:not(:disabled),
+.bildirim-zili-dugme[aria-expanded="true"] {
+  background: var(--hover);
+  color: var(--text);
+}
+.bildirim-zili-dugme .ikon {
+  width: 18px;
+  height: 18px;
+}
+.bildirim-zili-sayi {
+  position: absolute;
+  top: -2px;
+  right: -4px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--err-solid);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
+.bildirim-zili-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 50;
+  width: min(360px, calc(100vw - 24px));
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
+}
+.bildirim-zili-panel[hidden] {
+  display: none;
+}
+.bildirim-zili-baslik {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--space-1);
+}
+.bildirim-zili-liste {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: min(60vh, 420px);
+  overflow-y: auto;
+}
+.bildirim-zili-oge {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 6px var(--space-2);
+  border: 0;
+  border-left: 3px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.bildirim-zili-oge:hover {
+  background: var(--hover);
+}
+.bildirim-zili-oge.okunmamis .bildirim-zili-metin {
+  font-weight: 600;
+}
+.bildirim-zili-oge.onem-warning {
+  border-left-color: var(--warn);
+}
+.bildirim-zili-oge.onem-critical {
+  border-left-color: var(--err);
+}
+
 .govde {
   flex: 1;
   display: flex;

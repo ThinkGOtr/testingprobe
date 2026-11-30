@@ -422,6 +422,22 @@ class HomeIstemcisi:
             raise HomeUlasilamaz(f"{yol}: {r.status_code}")
         return r
 
+    def _get(self, yol: str, params: Mapping[str, Any]) -> httpx.Response:
+        """Ürün SA kimliğiyle `GET` (ör. `/v1/inbox?uid=`); hata sınıflaması `_post` ile aynı."""
+        token = self._saglayici(self.base_url)
+        try:
+            with httpx.Client(transport=self._transport, timeout=self._timeout) as c:
+                r = c.get(
+                    self.base_url + yol,
+                    params=dict(params),
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+        except httpx.HTTPError as exc:
+            raise HomeUlasilamaz(f"{yol}: ağ hatası") from exc
+        if r.status_code >= 500 or r.status_code in GECICI_4XX:
+            raise HomeUlasilamaz(f"{yol}: {r.status_code}")
+        return r
+
     def redeem(self, code: str) -> DevirYaniti:
         r = self._post("/v1/handoff/redeem", {"code": code})
         if r.status_code == 401:

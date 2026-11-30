@@ -26,6 +26,8 @@ const CIZIM = {
   ),
 
   menu: <path d="M4 7h16M4 12h16M4 17h16" />,
+  /** Üst çubuk bildirim zili (Home `inbox-bell` ile aynı çizim). */
+  zil: <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0" />,
   ay: <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" />,
   gunes: (
     <>
