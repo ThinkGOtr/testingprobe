@@ -37,6 +37,7 @@ from sqlalchemy.orm import Session
 
 from tp_core import db as tp_db
 from tp_core.config import get_settings
+from tp_core.db.migrasyon_koruma import YIKICI_BAYRAK
 
 PG_IMAGE = (
     "postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab"
@@ -99,11 +100,20 @@ def alembic_config() -> Config:
 
 def run_alembic(url: str, hedef: str, yon: str = "upgrade") -> None:
     eski = os.environ.get("TP_DATABASE_URL")
+    eski_bayrak = os.environ.get(YIKICI_BAYRAK)
     os.environ["TP_DATABASE_URL"] = url
+    if (
+        yon == "downgrade"
+    ):  # test DB'leri geçici; denetim satırı koruması (ikinci onay) yine geçerli
+        os.environ[YIKICI_BAYRAK] = "1"
     get_settings.cache_clear()
     try:
         getattr(command, yon)(alembic_config(), hedef)
     finally:
+        if eski_bayrak is None:
+            os.environ.pop(YIKICI_BAYRAK, None)
+        else:
+            os.environ[YIKICI_BAYRAK] = eski_bayrak
         if eski is None:
             os.environ.pop("TP_DATABASE_URL", None)
         else:

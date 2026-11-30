@@ -5,7 +5,8 @@ Altı tablo; hepsi append-only (`tp_app`: yalnız SELECT, INSERT), proje kapsaml
 `guard_feed_imlec`. Gereksinime yabancı anahtar yok (demo sıfırlaması append-only kayda
 dokunmaz). `ai_call.ek.guard` için göç gerekmez (`ek` jsonb).
 
-Downgrade tabloları düşürür (yalnız geliştirme; üretimde ileri düzeltme).
+Downgrade tabloları düşürür: yalnız `TP_ALLOW_DESTRUCTIVE_DOWNGRADE=1` ile; tablolarda satır varsa
+ayrıca `TP_ALLOW_AUDIT_LOSS=1` gerekir (SRE-Ö12; üretimde ileri düzeltme).
 
 Revision ID: 0053
 Revises: 0052
@@ -17,6 +18,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
+
+from tp_core.db.migrasyon_koruma import denetim_bos_olmali, yikici_downgrade_izni
 
 revision: str = "0053"
 down_revision: str | None = "0052"
@@ -193,5 +196,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    yikici_downgrade_izni(revision, "append-only Guard denetim tabloları")
+    denetim_bos_olmali(revision, TABLOLAR)
     for tablo in reversed(TABLOLAR):
         op.drop_table(tablo)
