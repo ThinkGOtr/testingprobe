@@ -2,19 +2,32 @@
 
 Tur (proje başına, bağlamdaki projede):
 
-1. **Eskime ve üst sınır** (her kipte): `ESKIME_GUN` günden eski bekleyen satırlar ve proje başına
-   `UST_SINIR` üstündeki en eski bekleyenler `guard_gonderildi.sonuc='expired'` olur (UPDATE yok;
-   yeni satır). Böylece AP uzun süre yokken kuyruk sınırsız büyümez.
-2. **Kip `http` değilse** (AP kapalı/onaysız, REPLAY `sim`, eval `off`) gönderim ve feed YAPILMAZ;
-   bekleyen satırlar olduğu gibi kalır (AP etkinleşince/geri gelince sıradaki tur gönderir — bu
-   telafidir). Eskime yine uygulanır.
-3. **Gönderim:** bekleyenler `tur`'a göre `gonderim.KURUCULAR`'daki kurucuyla tel kaydına çevrilir
+1. **Eskime ve üst sınır** (her kipte, `tur='silme'` HARİÇ): `ESKIME_GUN` günden eski bekleyen
+   satırlar ve proje başına `UST_SINIR` üstündeki en eski bekleyenler `guard_gonderildi.sonuc=
+   'expired'` olur (UPDATE yok; yeni satır). Tarama `TARAMA_PENCERESI_GUN` ile sınırlıdır
+   (mimar Ö9). **Silme olayları süresiz kalıcıdır** (§11.2-12, KVKK): AP geri gelene ya da AP
+   kaldırılınca AP tarafı silene kadar bekler; büyük silme dalgası kendi satırlarını düşürmez.
+2. **Silme kuyruğu önce ve ayrı** gider (kendi parti döngüsü): diğer türlerin hatası silmeyi,
+   silmenin hatası diğer türleri engellemez. Kip `http` değilken de AP kurulu ve onaylıysa
+   (`ap_kurulu`; ör. Guard `state=off` ama ürün kurulu) silmeler gönderilir. AP yanıtındaki
+   `skipped_legacy` > 0 ise o kimlikler TAMAMLANMIŞ SAYILMAZ: satır bekler (süreç içi 6 saat geri
+   çekilme), uyarı logu ve `agent_probe.silme_atlandi` denetim olayı (günde bir) yazılır. Biriken
+   silme sayısı eşik üstündeyse `agent_probe.silme_birikti` (günde bir) yazılır.
+3. **Kip `http` değilse** (AP kapalı/onaysız, REPLAY `sim`, eval `off`) silme dışı gönderim ve
+   feed YAPILMAZ; bekleyen satırlar olduğu gibi kalır. Eskime yine uygulanır.
+4. **Gönderim:** bekleyenler `tur`'a göre `gonderim.KURUCULAR`'daki kurucuyla tel kaydına çevrilir
    (içerik gönderim anında okunur ve `GuardClient.prepare()` ile maskelenir). Kurucusu kayıtlı
-   olmayan tür (ör. B şeridi gelmeden `interaction`) atlanır — gönderilmiş SAYILMAZ, satır bekler.
-   Kaynak silinmişse kurucu `None` döner → `skipped`. Her istek ≤ `PARTI` olay ve yalnız bu
-   projeye aittir. AP erişilemez / yarış / yapılandırma hatası → satırlar bekler (tur düşmez);
-   yapılandırma hatası `agent_probe.guard_dusus`, pid uyuşmazlığı `agent_probe.pid_uyusmazligi`
-   denetim olayı yazar.
+   olmayan tür atlanır — gönderilmiş SAYILMAZ, satır bekler. Kaynak silinmişse kurucu `None` döner
+   → `skipped`. Her istek ≤ `PARTI` olay, ≤ `PARTI_BAYT` tel baytı (AP sınırı 1 MB) ve yalnız bu
+   projeye aittir. Hata sınıfları (kod-tur1 E2):
+   - kalıcı istek hatası (`ApKaliciIstekHatasi`: 400/409/413/422, 403 `cross_project`) → parti
+     ikiye bölünüp yeniden denenir; tek satırda hâlâ reddediliyorsa satır `rejected` (kuyruk
+     tıkanmaz);
+   - `ApUcYok` (404: uç bu AP sürümünde yok) → yalnız o tür bu turda bekler, diğerleri sürer;
+   - yapılandırma hatası (401, 403 `cross_org`/`invalid_caller`, eksik org/adres) ve erişilemezlik
+     → tur durur, satırlar bekler.
+   `agent_probe.guard_dusus` yalnız durum değişiminde yazılır (aynı kanal/kod son `DUSUS_SESSIZ_S`
+   içinde yazıldıysa tekrar yazılmaz); pid uyuşmazlığı `agent_probe.pid_uyusmazligi`.
 4. **Feed:** `GET /v1/guard/feed?since=<imleç>` (sayfa başına ≤500, turda en çok `FEED_SAYFA`
    sayfa). `finding.created` → `guard_bulgu`; `exception.granted|revoked` → `guard_istisna`;
    `exception.granted` ayrıca `guard.istisna_inceleme` işini `(project_id, kaynak_hash, check_id)`
@@ -28,10 +41,12 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
+import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 from sqlalchemy import Connection, Engine, text
 
@@ -41,7 +56,9 @@ from tp_core.integrations.agent_probe.guard import depo, gonderim
 from tp_core.integrations.agent_probe.guard.hazirla import GuardClient, PidUyusmazligi
 from tp_core.integrations.agent_probe.guard.istemci import (
     ApErisilemez,
+    ApKaliciIstekHatasi,
     ApSozlesmeHatasi,
+    ApUcYok,
     ApYapilandirmaHatasi,
     ApYarisi,
     istemci,
@@ -59,6 +76,14 @@ UST_SINIR: Final = 10_000
 TUR_PARTI_SINIRI: Final = 20  # turda en çok 2000 olay (uzun kuyruk birkaç turda boşalır)
 FEED_SAYFA: Final = 5
 SEGMENT_TAVANI: Final = 32 * 1024
+PARTI_BAYT: Final = 900 * 1024  # AP `/v1/guard/events` ve `:ingest` gövde sınırı 1 MB
+TARAMA_PENCERESI_GUN: Final = depo.TARAMA_PENCERESI_GUN
+TUR_SILME: Final = depo.TUR_SILME
+DUSUS_SESSIZ_S: Final = 6 * 3600  # aynı guard_dusus (kanal, kod) bu süre içinde tekrar yazılmaz
+UYARI_SESSIZ_S: Final = 24 * 3600  # silme uyarıları günde bir
+SILME_GERI_CEKILME_S: Final = 6 * 3600  # skipped_legacy kimlikleri bu süre yeniden denenmez
+SILME_BIRIKTI_ESIGI: Final = 100
+SILME_BIRIKTI_YAS_S: Final = 24 * 3600
 
 
 @dataclass
@@ -69,6 +94,9 @@ class TurSonucu:
     atlanan: int = 0
     bekleyen_tursuz: int = 0
     eskiyen: int = 0
+    silme_gonderilen: int = 0
+    silme_bekleyen: int = 0
+    silme_legacy: int = 0
     feed_olay: int = 0
     hata: str | None = None
     notlar: list[str] = field(default_factory=list)
@@ -81,27 +109,32 @@ class TurSonucu:
 
 
 def eskit(conn: Connection, pid: str) -> int:
-    """Eskime + üst sınır: yeni `guard_gonderildi` satırları (`expired`)."""
+    """Eskime + üst sınır: yeni `guard_gonderildi` satırları (`expired`). Silme olayları hariç
+    (süresiz). Tarama son `TARAMA_PENCERESI_GUN` günle sınırlıdır: daha eski silme dışı satırlar
+    önceki turlarda zaten eskitilmiştir (mirror 30 günden uzun durmadıysa)."""
     n = conn.execute(
         text(
             "INSERT INTO guard_gonderildi (project_id, outbox_id, sonuc, hata) "
             "SELECT o.project_id, o.id, 'expired', 'eskime' FROM guard_outbox o "
-            "WHERE o.project_id = :pid AND o.olusturma < now() - make_interval(days => :g) "
+            "WHERE o.project_id = :pid AND o.tur <> 'silme' "
+            "AND o.olusturma < now() - make_interval(days => :g) "
+            "AND o.olusturma >= now() - make_interval(days => :pg) "
             "AND NOT EXISTS (SELECT 1 FROM guard_gonderildi g WHERE g.outbox_id = o.id) "
             "ON CONFLICT ON CONSTRAINT guard_gonderildi_outbox_uq DO NOTHING"
         ),
-        {"pid": pid, "g": ESKIME_GUN},
+        {"pid": pid, "g": ESKIME_GUN, "pg": TARAMA_PENCERESI_GUN},
     ).rowcount
     n += conn.execute(
         text(
             "INSERT INTO guard_gonderildi (project_id, outbox_id, sonuc, hata) "
             "SELECT b.project_id, b.id, 'expired', 'ust_sinir' FROM ("
             "SELECT o.project_id, o.id, row_number() OVER (ORDER BY o.olusturma DESC, o.id DESC) "
-            "AS sira FROM guard_outbox o WHERE o.project_id = :pid AND NOT EXISTS "
+            "AS sira FROM guard_outbox o WHERE o.project_id = :pid AND o.tur <> 'silme' "
+            "AND o.olusturma >= now() - make_interval(days => :g) AND NOT EXISTS "
             "(SELECT 1 FROM guard_gonderildi g WHERE g.outbox_id = o.id)) b WHERE b.sira > :u "
             "ON CONFLICT ON CONSTRAINT guard_gonderildi_outbox_uq DO NOTHING"
         ),
-        {"pid": pid, "u": UST_SINIR},
+        {"pid": pid, "u": UST_SINIR, "g": ESKIME_GUN + 1},
     ).rowcount
     return int(n or 0)
 
@@ -174,16 +207,166 @@ def guard_event_kur(conn: Connection, o: depo.OutboxSatiri) -> GuardEvent | None
 
 # ------------------------------------------------------------------ gönderim
 
+Durum = Literal["tamam", "tur_bekle", "dur"]
+
+# Süreç içi geri çekilme: AP'nin `skipped_legacy` ile dokunmadığı silme satırları (outbox_id →
+# yeniden deneme zamanı, monotonic). Yeniden başlatmada bir kez daha denenir; zararsız.
+_GERI_CEKILME: dict[uuid.UUID, float] = {}
+_GERI_CEKILME_KILIT = threading.Lock()
+
+
+def _geri_cekilenler(saat: Callable[[], float] = time.monotonic) -> list[uuid.UUID]:
+    simdi = saat()
+    with _GERI_CEKILME_KILIT:
+        for k in [k for k, t in _GERI_CEKILME.items() if t <= simdi]:
+            _GERI_CEKILME.pop(k, None)
+        return list(_GERI_CEKILME)
+
+
+def _geri_cek(idler: Sequence[uuid.UUID], saat: Callable[[], float] = time.monotonic) -> None:
+    t = saat() + SILME_GERI_CEKILME_S
+    with _GERI_CEKILME_KILIT:
+        if len(_GERI_CEKILME) > 100_000:
+            _GERI_CEKILME.clear()
+        for i in idler:
+            _GERI_CEKILME[i] = t
+
+
+def geri_cekilmeyi_sifirla() -> None:
+    with _GERI_CEKILME_KILIT:
+        _GERI_CEKILME.clear()
+
+
+def _tel_bayti(kayit: Any) -> int:
+    from tp_core.vendor.ap_contracts import to_wire
+
+    try:
+        govde = to_wire(kayit)
+    except Exception:
+        govde = getattr(kayit, "__dict__", {})
+    return len(json.dumps(govde, ensure_ascii=False, default=str).encode("utf-8"))
+
+
+@dataclass
+class _Oge:
+    o: depo.OutboxSatiri
+    kayit: Any  # kurucu çıktısı (guard_event'te tel kaydı)
+    bayt: int = 0
+
+
+def _bayt_partileri(ogeler: list[_Oge]) -> list[list[_Oge]]:
+    """≤ PARTI öğe ve ≤ PARTI_BAYT tel baytlı alt partiler (sıra korunur)."""
+    out: list[list[_Oge]] = []
+    cur: list[_Oge] = []
+    toplam = 0
+    for g in ogeler:
+        if cur and (len(cur) >= PARTI or toplam + g.bayt > PARTI_BAYT):
+            out.append(cur)
+            cur, toplam = [], 0
+        cur.append(g)
+        toplam += g.bayt
+    if cur:
+        out.append(cur)
+    return out
+
+
+@dataclass
+class _Yazim:
+    satirlar: list[tuple[uuid.UUID, str, str | None]] = field(default_factory=list)
+
+
+def _gonder(ap: ApKurulum, tur: str, grup: list[_Oge]) -> Any:
+    if tur == "guard_event":
+        return istemci().events(ap, [g.kayit for g in grup])
+    gonderici = gonderim.GONDERICILER.get(tur)
+    if gonderici is None:
+        return None
+    return gonderici(ap, [g.kayit for g in grup])
+
+
+def _ack_isle(
+    grup: list[_Oge], ack: Any, yazim: _Yazim, sonuc: TurSonucu, *, silme: bool
+) -> list[uuid.UUID]:
+    """Ack'i satır sonuçlarına çevirir; bekleyecek (yazılmayan) outbox kimliklerini döndürür."""
+    reddedilen = {r.id for r in (ack.rejected or [])}
+    bekleyen_kimlik = {str(x) for x in (getattr(ack, "bekleyen", None) or [])}
+    bekleyen: list[uuid.UUID] = []
+    for g in grup:
+        kimlik = getattr(g.kayit, "event_id", None) or getattr(g.kayit, "interaction_id", None)
+        k = str(kimlik) if kimlik is not None else None
+        if k is not None and k in bekleyen_kimlik:
+            bekleyen.append(g.o.id)
+        elif str(g.o.id) in reddedilen or (k is not None and k in reddedilen):
+            yazim.satirlar.append((g.o.id, "rejected", "ap_reddi"))
+            sonuc.reddedilen += 1
+        else:
+            yazim.satirlar.append((g.o.id, "accepted", None))
+            sonuc.gonderilen += 1
+            if silme:
+                sonuc.silme_gonderilen += 1
+    return bekleyen
+
+
+def _grup_gonder(
+    engine: Engine,
+    ap: ApKurulum,
+    tur: str,
+    grup: list[_Oge],
+    yazim: _Yazim,
+    sonuc: TurSonucu,
+) -> Durum:
+    """Bir alt partiyi gönderir; kalıcı istek hatasında ikiye bölerek yeniden dener."""
+    pid = ap.pid
+    try:
+        ack = _gonder(ap, tur, grup)
+    except PidUyusmazligi as exc:
+        _denetim(engine, pid, "agent_probe.pid_uyusmazligi", {"tur": tur, "hata": str(exc)})
+        yazim.satirlar += [(g.o.id, "rejected", "pid_uyusmazligi") for g in grup]
+        return "tamam"
+    except ApKaliciIstekHatasi as exc:
+        if len(grup) > 1:
+            orta = len(grup) // 2
+            for parca in (grup[:orta], grup[orta:]):
+                d = _grup_gonder(engine, ap, tur, parca, yazim, sonuc)
+                if d != "tamam":
+                    return d
+            return "tamam"
+        log.warning("AP outbox satırını kalıcı olarak reddetti (%s %s)", exc.durum, exc.kod)
+        yazim.satirlar.append((grup[0].o.id, "rejected", f"kalici:{exc.durum}:{exc.kod or ''}"))
+        sonuc.reddedilen += 1
+        return "tamam"
+    except ApUcYok as exc:
+        _dusus(engine, pid, {"kanal": "mirror", "tur": tur, "durum": exc.durum, "kod": "uc_yok"})
+        return "tur_bekle"
+    except ApYapilandirmaHatasi as exc:
+        _dusus(engine, pid, {"kanal": "mirror", "durum": exc.durum, "kod": exc.kod})
+        sonuc.hata = f"yapilandirma:{exc.kod}"
+        return "dur"
+    except (ApErisilemez, ApYarisi, ApSozlesmeHatasi) as exc:
+        sonuc.hata = type(exc).__name__
+        return "dur"
+    if ack is None:  # AP'de karşılık gelen uç yok (gönderici None döndürür)
+        yazim.satirlar += [(g.o.id, "skipped", f"ap_{tur}_ucu_yok") for g in grup]
+        return "tamam"
+    bekleyen = _ack_isle(grup, ack, yazim, sonuc, silme=tur == TUR_SILME)
+    if bekleyen:
+        _geri_cek(bekleyen)
+        sonuc.silme_legacy += len(bekleyen)
+    return "tamam"
+
 
 def _gonder_parti(
     engine: Engine, ap: ApKurulum, satirlar: Sequence[depo.OutboxSatiri], sonuc: TurSonucu
 ) -> bool:
-    """Bir partiyi gönderir; devam edilebilirse True (AP erişilemezse False)."""
+    """Bir partiyi gönderir; tur sürebilirse True (yapılandırma hatası/erişilemezlikte False).
+    `ApUcYok` yalnız o türü bu turda bekletir."""
     pid = ap.pid
-    yazilacak: list[tuple[uuid.UUID, str, str | None]] = []
-    olaylar: dict[str, list[tuple[depo.OutboxSatiri, Any]]] = {}
+    yazim = _Yazim()
+    ogeler: dict[str, list[_Oge]] = {}
     with engine.connect() as conn:
         for o in satirlar:
+            if o.tur in sonuc_bekleyen_turler(sonuc):
+                continue
             kurucu = gonderim.kurucu(o.tur)
             if kurucu is None:
                 sonuc.bekleyen_tursuz += 1
@@ -192,76 +375,111 @@ def _gonder_parti(
                 kayit = kurucu(conn, o)
             except Exception as exc:  # bozuk kaynak: satır reddedilir, tur sürer
                 log.warning("outbox kaydı kurulamadı (%s): %s", o.id, type(exc).__name__)
-                yazilacak.append((o.id, "rejected", f"kurucu: {type(exc).__name__}"))
+                yazim.satirlar.append((o.id, "rejected", f"kurucu: {type(exc).__name__}"))
                 continue
             if kayit is None:
-                yazilacak.append((o.id, "skipped", "kaynak yok"))
+                yazim.satirlar.append((o.id, "skipped", "kaynak yok"))
                 continue
-            olaylar.setdefault(o.tur, []).append((o, kayit))
+            ogeler.setdefault(o.tur, []).append(_Oge(o, kayit))
     devam = True
-    for tur, ciftler in olaylar.items():
-        try:
-            if tur == "guard_event":
-                c = GuardClient()
-                tel = [c.prepare_event(k) for _, k in ciftler]
-                ack = istemci().events(ap, tel)
-            else:
-                gonderici = gonderim.GONDERICILER.get(tur)
-                if gonderici is None:
-                    sonuc.bekleyen_tursuz += len(ciftler)
-                    continue
-                ack = gonderici(ap, [k for _, k in ciftler])
-                if ack is None:  # AP'de karşılık gelen uç yok (gönderici None döndürür)
-                    yazilacak += [(o.id, "skipped", f"ap_{tur}_ucu_yok") for o, _ in ciftler]
-                    continue
-        except PidUyusmazligi as exc:
-            _denetim(engine, pid, "agent_probe.pid_uyusmazligi", {"tur": tur, "hata": str(exc)})
-            yazilacak += [(o.id, "rejected", "pid_uyusmazligi") for o, _ in ciftler]
+    c = GuardClient()
+    for tur, liste in ogeler.items():
+        if tur != "guard_event" and tur not in gonderim.GONDERICILER:
+            sonuc.bekleyen_tursuz += len(liste)
             continue
-        except ApYapilandirmaHatasi as exc:
-            _denetim(
-                engine,
-                pid,
-                "agent_probe.guard_dusus",
-                {"kanal": "mirror", "durum": exc.durum, "kod": exc.kod},
-            )
-            sonuc.hata = f"yapilandirma:{exc.kod}"
-            devam = False
-            break
-        except (ApErisilemez, ApYarisi, ApSozlesmeHatasi) as exc:
-            sonuc.hata = type(exc).__name__
-            devam = False
-            break
-        reddedilen = {r.id for r in ack.rejected}
-        for o, k in ciftler:
-            kimlik = getattr(k, "event_id", None) or getattr(k, "interaction_id", None)
-            if str(o.id) in reddedilen or (kimlik is not None and str(kimlik) in reddedilen):
-                yazilacak.append((o.id, "rejected", "ap_reddi"))
+        hazir: list[_Oge] = []
+        for g in liste:
+            if tur == "guard_event":
+                try:
+                    g.kayit = c.prepare_event(g.kayit)
+                except PidUyusmazligi as exc:
+                    _denetim(
+                        engine, pid, "agent_probe.pid_uyusmazligi", {"tur": tur, "hata": str(exc)}
+                    )
+                    yazim.satirlar.append((g.o.id, "rejected", "pid_uyusmazligi"))
+                    continue
+            g.bayt = _tel_bayti(g.kayit)
+            if g.bayt > PARTI_BAYT:
+                yazim.satirlar.append((g.o.id, "rejected", "boyut"))
                 sonuc.reddedilen += 1
-            else:
-                yazilacak.append((o.id, "accepted", None))
-                sonuc.gonderilen += 1
-    sonuc.atlanan += sum(1 for _, s, _h in yazilacak if s == "skipped")
-    if yazilacak:
+                continue
+            hazir.append(g)
+        for grup in _bayt_partileri(hazir):
+            d = _grup_gonder(engine, ap, tur, grup, yazim, sonuc)
+            if d == "tur_bekle":
+                if f"bekle:{tur}" not in sonuc.notlar:
+                    sonuc.notlar.append(f"bekle:{tur}")
+                break
+            if d == "dur":
+                devam = False
+                break
+        if not devam:
+            break
+    sonuc.atlanan += sum(1 for _, s, _h in yazim.satirlar if s == "skipped")
+    if yazim.satirlar:
         with engine.begin() as conn:
-            depo.gonderildi_yaz(conn, pid, yazilacak)
+            depo.gonderildi_yaz(conn, pid, yazim.satirlar)
     return devam
 
 
-def outbox_bosalt(engine: Engine, ap: ApKurulum, sonuc: TurSonucu) -> None:
-    gorulen: set[uuid.UUID] = set()
+def sonuc_bekleyen_turler(sonuc: TurSonucu) -> set[str]:
+    """Bu turda `ApUcYok` nedeniyle bekletilen türler."""
+    return {n.split(":", 1)[1] for n in sonuc.notlar if n.startswith("bekle:")}
+
+
+def _bosalt(
+    engine: Engine,
+    ap: ApKurulum,
+    sonuc: TurSonucu,
+    *,
+    turler: Sequence[str] | None,
+    haric_turler: Sequence[str] | None,
+    pencere_gun: int | None,
+) -> None:
+    gorulen: list[uuid.UUID] = []
+    haric_ek = _geri_cekilenler() if turler is not None and TUR_SILME in turler else []
     for _ in range(TUR_PARTI_SINIRI):
+        bekleyen_tur = sonuc_bekleyen_turler(sonuc)
+        haric = list(haric_turler or []) + sorted(bekleyen_tur)
+        if turler is not None and set(turler) <= bekleyen_tur:
+            return
         with engine.connect() as conn:
-            satirlar = [
-                o
-                for o in depo.bekleyenler(conn, ap.pid, limit=PARTI + len(gorulen))
-                if o.id not in gorulen
-            ][:PARTI]
+            satirlar = depo.bekleyenler(
+                conn,
+                ap.pid,
+                limit=PARTI,
+                turler=turler,
+                haric_turler=haric or None,
+                haric_idler=gorulen + haric_ek,
+                pencere_gun=pencere_gun,
+            )
         if not satirlar:
             return
-        gorulen.update(o.id for o in satirlar)
+        gorulen += [o.id for o in satirlar]
         if not _gonder_parti(engine, ap, satirlar, sonuc):
             return
+
+
+def silme_bosalt(engine: Engine, ap: ApKurulum, sonuc: TurSonucu) -> None:
+    """Öncelikli silme kuyruğu (süresiz; pencere yok)."""
+    _bosalt(engine, ap, sonuc, turler=[TUR_SILME], haric_turler=None, pencere_gun=None)
+
+
+def outbox_bosalt(engine: Engine, ap: ApKurulum, sonuc: TurSonucu) -> None:
+    """Önce silme kuyruğu, ardından (silme turunun hatasından bağımsız) diğer türler."""
+    silme_bosalt(engine, ap, sonuc)
+    if sonuc.hata and sonuc.hata.startswith("yapilandirma:"):
+        return  # kimlik/yapılandırma hatası tüm türler için aynıdır
+    silme_hata, sonuc.hata = sonuc.hata, None
+    _bosalt(
+        engine,
+        ap,
+        sonuc,
+        turler=None,
+        haric_turler=[TUR_SILME],
+        pencere_gun=TARAMA_PENCERESI_GUN,
+    )
+    sonuc.hata = sonuc.hata or silme_hata
 
 
 # ------------------------------------------------------------------ feed
@@ -358,12 +576,7 @@ def feed_cek(engine: Engine, ap: ApKurulum, sonuc: TurSonucu) -> None:
         try:
             yanit = istemci().feed(ap, imlec)
         except ApYapilandirmaHatasi as exc:
-            _denetim(
-                engine,
-                ap.pid,
-                "agent_probe.guard_dusus",
-                {"kanal": "feed", "durum": exc.durum, "kod": exc.kod},
-            )
+            _dusus(engine, ap.pid, {"kanal": "feed", "durum": exc.durum, "kod": exc.kod})
             sonuc.hata = sonuc.hata or f"feed_yapilandirma:{exc.kod}"
             return
         except (ApErisilemez, ApYarisi, ApSozlesmeHatasi, ValueError) as exc:
@@ -387,6 +600,98 @@ def _denetim(engine: Engine, pid: str, eylem: str, ozet: dict[str, Any]) -> None
         log.warning("denetim olayı yazılamadı: %s", eylem)
 
 
+# Sessizleştirilen (dedupe'lu) denetim olayları; 0057 kısmi dizini bu listeyi kapsar.
+SESSIZ_OLAYLAR: Final = (
+    "agent_probe.guard_dusus",
+    "agent_probe.silme_atlandi",
+    "agent_probe.silme_birikti",
+)
+
+
+def _yakin_olaylar(conn: Connection, pid: str, eylem: str, sessiz_s: float) -> list[dict[str, Any]]:
+    """Projede son `sessiz_s` içindeki `eylem` kayıtlarının özetleri (en yeni önce, ≤50). Eylem
+    sabit listeden gelir (literal SQL: 0057 kısmi dizini planlayıcıca kullanılsın)."""
+    if eylem not in SESSIZ_OLAYLAR:
+        raise ValueError(eylem)
+    rows = conn.execute(
+        text(
+            "SELECT ozet FROM audit_event "
+            f"WHERE project_id = :pid AND eylem = '{eylem}' "
+            "AND zaman > now() - make_interval(secs => :s) ORDER BY id DESC LIMIT 50"
+        ),
+        {"pid": pid, "s": float(sessiz_s)},
+    ).scalars()
+    return [r if isinstance(r, dict) else {} for r in rows]
+
+
+def _sessiz_denetim(
+    engine: Engine,
+    pid: str,
+    eylem: str,
+    ozet: dict[str, Any],
+    *,
+    anahtar: Sequence[str],
+    sessiz_s: float,
+) -> bool:
+    """Aynı (`anahtar` alanları eşit) olay son `sessiz_s` içinde yazıldıysa yazmaz (dedupe).
+    Yazdıysa True."""
+    try:
+        with engine.begin() as conn:
+            for eski in _yakin_olaylar(conn, pid, eylem, sessiz_s):
+                if all(eski.get(a) == ozet.get(a) for a in anahtar):
+                    return False
+            append_audit(conn, AKTOR, eylem, None, ozet, project_id=pid)
+            return True
+    except Exception:
+        log.warning("denetim olayı yazılamadı: %s", eylem)
+        return False
+
+
+def _dusus(engine: Engine, pid: str, ozet: dict[str, Any]) -> bool:
+    """`agent_probe.guard_dusus` — durum değişiminde bir kez (kanal, tur, durum, kod)."""
+    return _sessiz_denetim(
+        engine,
+        pid,
+        "agent_probe.guard_dusus",
+        ozet,
+        anahtar=("kanal", "tur", "durum", "kod"),
+        sessiz_s=DUSUS_SESSIZ_S,
+    )
+
+
+def silme_uyarilari(engine: Engine, pid: str, sonuc: TurSonucu) -> None:
+    """Biriken ve AP'nin legacy diye atladığı silmeler için uyarı + denetim (günde bir)."""
+    with engine.connect() as conn:
+        n, en_eski = depo.bekleyen_silme(conn, pid)
+        yas = conn.execute(text("SELECT now()")).scalar_one() - en_eski if en_eski else None
+    sonuc.silme_bekleyen = n
+    if sonuc.silme_legacy:
+        log.warning(
+            "AP %d silme olayını legacy diye atladı (proje %s); satırlar bekliyor",
+            sonuc.silme_legacy,
+            pid,
+        )
+        _sessiz_denetim(
+            engine,
+            pid,
+            "agent_probe.silme_atlandi",
+            {"skipped_legacy": sonuc.silme_legacy, "bekleyen": n},
+            anahtar=(),
+            sessiz_s=UYARI_SESSIZ_S,
+        )
+    eski = yas is not None and yas.total_seconds() > SILME_BIRIKTI_YAS_S
+    if n and (n >= SILME_BIRIKTI_ESIGI or eski):
+        log.warning("AP'ye gönderilemeyen %d silme olayı birikti (proje %s)", n, pid)
+        _sessiz_denetim(
+            engine,
+            pid,
+            "agent_probe.silme_birikti",
+            {"bekleyen": n, "en_eski": en_eski.isoformat() if en_eski else None},
+            anahtar=(),
+            sessiz_s=UYARI_SESSIZ_S,
+        )
+
+
 # ------------------------------------------------------------------ tur
 
 
@@ -398,8 +703,13 @@ def tur(
     sonuc = TurSonucu(kip=kip)
     with engine.begin() as conn:
         sonuc.eskiyen = eskit(conn, pid)
-    if kip != "http":
-        return sonuc
-    outbox_bosalt(engine, ap, sonuc)
-    feed_cek(engine, ap, sonuc)
+    if kip == "http":
+        outbox_bosalt(engine, ap, sonuc)
+        if not (sonuc.hata or "").startswith("yapilandirma:"):  # aynı kimlik hatası: feed denenmez
+            feed_cek(engine, ap, sonuc)
+    elif kip == "tp" and ap.ap_kurulu:
+        # Guard kapalı ama AP kurulu/onaylı: içerik silme yükümlülüğü sürer (§11.2-12).
+        silme_bosalt(engine, ap, sonuc)
+    if kip not in ("off", "sim"):
+        silme_uyarilari(engine, pid, sonuc)
     return sonuc

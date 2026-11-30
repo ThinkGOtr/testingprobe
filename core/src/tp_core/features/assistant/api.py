@@ -107,7 +107,7 @@ def sohbet_ozeti(s: AsistanSohbet) -> dict[str, Any]:
 # Saklanan cevabın istemciye gitmeyen iç alanları (specs/013 §5.2: girdi sinyali kimlikleri DB'de
 # ve güvenlik olayında kalır; istemciye dönseler dedektörün neyi yakaladığı deneme yanılmayla
 # öğrenilirdi).
-CEVAP_IC_ALANLARI = frozenset({"sinyaller"})
+CEVAP_IC_ALANLARI = frozenset({"sinyaller", "_ap"})  # `_ap`: etkileşim izi (Ö10)
 
 
 def _istemci_cevabi(cevap: Any) -> Any:
@@ -672,11 +672,14 @@ def soru_gonder(
 def mesaj(mesaj_id: uuid.UUID, session: DbSession, user: AsistanKullanicisi) -> dict[str, Any]:
     m = _mesaj(session, mesaj_id, user)
     out = mesaj_ozeti(m)
-    out["etkilesim_skoru"] = _etkilesim_skoru(m, ag=True)
+    # AP skoru senkron çekilmez (kod-tur1 Ö11): önbellek döner, yenileme arka planda.
+    out["etkilesim_skoru"] = _etkilesim_skoru(m, ag=True, arka_plan=True)
     return out
 
 
-def _etkilesim_skoru(m: AsistanMesaj, *, ag: bool) -> dict[str, Any] | None:
+def _etkilesim_skoru(
+    m: AsistanMesaj, *, ag: bool, arka_plan: bool = False
+) -> dict[str, Any] | None:
     """ "Etkileşim skoru NN/100 · Agent Probe" (Kontrol ayrıntısı; §4A.5-4, §11.2-2): AP'nin
     kanonik skoru aynen; AP yoksa/ulaşılamazsa None. Skor hatası mesajı düşürmez."""
     if m.rol != "assistant" or m.durum != "done":
@@ -684,7 +687,7 @@ def _etkilesim_skoru(m: AsistanMesaj, *, ag: bool) -> dict[str, Any] | None:
     from tp_core.features.assistant import etkilesim
 
     try:
-        return etkilesim.etkilesim_skoru(m.id, ag=ag)
+        return etkilesim.etkilesim_skoru(m.id, ag=ag, arka_plan=arka_plan)
     except Exception as exc:
         log.info("etkileşim skoru gösterilemedi (%s)", type(exc).__name__)
         return None
