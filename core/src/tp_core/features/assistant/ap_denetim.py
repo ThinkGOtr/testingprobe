@@ -15,7 +15,8 @@ Bağlayıcı kural:
   kullanılabilirliği korunur).
 - **Koruma + `degraded`** (kod-tur2 Ö2, §5.3): bütçe/hata kaynaklı `degraded` bağlayıcı `allow`
   değildir, "AP erişilemez, koruma" kuralı uygulanır (`motor.bagli_sonuc`). Kota kaynaklı
-  `degraded` (`degraded_reason=quota`) → `on_degraded=block`: engelle.
+  `degraded` (`degraded_reason=quota`) → `on_degraded=block`: engelle. AP'nin `block`/`redact`
+  kararı `degraded` olsa da bağlayıcıdır (kod-tur3 Y3-E1): AP kararı birleşime girer.
 - **Zaman aşımı** (kod-tur2 Ö3): AP'ye `budget_ms=1200` gider; istemci ve sonuç bekleme penceresi
   `istemci.zaman_asimi(1200)` ≈ 1,5 sn'dir (ağ + TLS + token payı). Böylece AP'nin bütçe sonunda
   yazdığı `degraded` yanıtı da istemciye yetişir.

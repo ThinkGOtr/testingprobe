@@ -20,6 +20,7 @@
   senkron BEKLENMEZ (mimar Y-Ö3): içerik asenkron aynayla (`guard_icerik` + outbox) gider.
 - Koruma modunda AP'nin `degraded` yanıtı bağlayıcı `allow` değildir (kod-tur2 Ö2;
   `motor.bagli_sonuc`): kanal erişilemez kuralını uygular, kota kaynaklıda asistan aracı karantina.
+  `degraded` + `block`/`redact` ise bağlayıcıdır (kod-tur3 Y3-E1): normal karantina/engel yolu.
 
 Bağlamsız iş parçacığında (proje yok) kancalar hiçbir şey yapmaz. REPLAY'de geçit kancaları hiç
 çağırmaz (kısa devre önce gelir). Bulgular (`guard_bulgu`) kancanın kendi bağlantısıyla yazılır;

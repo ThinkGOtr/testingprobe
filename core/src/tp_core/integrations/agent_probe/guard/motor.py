@@ -22,6 +22,7 @@ import hashlib
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Final
 
 from tp_core.integrations.agent_probe.ap_kurulum import ApKurulum, kurulum
 from tp_core.integrations.agent_probe.guard import t0
@@ -159,12 +160,28 @@ def guard_check(
     return bagli_sonuc(GuardSonucu(kip, karar, yerel), ap.kanal_modu(istek.system))
 
 
+SIKI_KARARLAR: Final = frozenset({"block", "redact"})
+
+
 def bagli_sonuc(sonuc: GuardSonucu, kanal_modu: str) -> GuardSonucu:
     """Koruma modunda `degraded` AP yanıtı bağlayıcı `allow` değildir (Ö2): erişilemez kuralına
     çevrilir (`erisilemedi=True`, `degraded=<neden>`; kota → `kota`). Gözlemde aynen döner (karar
-    zaten bağlayıcı değildir; gereksinim girdisi satırı `degraded` işaretiyle yazar)."""
+    zaten bağlayıcı değildir; gereksinim girdisi satırı `degraded` işaretiyle yazar).
+
+    Sıkı karar (`block`/`redact`) `degraded` olsa da bağlayıcıdır (kod-tur3 Y3-E1): AP bütçeye
+    yetişmeyen hedefte bile engel bulduysa (ya da `t0b_fallback=block`) karar aynen döner ve
+    tüketicinin `kaynak=ap` karantina/engel yolu çalışır. Erişilemez kuralı yalnız gevşek
+    kararlara (`allow`, `allow_quoted`) uygulanır."""
     k = sonuc.karar
     if sonuc.erisilemedi or k.kaynak != "ap" or not k.degraded or kanal_modu != "enforce":
+        return sonuc
+    if k.decision in SIKI_KARARLAR:
+        log.info(
+            "AP degraded yanıtı (%s) sıkı karar taşıyor (%s): bağlayıcı (check %s)",
+            k.degraded_reason or "budget",
+            k.decision,
+            k.check_id,
+        )
         return sonuc
     neden = k.degraded_reason or "budget"
     log.info(

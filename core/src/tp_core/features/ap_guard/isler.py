@@ -116,8 +116,13 @@ def telafi(yuk: dict[str, Any], *, son_deneme: bool) -> dict[str, Any]:
             if sonuc.degraded
             else "AP erişilemedi (telafi)"
         )
-    if sonuc.karar.kaynak == "ap" and sonuc.karar.degraded:
+    if (
+        sonuc.karar.kaynak == "ap"
+        and sonuc.karar.degraded
+        and sonuc.karar.decision not in motor.SIKI_KARARLAR
+    ):
         # Gözlemde de degraded tam değerlendirme sayılmaz: kapıyı/rozeti açan satır yazılmaz.
+        # Sıkı karar (`block`/`redact`) degraded olsa da yazılır (kod-tur3 Y3-E1).
         raise RuntimeError(f"AP yanıtı eksik ({sonuc.karar.degraded_reason}) (telafi)")
     from tp_core.integrations.agent_probe.guard.kip import baglayici
 
