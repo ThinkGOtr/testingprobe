@@ -41,6 +41,8 @@ SARMALAYICILAR: dict[tuple[str, str], tuple[int, tuple[str, ...]]] = {
     ),
     ("features/demo/service.py", "_is_iste"): (3, ("demo.{}_requested",)),
     ("features/ap_guard/mirror.py", "_denetim"): (2, ("{}",)),
+    ("features/ap_guard/mirror.py", "_sessiz_denetim"): (2, ("{}",)),
+    ("integrations/agent_probe/ap_kurulum.py", "_denetim_sinyali"): (1, ("{}",)),
 }
 
 # Yazıcıya değişkenle geçen ve yukarıdaki kurallarla karşılanan çağrılar: (dosya, ifade).
@@ -55,6 +57,7 @@ BILINEN_DINAMIK = {
     ("integrations/agent_probe/denetim.py", "eylem"),
     ("api/routers/aiprobe.py", "eylem"),
     ("features/ap_guard/mirror.py", "eylem"),
+    ("integrations/agent_probe/ap_kurulum.py", "eylem"),
     ("features/karar_tablosu/service.py", "f'{tur}.{fiil}'"),
     ("features/demo/service.py", "f'demo.{eylem}_requested'"),
     ("workflow/service.py", "f'review.{karar}'"),

@@ -179,7 +179,7 @@ def _dusus_denetimi(pid: str, system: str, exc: Exception) -> None:
             append_audit(
                 conn,
                 "system",
-                eylem,
+                "agent_probe.pid_uyusmazligi" if pid_hatasi else "agent_probe.guard_dusus",
                 None,
                 {"system": system, "durum": getattr(exc, "durum", None), "kod": kod},
                 project_id=pid,
