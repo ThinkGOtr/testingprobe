@@ -407,14 +407,16 @@ class HomeIstemcisi:
         self._transport = transport
         self._timeout = timeout_s
 
-    def _post(self, yol: str, govde: Mapping[str, Any]) -> httpx.Response:
+    def _post(
+        self, yol: str, govde: Mapping[str, Any], ek_basliklar: Mapping[str, str] | None = None
+    ) -> httpx.Response:
         token = self._saglayici(self.base_url)
         try:
             with httpx.Client(transport=self._transport, timeout=self._timeout) as c:
                 r = c.post(
                     self.base_url + yol,
                     json=dict(govde),
-                    headers={"Authorization": f"Bearer {token}"},
+                    headers={**(ek_basliklar or {}), "Authorization": f"Bearer {token}"},
                 )
         except httpx.HTTPError as exc:
             raise HomeUlasilamaz(f"{yol}: ağ hatası") from exc
@@ -422,7 +424,9 @@ class HomeIstemcisi:
             raise HomeUlasilamaz(f"{yol}: {r.status_code}")
         return r
 
-    def _get(self, yol: str, params: Mapping[str, Any]) -> httpx.Response:
+    def _get(
+        self, yol: str, params: Mapping[str, Any], ek_basliklar: Mapping[str, str] | None = None
+    ) -> httpx.Response:
         """Ürün SA kimliğiyle `GET` (ör. `/v1/inbox?uid=`); hata sınıflaması `_post` ile aynı."""
         token = self._saglayici(self.base_url)
         try:
@@ -430,7 +434,7 @@ class HomeIstemcisi:
                 r = c.get(
                     self.base_url + yol,
                     params=dict(params),
-                    headers={"Authorization": f"Bearer {token}"},
+                    headers={**(ek_basliklar or {}), "Authorization": f"Bearer {token}"},
                 )
         except httpx.HTTPError as exc:
             raise HomeUlasilamaz(f"{yol}: ağ hatası") from exc
