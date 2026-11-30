@@ -184,6 +184,28 @@ describe("gereksinim detayı: Ürün AI ajanı", { timeout: 90000 }, () => {
     expect(bulgular).toHaveTextContent("Kaynakta olmayan faiz oranı");
     expect(bulgular).not.toHaveTextContent("Limit sorgusu");
   });
+
+  it("AP-S: inconclusive sonuç 'kaldı' değil ayrı 'Sonuçsuz' durumu (ekran senaryosu ajan-sonucsuz)", async () => {
+    sessionStorage.setItem("tp-mock-senaryo", "ajan-sonucsuz");
+    try {
+      await oturumAc("analist");
+      poOnayli();
+      await api.ajanUrunuBagla(RID, "kredi-danismani");
+      await oturumAc("testci");
+      await api.ajanTestiBaslat(RID);
+      await api.ajanTestiYenile(RID);
+      const son = await api.ajanTestiYenile(RID);
+      expect(son.talep!.sonuc.sonucsuz).toBe(true);
+      expect(son.talep!.sonuc.kalan).toBeUndefined();
+      uygulama(`/gereksinimler/${RID}`);
+      const talep = await screen.findByTestId("ajan-talep", undefined, T);
+      expect(within(talep).getByText("Sonuçsuz")).toBeInTheDocument();
+      expect(within(talep).queryByText(/Kaldı/)).toBeNull();
+      expect(screen.queryByTestId("ajan-bulgular")).toBeNull();
+    } finally {
+      sessionStorage.removeItem("tp-mock-senaryo");
+    }
+  });
 });
 
 describe("ajan testi yenileme: POST refresh, yoksa eski GET (D4)", () => {

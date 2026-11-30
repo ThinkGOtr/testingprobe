@@ -164,7 +164,9 @@ export type MockSenaryosu =
   | "guard-durdu"
   | "guard-temel"
   /** v4.1 §4A.5: AP kurulu, asistan cevabı "Etkileşim skoru 72/100" taşır (api/mock/asistan.ts). */
-  | "ap-skor";
+  | "ap-skor"
+  /** AP-S: ajan testi AP `inconclusive` döner → "Sonuçsuz" (api/mock/ajanProbe.ts). */
+  | "ajan-sonucsuz";
 
 /** `diller-acik`: müşteri CI örnek script'leri (scr-kt, scr-sw) ilk okumada veriye bir kez eklenir. */
 function musteriCiOrnekleriniEkle(): void {

@@ -3,6 +3,7 @@
 // listelenir; talep ilerlemesi `POST …/agent-test/refresh` sayısına bağlıdır (queued → running →
 // passed|failed; D4). `GET …/agent-test` yalnız okur.
 import { ApiError } from "../http";
+import { senaryoVar } from "./senaryo";
 import type { AjanTestiGorunumu, AjanTestiTalebi, AjanUrunu, Kullanici } from "../types";
 import type { Izin } from "../../lib/yetki";
 
@@ -92,6 +93,18 @@ function ilerlet(t: MockTalep): void {
   if (t.sorgu === 1) {
     t.durum = "running";
     t.ozet = "Agent Probe senaryoları koşuyor (simülasyon).";
+  } else if (senaryoVar("ajan-sonucsuz")) {
+    // Ekran denetimi `ajan-sonucsuz`: AP `error=inconclusive` (pass_rate null) — core `_sonuc`/`_ozet`
+    // ve `service` süreç notuyla aynı; "kaldı" değil, ayrı "Sonuçsuz" (AP-S).
+    t.durum = "error";
+    t.sonuc = { error: "inconclusive", sonucsuz: true };
+    t.ozet =
+      "Sonuçsuz: Agent Probe senaryoların yeterli bölümünü değerlendiremedi (geçme oranı yok). " +
+      "Bu bir başarısızlık değildir; ajan erişilebilir olduğunda testi yeniden başlatın.";
+    t.islenme = simdi();
+    t.surec = "hata";
+    t.surec_notu =
+      "Sonuçsuz: Agent Probe senaryoları değerlendiremedi. Bu bir başarısızlık değildir; testi yeniden başlatabilirsiniz.";
   } else {
     const kalan = senaryolar.filter((s) => s.sonuc === "failed").length;
     t.durum = kalan > 0 ? "failed" : "passed";
