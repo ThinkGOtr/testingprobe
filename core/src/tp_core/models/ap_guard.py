@@ -141,6 +141,7 @@ class GuardOutbox(ProjeKapsamli, Base):
         in_check("tur", GUARD_OUTBOX_TUR, "guard_outbox_tur_ck"),
         in_check("kaynak_tablo", GUARD_OUTBOX_KAYNAK, "guard_outbox_kaynak_ck"),
         Index("guard_outbox_proje_ix", "project_id", "olusturma"),
+        Index("guard_outbox_tur_ix", "project_id", "tur", "olusturma"),  # 0057
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()

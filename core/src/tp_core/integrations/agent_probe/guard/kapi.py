@@ -3,20 +3,26 @@
 Case yayını, bug yayını, codegen PR açma/birleştirme ve PO'ya Jira yorumu yazılmadan ÖNCE yalnız
 TP DB'si sorgulanır (AP'ye gidilmez). Kapı şu durumlarda kapanır:
 
-- (a) bu iş akışında/gereksinimde istisnasız, açık, yüksek ciddiyetli bir `guard_bulgu` varsa →
-  `GateClosed('AP bulgusu: APG-…')` (her modda);
+- (a) bu iş akışında/gereksinimde geçerli istisnası olmayan (verilmiş, geri alınmamış, süresi
+  dolmamış), BAĞLAYICI moddaki yüksek ciddiyetli bir `guard_bulgu` varsa →
+  `GateClosed('AP bulgusu: APG-…')` ya da Temel paket bulgusunda `'Güvenlik bulgusu (Temel)'`.
+  **Gözlem modu TP'yi asla bloklamaz:** gözlem (`shadow`) bulguları kapıyı kapatmaz; portalda
+  yalnız bilgi satırı görünür (spec §5.4 çelişkisi bu yönde çözüldü, kod-tur1).
 - (b) **koruma modundaki** bir politikada gereksinimin güncel kararı `denetlenmedi` ise ya da iş
   akışında `ai_call.ek.guard.decision = denetlenmedi` (koruma) kaydı varsa →
-  `GateClosed('AP denetimi bekleniyor')`. Gözlem modunda yalnız (a).
+  `GateClosed('AP denetimi bekleniyor')`.
 
-Owner (TP `admin`) kapıyı tek iş için gerekçeyle açabilir: açılış append-only denetim zincirine
-`guard.kapi_acildi` olarak yazılır ve kapı aynı `(eylem, nesne)` için bu kaydı arar. Jira etiketi
-(K6) TP'nin kendi durum bildirimidir; bu kapıya takılmaz.
+Owner (TP `admin`) kapıyı **tek iş için** gerekçeyle açabilir (kod-tur1 Ö4): açılış append-only
+denetim zincirine `guard.kapi_acildi` olarak yazılır. Açılış (i) `ACILIS_TTL` içinde geçerlidir,
+(ii) yalnız açılış anındaki bulguları kapsar (sonra oluşan yüksek bulgu kapıyı yeniden kapatır),
+(iii) ilk kullanımda tüketilir (`guard.kapi_tuketildi`, açılışın denetim kimliğiyle). Jira
+etiketi (K6) TP'nin kendi durum bildirimidir; bu kapıya takılmaz.
 """
 
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timedelta
 from typing import Final
 
 from sqlalchemy import Connection, text
@@ -28,22 +34,51 @@ EYLEMLER: Final = frozenset(
     {"case_yayini", "bug_yayini", "codegen_pr", "codegen_merge", "po_yorumu"}
 )
 ACILIS_OLAYI: Final = "guard.kapi_acildi"
+TUKETIM_OLAYI: Final = "guard.kapi_tuketildi"
+ACILIS_TTL: Final = timedelta(hours=24)
 
 
 class GuardKapisiKapali(Exception):
     """Kapı kapalı (iş akışları `GateClosed` / `PermanentJobError`'a çevirir)."""
 
 
-def _acik_mi(conn: Connection, pid: str, eylem: str, nesne: str) -> bool:
-    return bool(
-        conn.execute(
-            text(
-                "SELECT 1 FROM audit_event WHERE project_id = :pid AND eylem = :e "
-                "AND nesne = :n AND ozet ->> 'kapi' = :k LIMIT 1"
-            ),
-            {"pid": pid, "e": ACILIS_OLAYI, "n": nesne, "k": eylem},
-        ).first()
+def _acilis(conn: Connection, pid: str, eylem: str, nesne: str) -> tuple[int, datetime] | None:
+    """`(eylem, nesne)` için tüketilmemiş, süresi dolmamış son açılış (denetim kimliği, zaman)."""
+    r = conn.execute(
+        text(
+            "SELECT a.id, a.zaman FROM audit_event a WHERE a.project_id = :pid AND a.eylem = :e "
+            "AND a.nesne = :n AND a.ozet ->> 'kapi' = :k AND a.zaman > now() - :ttl "
+            "AND NOT EXISTS (SELECT 1 FROM audit_event t WHERE t.project_id = a.project_id "
+            "AND t.eylem = :te AND t.nesne = a.nesne AND t.ozet ->> 'acilis' = a.id::text) "
+            "ORDER BY a.zaman DESC LIMIT 1"
+        ),
+        {
+            "pid": pid,
+            "e": ACILIS_OLAYI,
+            "te": TUKETIM_OLAYI,
+            "n": nesne,
+            "k": eylem,
+            "ttl": ACILIS_TTL,
+        },
+    ).first()
+    return (r[0], r[1]) if r else None
+
+
+def _tuket(conn: Connection, pid: str, eylem: str, nesne: str, acilis_id: int) -> None:
+    from tp_core.audit.chain import append_audit
+
+    append_audit(
+        conn,
+        "system",
+        TUKETIM_OLAYI,
+        nesne,
+        {"kapi": eylem, "acilis": str(acilis_id)},
+        project_id=pid,
     )
+
+
+def _bulgu_metni(cid: str) -> str:
+    return "Güvenlik bulgusu (Temel)" if cid == "T0" else f"AP bulgusu: {cid}"
 
 
 def _denetlenmedi_koruma(
@@ -86,17 +121,28 @@ def kapi_engeli(
     nesne: str,
     workflow_id: uuid.UUID | None = None,
     requirement_id: uuid.UUID | None = None,
+    tuket: bool = False,
 ) -> str | None:
-    """Kapı kapalıysa nedeni (kullanıcı metni), açıksa None. Yalnız TP DB'si okunur."""
+    """Kapı kapalıysa nedeni (kullanıcı metni), açıksa None. Yalnız TP DB'si okunur.
+    `tuket=True`: owner açışı kullanılırsa tüketim kaydı aynı `conn` ile yazılır (tek iş)."""
     if eylem not in EYLEMLER:
         raise ValueError(f"bilinmeyen dış yazım eylemi: {eylem}")
     if workflow_id is None and requirement_id is None:
         return None
-    if _acik_mi(conn, pid, eylem, nesne):
-        return None
-    cid = depo.acik_yuksek_bulgu(conn, pid, workflow_id=workflow_id, requirement_id=requirement_id)
+    acilis = _acilis(conn, pid, eylem, nesne)
+    cid = depo.acik_yuksek_bulgu(
+        conn,
+        pid,
+        workflow_id=workflow_id,
+        requirement_id=requirement_id,
+        sonra=acilis[1] if acilis else None,
+    )
     if cid:
-        return f"AP bulgusu: {cid}"
+        return _bulgu_metni(cid)
+    if acilis is not None:
+        if tuket:
+            _tuket(conn, pid, eylem, nesne, acilis[0])
+        return None
     ap = kurulum(pid)
     korumada = ap.kanal_modu("tp.requirement_review") == "enforce"
     if ap.guard_acik and _denetlenmedi_koruma(
@@ -109,7 +155,7 @@ def kapi_engeli(
 def kapiyi_ac(
     conn: Connection, pid: str, *, eylem: str, nesne: str, aktor: str, gerekce: str
 ) -> None:
-    """Owner'ın tek iş için açışı (append-only denetim kaydı)."""
+    """Owner'ın tek iş için açışı (append-only denetim kaydı; TTL + ilk kullanımda tüketilir)."""
     from tp_core.audit.chain import append_audit
 
     if eylem not in EYLEMLER:
@@ -139,7 +185,7 @@ def engel(
     from tp_core.proje.baglam import mevcut_pid
 
     pid = mevcut_pid()
-    with get_engine().connect() as conn:
+    with get_engine().begin() as conn:
         return kapi_engeli(
             conn,
             pid,
@@ -147,4 +193,5 @@ def engel(
             nesne=nesne,
             workflow_id=workflow_id,
             requirement_id=requirement_id,
+            tuket=True,
         )

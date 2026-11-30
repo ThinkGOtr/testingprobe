@@ -2558,7 +2558,15 @@ export interface AjanTestiTalebi {
   urun_kodu: string;
   durum: AjanTestiDurumu;
   ozet: string;
-  sonuc: { toplam?: number; gecen?: number; kalan?: number; ayrintilar?: AjanTestiAyrintisi[] };
+  sonuc: {
+    toplam?: number;
+    gecen?: number;
+    kalan?: number;
+    ayrintilar?: AjanTestiAyrintisi[];
+    /** AP `error=inconclusive` (pass_rate null): kaldı değil, ayrı "Sonuçsuz" durumu. */
+    sonucsuz?: boolean;
+    error?: string;
+  };
   url: string | null;
   simulasyon: boolean;
   baslatan: string | null;

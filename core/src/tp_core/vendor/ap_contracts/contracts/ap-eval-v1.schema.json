@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://contracts.aiprobe.antreklabs.com/ap-eval-v1.schema.json",
   "title": "ap-eval-v1",
-  "description": "Agent Probe değerlendirme sözleşmesi: etkileşim kaydı ve kanonik etkileşim skoru, değerlendirme koşuları (yeniden sorma/puanlama), Manuel skorlama, ajan testi (TP gereksinimi → AP), case denetimi, veri seti içe aktarma/üretim. Tek kaynak budur; OpenAPI (ap-eval-v1.openapi.yaml) buradaki $defs'e başvurur. Kurallar: docs/contracts/ap-eval-v1.md.",
+  "description": "Agent Probe değerlendirme sözleşmesi: etkileşim kaydı ve kanonik etkileşim skoru, değerlendirme koşuları (yeniden sorma/puanlama), Manuel skorlama, ajan testi (TP gereksinimi → AP), case denetimi, veri seti içe aktarma/üretim, TP'de silinen sohbetin içerik silme ucu (1.1). Tek kaynak budur; OpenAPI (ap-eval-v1.openapi.yaml) buradaki $defs'e başvurur. Kurallar: docs/contracts/ap-eval-v1.md.",
   "$comment": "Ortak $defs aynı ada sahip her sözleşme dosyasında birebir aynıdır; packages/ap-contracts-py/tests/test_schemas.py bunu denetler.",
   "$defs": {
     "SchemaVersion": {
@@ -1096,6 +1096,116 @@
         ]
       }
     },
+    "TpRef": {
+      "description": "ap-eval-v1 1.1. TP'de silinen sohbetin kimliği: bu oturumun (session_id) projedeki tüm etkileşimleri.",
+      "type": "object",
+      "required": [
+        "session_id"
+      ],
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        }
+      }
+    },
+    "InteractionContentDeleteRequest": {
+      "description": "ap-eval-v1 1.1. POST /v1/interactions:delete-content gövdesi (yalnız TP servis kimliği, yalnız kendi projesi). Etkileşim içeriği (input/output) silinir; skor ve meta kalır. interaction_ids ya da tp_ref alanlarından TAM OLARAK biri verilir. Göç öncesi (legacy) projelerde kayıtlara dokunulmaz.",
+      "type": "object",
+      "required": [
+        "schema_version",
+        "project_id"
+      ],
+      "properties": {
+        "schema_version": {
+          "$ref": "#/$defs/SchemaVersion"
+        },
+        "project_id": {
+          "$ref": "#/$defs/ProjectId",
+          "description": "X-Aiprobe-Project başlığıyla aynı olmalı (403 cross_project)."
+        },
+        "interaction_ids": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 500,
+          "items": {
+            "$ref": "#/$defs/InteractionId"
+          }
+        },
+        "tp_ref": {
+          "$ref": "#/$defs/TpRef"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "tp_conversation_deleted",
+            "tp_retention_expired",
+            "user_request"
+          ],
+          "default": "tp_conversation_deleted"
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "interaction_ids"
+          ],
+          "not": {
+            "required": [
+              "tp_ref"
+            ]
+          }
+        },
+        {
+          "required": [
+            "tp_ref"
+          ],
+          "not": {
+            "required": [
+              "interaction_ids"
+            ]
+          }
+        }
+      ]
+    },
+    "InteractionContentDeleteAck": {
+      "description": "ap-eval-v1 1.1. İçerik silme yanıtı (200, idempotent). deleted: içeriği bu çağrıyla silinenler; already_deleted: içeriği zaten silinmiş/yok; not_found: bu projede kaydı olmayan kimlikler; skipped_legacy: göç öncesi (legacy) projede dokunulmayan kayıt sayısı.",
+      "type": "object",
+      "required": [
+        "deleted",
+        "already_deleted",
+        "not_found",
+        "skipped_legacy"
+      ],
+      "properties": {
+        "deleted": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InteractionId"
+          },
+          "maxItems": 10000
+        },
+        "already_deleted": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InteractionId"
+          },
+          "maxItems": 10000
+        },
+        "not_found": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InteractionId"
+          },
+          "maxItems": 500
+        },
+        "skipped_legacy": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        }
+      }
+    },
     "RunRef": {
       "type": "object",
       "required": [
@@ -1461,7 +1571,7 @@
           "maxItems": 64,
           "items": {
             "type": "string",
-            "maxLength": 128
+            "maxLength": 2000
           }
         },
         "test_data_block": {

@@ -40,6 +40,9 @@ MODELS: dict[str, dict[str, type[BaseModel]]] = {
         "FeedResponse": g.FeedResponse,
     },
     "ap-eval-v1": {
+        "TpRef": ev.TpRef,
+        "InteractionContentDeleteRequest": ev.InteractionContentDeleteRequest,
+        "InteractionContentDeleteAck": ev.InteractionContentDeleteAck,
         **_SHARED,
         "DeploymentVersion": ev.DeploymentVersion,
         "TpDecisionPart": ev.TpDecisionPart,

@@ -63,6 +63,18 @@ describe("Gereksinim ayrıntısı · AP Guard", { timeout: 60000 }, () => {
     expect(screen.queryByRole("tab")).toBeNull();
   });
 
+  // kod-tur1 K12: AP'siz projede (mode=tp) ya da 0 olayda admin "gözlem: 0 olay" görmez.
+  it.each([
+    ["AP'siz (tp) temiz", { ...GUARD_ORNEKLERI.temiz, mode: "tp" as const, gozlem_olay_sayisi: 0 }],
+    ["gözlem 0 olay", { ...GUARD_ORNEKLERI.temiz, gozlem_olay_sayisi: 0 }],
+  ])("bilgi satırı yok: %s", async (_ad, g) => {
+    guardMockAyarla(RID, g);
+    await oturumAc("sunucu");
+    uygulama(`/gereksinimler/${RID}`);
+    await screen.findByRole("heading", { level: 1 }, T);
+    expect(screen.queryByTestId("guard-gozlem")).toBeNull();
+  });
+
   it("durdu: denetçi banner'ı görür, eylem düğmeleri çizilmez", async () => {
     guardMockAyarla(RID, "durdu");
     await oturumAc("denetci");

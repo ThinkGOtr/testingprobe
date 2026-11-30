@@ -197,6 +197,17 @@ class AuditEvent(ProjeKapsamli, Base):
             "id",
             postgresql_where=text("eylem = 'worker.model_mode'"),
         ),
+        # 0057 (kod-tur1): Guard'ın sessizleştirilen (dedupe'lu) denetim olayları.
+        Index(
+            "audit_event_guard_sessiz_ix",
+            "project_id",
+            "eylem",
+            "id",
+            postgresql_where=text(
+                "eylem IN ('agent_probe.guard_dusus', 'agent_probe.silme_atlandi', "
+                "'agent_probe.silme_birikti')"
+            ),
+        ),
         UniqueConstraint("project_id", "prev_hash", name="audit_event_proje_prev_hash_uq"),
         Index("audit_event_proje_id_ix", "project_id", "id"),
     )

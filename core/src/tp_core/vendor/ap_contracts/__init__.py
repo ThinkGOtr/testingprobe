@@ -8,8 +8,8 @@ vendor'lar ya da git sha'sıyla sabitler; contracts/SHA256SUMS sabitlenen şema 
 from ._common import CanonicalScoreSummary, ErrorResponse, new_id, new_ulid, round_half_up, to_wire
 from .scoring import ScoreOutcome, compute_interaction_score, verify_score_record
 
-__version__ = "1.0.0"
-CONTRACT_VERSIONS = {"ap-guard-v1": "1.0", "ap-eval-v1": "1.0", "tp-ap-assistant-v1": "1.0"}
+__version__ = "1.2.0"
+CONTRACT_VERSIONS = {"ap-guard-v1": "1.0", "ap-eval-v1": "1.2", "tp-ap-assistant-v1": "1.0"}
 
 __all__ = [
     "CONTRACT_VERSIONS",

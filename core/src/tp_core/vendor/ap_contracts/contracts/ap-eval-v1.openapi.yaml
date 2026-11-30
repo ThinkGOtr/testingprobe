@@ -1,10 +1,12 @@
 openapi: 3.1.0
 info:
   title: Agent Probe Evaluation (ap-eval-v1)
-  version: "1.0"
+  version: "1.2"
   description: |
     Etkileşim kaydı + kanonik etkileşim skoru, değerlendirme koşuları, Manuel skorlama, ajan testi,
     case denetimi ve veri seti uçları. Şemaların tek kaynağı `ap-eval-v1.schema.json`'dır.
+    1.1 (eklemeli): `POST /v1/interactions:delete-content` (TP'de silinen sohbetin AP içeriği silinir).
+    1.2 (eklemeli): `CaseAuditRequest.policies[]` öğe sınırı 128 → 2000 karakter (TP politikaları tam cümle).
     Kurallar (kanonik skor tanımı, sürüm, yetki): `docs/contracts/ap-eval-v1.md`.
 
     Kimlik: servisten servise uçlar (TP → AP) ap-guard-v1 ile aynı OIDC kimliğini ve başlıkları kullanır.
@@ -39,6 +41,38 @@ paths:
           content:
             application/json:
               schema: {$ref: "./ap-eval-v1.schema.json#/$defs/BatchAck"}
+        "400": {$ref: "#/components/responses/Error"}
+        "401": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+        "429": {$ref: "#/components/responses/Error"}
+        "503": {$ref: "#/components/responses/Error"}
+  /v1/interactions:delete-content:
+    post:
+      tags: [interactions]
+      operationId: deleteInteractionContent
+      summary: Etkileşim içeriğini sil (1.1; TP'de silinen sohbet)
+      description: |
+        ap-eval-v1 1.1 (eklemeli). Yalnız TP servis kimliği (OIDC; proje anahtarı ve AP oturumu kabul edilmez).
+        Gövdedeki project_id X-Aiprobe-Project ile aynı olmalıdır (403 cross_project); başka projenin kaydına dokunulmaz.
+        interaction_ids (≤500) ya da tp_ref.session_id ile seçilen kayıtların içeriği (input/output) silinir;
+        skor, meta ve kanonik skor özeti kalır. İdempotent: içeriği zaten silinmiş kimlikler already_deleted'da döner.
+        Göç öncesi (legacy) projelerde hiçbir kayda dokunulmaz (skipped_legacy). Her çağrı proje audit kaydına yazılır.
+      security:
+        - googleOidc: []
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Org"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "./ap-eval-v1.schema.json#/$defs/InteractionContentDeleteRequest"}
+      responses:
+        "200":
+          description: Silme sonucu
+          content:
+            application/json:
+              schema: {$ref: "./ap-eval-v1.schema.json#/$defs/InteractionContentDeleteAck"}
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
@@ -375,7 +409,7 @@ components:
     Error:
       description: |
         Hata gövdesi. Kodlar: invalid_request, unsupported_schema_version, payload_too_large (ingest gövdesi > 4 MiB),
-        invalid_caller, cross_org, not_installed, consent_missing, project_mismatch, scope_missing, forbidden_role,
+        invalid_caller, cross_org, cross_project, not_installed, consent_missing, project_mismatch, scope_missing, forbidden_role,
         unknown_interaction, unknown_ai_system, content_expired, run_in_progress, rate_limited, org_quota, unavailable.
       content:
         application/json:

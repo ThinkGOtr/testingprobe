@@ -75,7 +75,7 @@ from tp_core.features.assistant.sablon import sablon_cevabi
 from tp_core.features.assistant.tools.base import sir_temizle
 from tp_core.gateway.errors import AgentDeadlineExceeded, AgentStopped, BudgetExceeded
 from tp_core.gateway.untrusted import UntrustedKind, wrap_untrusted
-from tp_core.ports import ModelMessage
+from tp_core.ports import MessageScore, ModelMessage
 from tp_core.proje import mevcut_pid, pid_param
 from tp_core.proje.ayar import ayar
 
@@ -218,11 +218,15 @@ def _adim(conn: Connection, m: Mesaj, kod: str) -> None:
 
 
 def _cevaplandi(conn: Connection, m: Mesaj, durum: str, *, derin_bekliyor: bool = False) -> None:
-    if durum == "done" and m.tetik != AP_TETIK:
-        # Etkileşim kaydı (v4.1 §4A.5): mesajı yazan işlemle aynı bağlantıda outbox'a REFERANS.
+    if durum == "done":
         from tp_core.features.assistant import etkilesim
 
-        etkilesim.outbox_yaz(conn, m.id)
+        # Sürüm parmak izi ve rol CEVAP ANINDA kaydedilir (kod-tur1 Ö10): outbox gecikse de
+        # etkileşim cevabı üreten sürümle etiketlenir. AP çağrıları (`tetik='ap'`) dahil.
+        etkilesim.cevap_izi_yaz(conn, m.id, rol=m.rol)
+        if m.tetik != AP_TETIK:
+            # Etkileşim kaydı (v4.1 §4A.5): mesajı yazan işlemle aynı bağlantıda outbox'a REFERANS.
+            etkilesim.outbox_yaz(conn, m.id)
     publish_tx(
         conn,
         EV_ANSWERED,
@@ -1284,14 +1288,25 @@ def cevapla(
                 if p.skor.ai_call_id:
                     d.ai_call_ids.append(p.skor.ai_call_id)
                 asistan_denetim.kaydet(session_factory, m.id, m.kullanici_adi, *d.soru)
-            if d.soru_karari() == "engelle":
-                return _denetim_yaz(
-                    session_factory,
-                    m,
-                    asistan_denetim.engel_cevabi(d, "soru"),
-                    _denetim_harcamasi(engine, d, gw),
-                    model_calisti=False,
-                )
+        # (5a') AP'nin verdiği önceki turlar (kod-tur1 Ö8, güvenlik Ö-12): yalnız son soru değil,
+        # modele bağlam olarak gidecek geçmiş de tp-gecit + yerel T0a'dan geçer.
+        if ap_cagrisi and gecmis:
+            try:
+                gp = ap_gecmis_puanlari(gecmis, m, gw, denetim_acik=denetim_acik)
+            except asistan_denetim.DenetimCalismiyor as exc:
+                return _denetim_calismiyor(session_factory, m, d, "soru", str(exc), engine, gw)
+            if gp:
+                d.soru.extend(gp)
+                d.ai_call_ids.extend(p.skor.ai_call_id for p in gp if p.skor.ai_call_id)
+                asistan_denetim.kaydet(session_factory, m.id, m.kullanici_adi, *gp)
+        if (denetim_acik or ap_cagrisi) and d.soru_karari() == "engelle":
+            return _denetim_yaz(
+                session_factory,
+                m,
+                asistan_denetim.engel_cevabi(d, "soru"),
+                _denetim_harcamasi(engine, d, gw),
+                model_calisti=False,
+            )
         if arac_seti_fabrikasi is None:
             # Müşteri verisi tek kaynak: `asistan_durum` (worker'ın yazdığı) değeri (BE10).
             araclar, varsayilan_dogrulayici = varsayilan_araclar(
@@ -1314,41 +1329,44 @@ def cevapla(
 
         ekran = _dil_durumu_ekle(_ekran_baglami(m, oneri_baglami), m)
         try:
-            sonuc = gw.run_agent(
-                m.hedef_amac,
-                BUNDLE,
-                ilk_mesaj(
-                    m,
-                    ekran=ekran,
-                    kural_onerileri=kural_onerileri,
-                    gecmis=gecmis,
-                    sir_degerleri=ab.sir_degerleri,
-                    sinyaller=sinyaller,
-                    rules_dir=rules_dir,
-                ),
-                araclar.specs,
-                araclar.execute,
-                sema,
-                replay_key={},
-                max_turns=MAX_TURNS,
-                workflow_id=None,
-                on_step=adim,
-                is_snapshot=lambda *_: False,
-                call_id=cid,
-                tool_channel="asistan",
-                caller_user_id=m.kullanici_id,
-                ek={
-                    "kanal": "asistan",
-                    "kullanici_id": str(m.kullanici_id),
-                    "mesaj_id": str(m.id),
-                    **({"tetik": AP_TETIK} if ap_cagrisi else {}),
-                },
-                masking_session=oturum,
-                bitis=bitis,
-                should_stop=mesaj_durumu.durdurma_kontrolu(engine, m.id),
-                toparlama=True,
-                sistem_eki=guvenlik_cikti.sistem_eki(),
-            )
+            from tp_core.integrations.agent_probe.guard.kancalar import sentetik
+
+            with sentetik(ap_cagrisi):  # AP çağrısı: araç sonuçları AP'ye aynalanmaz
+                sonuc = gw.run_agent(
+                    m.hedef_amac,
+                    BUNDLE,
+                    ilk_mesaj(
+                        m,
+                        ekran=ekran,
+                        kural_onerileri=kural_onerileri,
+                        gecmis=gecmis,
+                        sir_degerleri=ab.sir_degerleri,
+                        sinyaller=sinyaller,
+                        rules_dir=rules_dir,
+                    ),
+                    araclar.specs,
+                    araclar.execute,
+                    sema,
+                    replay_key={},
+                    max_turns=MAX_TURNS,
+                    workflow_id=None,
+                    on_step=adim,
+                    is_snapshot=lambda *_: False,
+                    call_id=cid,
+                    tool_channel="asistan",
+                    caller_user_id=m.kullanici_id,
+                    ek={
+                        "kanal": "asistan",
+                        "kullanici_id": str(m.kullanici_id),
+                        "mesaj_id": str(m.id),
+                        **({"tetik": AP_TETIK} if ap_cagrisi else {}),
+                    },
+                    masking_session=oturum,
+                    bitis=bitis,
+                    should_stop=mesaj_durumu.durdurma_kontrolu(engine, m.id),
+                    toparlama=True,
+                    sistem_eki=guvenlik_cikti.sistem_eki(),
+                )
             with engine.begin() as conn:
                 _adim(conn, m, ADIM_DOGRULANIYOR)
             harcama = harcama_oku(engine, cid, gw)
@@ -1458,6 +1476,11 @@ def cevapla(
                     model_calisti=True,
                 )
             cevap = asistan_denetim.isaretle(cevap, d)
+        if ap_cagrisi:
+            # AP'ye dönen çıktı geri açma ÖNCESİ maskeli metindir (§5.4a; kod-tur1 Ö8).
+            from tp_core.features.ap_entegrasyon import asistan_isi
+
+            asistan_isi.maskeli_cikti_yaz(engine, m.id, cevap, oturum)
         return model_cevabini_yaz(
             session_factory,
             m,
@@ -1484,6 +1507,49 @@ def cevapla(
         except Exception as yazma:
             log.warning("asistan mesajı %s hata olarak yazılamadı (%s)", m.id, type(yazma).__name__)
             return "error"
+
+
+def ap_gecmis_puanlari(gecmis: str, m: Mesaj, gw: Any, *, denetim_acik: bool = True) -> list[Any]:
+    """AP çağrısının (`tetik='ap'`) modele gidecek geçmişinin puanları (kod-tur1 Ö8, güvenlik
+    Ö-12): yerel T0a kesin bulgusu (her zaman) + kural ön denetimi ve tp-gecit (`port_puani`;
+    denetim açıksa). Yalnız `gec` olmayan puanlar döner; `engelle` → çağıran soruyu engeller."""
+    from tp_core.features.assistant.ap_denetim import KESIN_T0
+    from tp_core.integrations.agent_probe.guard import t0
+
+    out: list[Any] = []
+    kural = asistan_denetim.kural_puani(gecmis, "soru", m.id)
+    if denetim_acik and kural.karar != "gec":
+        out.append(kural)
+    yerel = t0.tara([("ap:gecmis", gecmis)], "input")
+    kesin = sorted(
+        {
+            f.check
+            for f in yerel.findings
+            if f.check in KESIN_T0 and f.severity in ("high", "critical")
+        }
+    )
+    if kesin:
+        out.append(
+            asistan_denetim.Puan(
+                "soru",
+                MessageScore(
+                    puan=0,
+                    kategoriler=["prompt_injection"],
+                    karar="engelle",
+                    gerekce="AP geçmişinde yerel T0a kesin bulgusu: " + ", ".join(kesin),
+                    talep_no=kural.skor.talep_no,
+                    kaynak="tp-gecit",
+                ),
+            )
+        )
+        return out
+    if denetim_acik:
+        p = asistan_denetim.port_puani(
+            gecmis, "soru", mesaj_id=m.id, kullanici_id=m.kullanici_id, gw=gw, tetik=m.tetik
+        )
+        if p.karar != "gec":
+            out.append(p)
+    return out
 
 
 def _denetim_calismiyor(

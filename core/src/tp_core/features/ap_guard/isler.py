@@ -4,8 +4,11 @@
   incelenir (`flow.start_review`, sistem aktörüyle); içerik değiştiyse iş atlanır (yeni hash zaten
   yeni denetimdir). İdempotensi `(project_id, kaynak_hash, check_id)`.
 - `guard.telafi`: AP'ye ulaşılamadığı için `denetlenmedi` yazılan karar (`guard_karar`), içerik
-  değişmediyse aynı içerikle yeniden gönderilir. Karar satırı başına tek iş, en çok 4 deneme,
-  üstel geri çekilme (60 sn → 120 → 240). Sonuç yeni `guard_karar` satırıdır.
+  değişmediyse aynı içerikle yeniden gönderilir. Karar satırı başına aynı anda tek iş, en çok 4
+  deneme, üstel geri çekilme (60 sn → 120 → 240). Sonuç yeni `guard_karar` satırıdır. Başarısız
+  biten telafi kalıcı değildir (kod-tur1 Ö2): idempotency anahtarı saatlik "dalga" taşır; son
+  1 saatte işi olmayan adaylar en eskiden başlayarak yeniden kuyruğa girer (kalıcı başarısızlar
+  yenilerin önünü kesmez).
 - `guard.jira_etiket`: `jira_etiketi.py`.
 """
 
@@ -40,22 +43,30 @@ def istisna_incelemesi_kuyruga(
 
 
 def telafi_adaylari(conn: Connection, pid: str) -> list[dict[str, Any]]:
-    """(gereksinim, hash) başına son kararı `denetlenmedi` olan satırlar."""
+    """(gereksinim, hash) başına son kararı `denetlenmedi` olan satırlar; bekleyen ya da son 1
+    saatte denenmiş telafisi olanlar atlanır; en eski karar önce."""
     rows = conn.execute(
         text(
             "SELECT id, requirement_id, kaynak_hash, system FROM ("
             "SELECT DISTINCT ON (requirement_id, kaynak_hash) id, requirement_id, kaynak_hash, "
-            "system, decision FROM guard_karar WHERE project_id = :pid "
+            "system, decision, olusturma FROM guard_karar WHERE project_id = :pid "
             "AND requirement_id IS NOT NULL "
             "ORDER BY requirement_id, kaynak_hash, olusturma DESC, id) son "
-            "WHERE decision = 'denetlenmedi' LIMIT :n"
+            "WHERE decision = 'denetlenmedi' AND NOT EXISTS (SELECT 1 FROM job j "
+            "WHERE j.project_id = :pid AND j.tur = :t AND j.yuk ->> 'karar_id' = son.id::text "
+            "AND (j.durum IN ('queued', 'running', 'retry') "
+            "OR j.guncelleme > now() - interval '1 hour')) "
+            "ORDER BY son.olusturma, son.id LIMIT :n"
         ),
-        {"pid": pid, "n": TELAFI_PARTI},
+        {"pid": pid, "n": TELAFI_PARTI, "t": JOB_TELAFI},
     ).mappings()
     return [dict(r) for r in rows]
 
 
 def telafileri_kuyruga(conn: Connection, pid: str) -> int:
+    import time
+
+    dalga = int(time.time() // 3600)  # saatlik yeniden deneme dalgası
     n = 0
     for a in telafi_adaylari(conn, pid):
         enqueue(
@@ -67,7 +78,7 @@ def telafileri_kuyruga(conn: Connection, pid: str) -> int:
                 "kaynak_hash": a["kaynak_hash"],
                 "system": a["system"],
             },
-            idempotency_key=f"guard-telafi:{a['id']}",
+            idempotency_key=f"guard-telafi:{a['id']}:{dalga}",
         )
         n += 1
     return n

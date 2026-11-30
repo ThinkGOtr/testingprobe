@@ -56,21 +56,68 @@ class Hazirlanmis:
 
 
 class _ApOturumu(MaskingSession):
-    """AP yükü için her zaman açık oturum; ek (AP'nin onayladığı) tanıyıcılarla."""
+    """AP yükü için her zaman açık oturum (güvenlik Ö-11).
+
+    Tanıyıcılar asistan mesaj oturumunun geniş kümesidir (`features.assistant.maskeleme`:
+    boşluk/tire/nokta ayraçlı IBAN ve TCKN + telefon/e-posta) ve AP'nin proje için onayladığı ek
+    desenler (`ek`). İzin listesi uygulanmaz ve hazır `<<PII_…>>` yer tutucuları olduğu gibi kalır:
+    bu oturumun eşlemesi hiçbir zaman geri açılmaz, AP'ye yalnız maskeli metin gider."""
 
     ek: tuple[Recognizer, ...] = ()
 
     def mask_text(self, text: str) -> tuple[str, list[dict[str, str]]]:
-        masked, found = super().mask_text(text)
-        for rec in self.ek:
+        if not text:
+            return text, []
+        found: list[dict[str, str]] = []
+        for rec in (*_genis_taniyicilar(), *self.ek):
 
             def repl(m: re.Match[str], rec: Recognizer = rec) -> str:
-                placeholder = self._placeholder(rec.kind, m.group(0))
+                value = m.group(0)
+                if rec.validate is not None and not rec.validate(value):
+                    return value
+                placeholder = self._placeholder(rec.kind, value)
                 found.append({"type": rec.kind, "placeholder": placeholder})
                 return placeholder
 
-            masked = rec.pattern.sub(repl, masked)
-        return masked, found
+            text = rec.pattern.sub(repl, text)
+        return text, found
+
+
+def _genis_taniyicilar() -> tuple[Recognizer, ...]:
+    try:
+        from tp_core.features.assistant.maskeleme import GENIS_TANIYICILAR
+
+        return GENIS_TANIYICILAR
+    except Exception:  # özellik katmanı yoksa geçidin tanıyıcıları
+        return RECOGNIZERS
+
+
+EK_DESEN_TAVANI: Final = 16
+_EK_TUR: Final = re.compile(r"^[A-Z][A-Z0-9_]{0,31}$")
+
+
+def ek_desenler(pid: str | None = None) -> tuple[Recognizer, ...]:
+    """AP'nin bu proje için onayladığı ek PII desenleri (§5.4-2; `pii_patterns@policy_version`).
+
+    Kaynak kurulum görünümündeki `pii_patterns` alanıdır (`[{kind, pattern}]`); alan yoksa ya da
+    okunamazsa boş. Geçersiz/uzun desen atlanır (çağrı düşmez)."""
+    try:
+        from tp_core.integrations.agent_probe.ap_kurulum import kurulum
+
+        ham = getattr(kurulum(pid), "pii_patterns", None) or ()
+    except Exception:
+        return ()
+    out: list[Recognizer] = []
+    for d in list(ham)[:EK_DESEN_TAVANI]:
+        try:
+            tur = str(d["kind"]).strip().upper()
+            desen = str(d["pattern"])
+            if not _EK_TUR.match(tur) or not desen or len(desen) > 256:
+                continue
+            out.append(Recognizer(tur, re.compile(desen)))
+        except (KeyError, TypeError, re.error):
+            continue
+    return tuple(out)
 
 
 def pid_dogrula(kayit_pid: str) -> str:
@@ -143,30 +190,36 @@ class GuardClient:
     def __init__(
         self,
         *,
-        ek_tanimayicilar: Sequence[Recognizer] = (),
+        ek_tanimayicilar: Sequence[Recognizer] | None = None,
         bilinen_sirlar: Iterable[str] | None = None,
         llm_maskeleme: str | None = None,
         izinli_hostlar: Sequence[str] = (),
     ) -> None:
-        self.ek_tanimayicilar = tuple(ek_tanimayicilar)
+        # None → AP'nin projeye onayladığı ek desenler (`ek_desenler`, bağlamdaki proje).
+        self.ek_tanimayicilar = None if ek_tanimayicilar is None else tuple(ek_tanimayicilar)
         self._bilinen = None if bilinen_sirlar is None else tuple(bilinen_sirlar)
         self._llm = llm_maskeleme
         self.izinli_hostlar = tuple(izinli_hostlar)
 
-    def _oturum(self) -> _ApOturumu:
+    def _oturum(self, pid: str | None = None) -> _ApOturumu:
         o = _ApOturumu(enabled=True)
-        o.ek = self.ek_tanimayicilar
+        o.ek = self.ek_tanimayicilar if self.ek_tanimayicilar is not None else ek_desenler(pid)
         return o
 
     def _segmentler(
-        self, segmentler: Sequence[GuardSegment], kanal: str, *, kod: bool = False
+        self,
+        segmentler: Sequence[GuardSegment],
+        kanal: str,
+        *,
+        kod: bool = False,
+        pid: str | None = None,
     ) -> tuple[list[wire.Segment], list[wire.Signal], t0.T0Sonucu]:
         bilinen = self._bilinen if self._bilinen is not None else tuple(_bilinen_sirlar())
         ham = [(_seg_id(s.id), s.text or "") for s in segmentler if s.trust == "untrusted"]
         yerel = t0.tara(
             ham, kanal, kod=kod, izinli_hostlar=self.izinli_hostlar, bilinen_sirlar=bilinen
         )  # type: ignore[arg-type]
-        oturum = self._oturum()
+        oturum = self._oturum(pid)
         tel: list[wire.Segment] = []
         pii: dict[str, int] = {}
         sinyaller: list[wire.Signal] = []
@@ -220,7 +273,7 @@ class GuardClient:
 
     def prepare(self, istek: GuardRequest, *, kod: bool = False) -> Hazirlanmis:
         pid = pid_dogrula(istek.project_id)
-        segler, sinyaller, yerel = self._segmentler(istek.segments, istek.channel, kod=kod)
+        segler, sinyaller, yerel = self._segmentler(istek.segments, istek.channel, kod=kod, pid=pid)
         return Hazirlanmis(
             istek=wire.GuardCheckRequest(
                 system=istek.system,
@@ -237,7 +290,7 @@ class GuardClient:
 
     def prepare_event(self, olay: GuardEvent) -> wire.GuardEvent:
         pid = pid_dogrula(olay.project_id)
-        segler, sinyaller, _ = self._segmentler(olay.segments, olay.channel)
+        segler, sinyaller, _ = self._segmentler(olay.segments, olay.channel, pid=pid)
         ld = olay.local_decision
         return wire.GuardEvent(
             event_id=olay.event_id,

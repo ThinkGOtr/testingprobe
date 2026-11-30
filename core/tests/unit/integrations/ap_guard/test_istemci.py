@@ -120,3 +120,81 @@ def test_toplu_olay_tek_proje() -> None:
     )
     with pytest.raises(ValueError, match="tek projeye"):
         c.events(AP, [olay])
+
+
+# ------------------------------------------------------------------ kod-tur1 E1 / E2
+
+
+@pytest.mark.parametrize(
+    ("durum", "kod", "hata"),
+    [
+        (400, "payload_too_large", ist.ApKaliciIstekHatasi),
+        (409, "conflict", ist.ApKaliciIstekHatasi),
+        (413, None, ist.ApKaliciIstekHatasi),
+        (422, "invalid", ist.ApKaliciIstekHatasi),
+        (403, "cross_project", ist.ApKaliciIstekHatasi),
+        (404, "not_found", ist.ApUcYok),
+        (403, "invalid_caller", ist.ApYapilandirmaHatasi),
+    ],
+)
+def test_kalici_istek_hatalari(durum: int, kod: str | None, hata: type) -> None:
+    c = _istemci(lambda req: httpx.Response(durum, json={"error": kod} if kod else {}))
+    with pytest.raises(hata) as e:
+        c.check(AP, ISTEK)
+    assert isinstance(e.value, ist.ApYapilandirmaHatasi)  # eski çağıranlar için uyumlu
+
+
+def test_okuma_zaman_asimi_ve_429_devre_saymaz() -> None:
+    def h(req):
+        if req.headers.get("x-say") == "429":
+            return httpx.Response(429, json={"error": "rate_limited"})
+        raise httpx.ReadTimeout("t")
+
+    c = _istemci(h)
+    for _ in range(5):
+        with pytest.raises(ist.ApErisilemez):
+            c.check(AP, ISTEK)
+    assert not c.devre_acik(AP.pid)
+
+
+def test_baglanti_hatasi_devreyi_acar() -> None:
+    def h(req):
+        raise httpx.ConnectError("x")
+
+    c = _istemci(h)
+    for _ in range(3):
+        with pytest.raises(ist.ApErisilemez):
+            c.check(AP, ISTEK)
+    assert c.devre_acik(AP.pid)
+
+
+def test_zaman_asimi_butceden_turer() -> None:
+    gorulen = {}
+
+    def h(req: httpx.Request) -> httpx.Response:
+        gorulen["t"] = req.extensions["timeout"]["read"]
+        return httpx.Response(200, json=YANIT)
+
+    istek = ISTEK.model_copy(update={"budget_ms": 15000})
+    _istemci(h).check(AP, istek)
+    assert gorulen["t"] == pytest.approx(15.0 + ist.AG_PAYI_S)
+    _istemci(h).check(AP, ISTEK.model_copy(update={"budget_ms": 1200}))
+    assert gorulen["t"] == pytest.approx(1.5)
+    assert ist.zaman_asimi(None) == ist.ZAMAN_ASIMI_S
+
+
+def test_guard_ucunda_401_404_devre_sayar_ve_bildirir() -> None:
+    """SRE-E4: Guard bağlanmamış (404) / kimlik yanlış (401) → devre + Home bildirimi."""
+    bildirimler: list = []
+    c = ist.HttpAgentProbe(
+        token=lambda a: "t",
+        transport=httpx.MockTransport(lambda r: httpx.Response(404, json={"error": "nf"})),
+        saat=lambda: 0.0,
+        devre_acildi=lambda pid: None,
+        yapilandirma_bildirimi=lambda pid, d, k: bildirimler.append((pid, d)),
+    )
+    for _ in range(3):
+        with pytest.raises(ist.ApYapilandirmaHatasi):
+            c.check(AP, ISTEK)
+    assert c.devre_acik(AP.pid)
+    assert bildirimler and bildirimler[0] == (AP.pid, 404)

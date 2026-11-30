@@ -1,10 +1,7 @@
 # ap-contracts (Şerit C) — vendor sabitlemesi. Elle DÜZENLEMEYİN; güncelleme:
 #   scripts/ap_contracts_vendor.sh <aiprobe-platform yolu> <git sha>
 kaynak: ThinkGOtr/aiprobe-platform
-dal: feat/apu-c-sozlesme
-sha: bafc334784c2869adcc0be8dce6bd95486205f30
-paket: packages/ap-contracts-py/ap_contracts (1.0.0)
-sozlesmeler: contracts/ (fikstürler hariç; SHA256SUMS ile doğrulanır; tests/unit/integrations/test_ap_contracts_vendor.py)
-yerel_ek: ap-eval-v1 1.1 içerik silme modelleri (TpRef, InteractionContentDeleteRequest,
-  InteractionContentDeleteAck) evaluation.py'ye elle eklendi (int-ap ap_contracts ile birebir);
-  kaynak depo 1.1'i işleyince yeniden vendor'lanacak ve bu satır kalkacak.
+dal: fix/apu-k1-s
+sha: d4528b85014f1c9282a378e5a4bd0d30b1cfebe9
+paket: packages/ap-contracts-py/ap_contracts (1.2.0)
+sozlesmeler: contracts/ (fikstürler hariç; SHA256SUMS ile doğrulanır; tests/unit/integrations/ap_guard/test_ap_contracts_vendor.py)

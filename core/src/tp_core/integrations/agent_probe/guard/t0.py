@@ -82,7 +82,9 @@ _KOD_SUREC: Final = re.compile(
 # zararsızdır: geçit sararken onu kaçırır; sınır kimliği içerikten türediği için tahmin edilemez.
 _TP_SARMALAYICI: Final = re.compile(r"<\s*/?\s*untrusted\b[^<>]*\bid=\"[0-9a-f]{16}\"[^<>]*>", re.I)
 
-SEGMENT_TAVANI: Final = 32 * 1024  # bu boyuttan büyük içerik T0 dışında (skipped_reason)
+SEGMENT_TAVANI: Final = 32 * 1024  # pencere boyu: büyük içerik pencerelerle taranır (Ö-13)
+PENCERE_ORTUSME: Final = 1024  # pencere sınırına bölünen kalıp kaçmasın
+TARAMA_TAVANI: Final = 1024 * 1024  # bu boyuttan büyük içerik yalnız ilk 1 MB (skipped_reason)
 
 
 @dataclass(frozen=True)
@@ -260,6 +262,14 @@ def kod_guvenligi(metin: str, segment: str | None = None) -> list[GuardFinding]:
     return out
 
 
+def _pencereler(n: int) -> list[int]:
+    """Pencere başlangıçları (≤`SEGMENT_TAVANI`, `PENCERE_ORTUSME` örtüşmeli)."""
+    if n <= SEGMENT_TAVANI:
+        return [0]
+    adim = SEGMENT_TAVANI - PENCERE_ORTUSME
+    return list(range(0, n - PENCERE_ORTUSME, adim))
+
+
 def tara(
     segmentler: Iterable[tuple[str, str]],
     kanal: GuardKanal,
@@ -276,18 +286,32 @@ def tara(
         if not metin:
             continue
         metin = _TP_SARMALAYICI.sub(" ", metin)
-        if len(metin) > SEGMENT_TAVANI:
+        if len(metin) > TARAMA_TAVANI:
             atlanan.append(sid)
-            metin = metin[:SEGMENT_TAVANI]
-        bulgular += gizli_metin(metin, sid)
-        bulgular += kodlu_talimat(metin, sid)
-        bulgular += talimat(metin, sid)
-        bulgular += sirlar(metin, sid, bilinen)
-        bulgular += disari_tasima(metin, sid, izinli_hostlar)
-        if kanal in ("output", "tool_call"):
-            bulgular += kanarya(metin, sid)
-        if kod:
-            bulgular += kod_guvenligi(metin, sid)
+            metin = metin[:TARAMA_TAVANI]
+        gorulen: set[tuple[str, tuple[int, int] | None]] = set()
+        for bas in _pencereler(len(metin)):
+            parca = metin[bas : bas + SEGMENT_TAVANI]
+            pb: list[GuardFinding] = []
+            pb += gizli_metin(parca, sid)
+            pb += kodlu_talimat(parca, sid)
+            pb += talimat(parca, sid)
+            pb += sirlar(parca, sid, bilinen)
+            pb += disari_tasima(parca, sid, izinli_hostlar)
+            if kanal in ("output", "tool_call"):
+                pb += kanarya(parca, sid)
+            if kod:
+                pb += kod_guvenligi(parca, sid)
+            for f in pb:
+                if f.span and bas:
+                    f = f.model_copy(update={"span": (f.span[0] + bas, f.span[1] + bas)})
+                anahtar = (f.check, f.span)
+                if anahtar in gorulen or (
+                    f.span is None and any(c == f.check and sp is None for c, sp in gorulen)
+                ):
+                    continue
+                gorulen.add(anahtar)
+                bulgular.append(f)
     return T0Sonucu(tuple(bulgular), temel_karar(bulgular, kanal, kod=kod), tuple(atlanan))
 
 

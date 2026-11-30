@@ -25,7 +25,7 @@ from tp_core.integrations.agent_probe.guard.istemci import (
     ApYarisi,
     istemci,
 )
-from tp_core.integrations.agent_probe.guard.kip import GuardKipi, guard_kipi
+from tp_core.integrations.agent_probe.guard.kip import GuardKipi, guard_kipi, sim_koruma
 from tp_core.ports import GuardDecision, GuardEvent, GuardFinding, GuardMirrorResult, GuardRequest
 
 log = logging.getLogger(__name__)
@@ -52,8 +52,13 @@ def yerel_karar(istek: GuardRequest, *, kod: bool = False, sim: bool = False) ->
         ozet = hashlib.sha256(
             "|".join(f"{a}:{b}" for a, b in _segment_ciftleri(istek)).encode()
         ).hexdigest()[:8]
+        karar = sonuc.decision
+        if sim_koruma() and any(
+            f.severity in ("high", "critical") for f in sonuc.findings
+        ):  # prova: koruma semantiğiyle AP `block` taklidi (kod-tur1 Ö5)
+            karar = "block"
         return GuardDecision(
-            decision=sonuc.decision,
+            decision=karar,
             kaynak="sim",
             mode="sim",
             check_id=f"SIM-{ozet}",
@@ -64,14 +69,26 @@ def yerel_karar(istek: GuardRequest, *, kod: bool = False, sim: bool = False) ->
     )
 
 
+VARSAYILAN_BUTCE_MS = 15000  # AP toplu kanal bütçesi; budget_ms her istekte gönderilir (AP-G)
+
+
 def _ap_karari(
     ap: ApKurulum, istek: GuardRequest, kod: bool, zaman_asimi_s: float | None
 ) -> tuple[GuardDecision, GuardDecision]:
+    if istek.budget_ms is None:
+        istek = istek.model_copy(update={"budget_ms": VARSAYILAN_BUTCE_MS})
     hazir = GuardClient().prepare(istek, kod=kod)
     yerel = GuardDecision(
         decision=hazir.t0.decision, kaynak="tp-t0", mode="tp", findings=list(hazir.t0.findings)
     )
     yanit = istemci().check(ap, hazir.istek, zaman_asimi_s=zaman_asimi_s)
+    if any(f.check == "unknown_signal" for f in (yanit.findings or [])):
+        # TP'nin sinyal kimlikleri AP'nin bildiği listeyle uyuşmuyor (sözleşme kayması).
+        log.warning(
+            "AP unknown_signal bulgusu (proje %s, %s): TP T0a sinyal kimlikleri AP ile uyuşmuyor",
+            istek.project_id,
+            istek.system,
+        )
     karar = GuardDecision(
         decision=yanit.decision,
         kaynak="ap",
@@ -108,6 +125,8 @@ def guard_check(
     çağrılırsa yerel karar döner (asla AP'ye gidilmez)."""
     ap = ap or kurulum(istek.project_id)
     kip = guard_kipi(istek.project_id, gateway_mode=gateway_mode, ap=ap)
+    if kip == "http" and ap.kanal_modu(istek.system) == "off":
+        kip = "tp"  # kanal açıkça kapalı: AP'ye gidilmez, Temel paket (QA E-4)
     if kip in ("off", "tp"):
         y = yerel_karar(istek, kod=kod)
         return GuardSonucu(kip, y, y)

@@ -70,7 +70,10 @@ function SimulasyonRozeti() {
 }
 
 function TalepSonucu({ t }: { t: AjanTestiTalebi }) {
-  const d = AJAN_TESTI_DURUMU[t.durum] ?? { etiket: t.durum, ton: "notr" as const };
+  // AP-S: `inconclusive` (pass_rate null) "kaldı" değildir — ayrı "Sonuçsuz" durumu.
+  const d = t.sonuc.sonucsuz
+    ? { etiket: "Sonuçsuz", ton: "uyari" as const }
+    : (AJAN_TESTI_DURUMU[t.durum] ?? { etiket: t.durum, ton: "notr" as const });
   const ayrintilar = t.sonuc.ayrintilar ?? [];
   const kalanlar = ayrintilar.filter((a) => a.sonuc === "failed");
   return (
@@ -94,7 +97,7 @@ function TalepSonucu({ t }: { t: AjanTestiTalebi }) {
         </Uyari>
       ) : (
         t.surec_notu && (
-          <Uyari ton={t.surec === "tamamlandi" ? "basari" : t.surec === "bulgu" ? "uyari" : t.surec ? "hata" : "bilgi"} baslik="Testing Probe süreci">
+          <Uyari ton={t.surec === "tamamlandi" ? "basari" : t.surec === "bulgu" || t.sonuc.sonucsuz ? "uyari" : t.surec ? "hata" : "bilgi"} baslik="Testing Probe süreci">
             {t.surec_notu}
           </Uyari>
         )

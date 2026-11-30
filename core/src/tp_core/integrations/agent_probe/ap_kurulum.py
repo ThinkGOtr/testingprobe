@@ -30,6 +30,14 @@ Kurallar:
   (`{state: on|off, source: legacy}`) Guard için `off`'tur.
 - Okuma her çağrıda yapılır; AP etkinleşince kip değişimi config yenileme periyodu kadar sürer
   (≤60 sn, §8.3-18).
+- **Legacy yedek yalnız `CONFIG_SOURCE=env`** (L1, kod-tur1 Ö12/K5): `home` kipinde Home config
+  henüz yoksa görünüm `off`'tur (env `TP_AP_*` / `AIPROBE_ORG_ID` okunmaz); `audience` ve
+  `on_unavailable` `installs.ap`'ten gelir.
+- **G3 göç sırası** (Ö14): `home` kipinde Home AI sistemi listesi (tp-assistant hariç) boş ya da
+  alan yokken legacy `TP_AP_AI_SYSTEMS` doluysa legacy ürünler korunur (ezilmez) ve
+  `agent_probe.g3_gocu_eksik` denetim olayı + uyarı logu yazılır.
+- **Okuma hatası** (Ö12): görünüm okunamazsa projenin son başarılı görünümü (LKG) kullanılır;
+  Guard sessizce kapanmaz. Hata `agent_probe.guard_dusus` (kanal `kurulum`) olarak denetime yazılır.
 """
 
 from __future__ import annotations
@@ -306,12 +314,78 @@ def installs_ayristir(
         onay=onay,
         ap_url=_kok(v["guard_endpoint"], "/v1/guard"),
         eval_url=_kok(v["eval_endpoint"], "/v1/eval"),
-        audience=yedek.audience if yedek else "agent-probe",
+        audience=(
+            str(ap_ham.get("audience")).strip()
+            if isinstance(ap_ham.get("audience"), str) and str(ap_ham.get("audience")).strip()
+            else (yedek.audience if yedek else "agent-probe")
+        ),
         org_id=oid or (yedek.org_id if yedek else None),
         ai_systems=sistemler,
         tp_assistant_bagli=tp_bagli,
         observed_state=v["observed_state"],
     )
+
+
+def _home_kipi() -> bool:
+    try:
+        from tp_core.home_config import yukleyici
+
+        return yukleyici.kaynak() == "home"
+    except Exception:
+        return False
+
+
+_SINYAL_KILIT = threading.Lock()
+_SINYAL_SON: dict[tuple[str, str], float] = {}
+SINYAL_ARALIGI_S: Final = 3600.0
+
+
+def _denetim_sinyali(pid: str, eylem: str, ozet: Mapping[str, Any]) -> None:
+    """Proje × eylem saatte bir denetim olayı (yazım hatası görünümü etkilemez)."""
+    import time
+
+    simdi = time.monotonic()
+    with _SINYAL_KILIT:
+        son = _SINYAL_SON.get((pid, eylem))
+        if son is not None and simdi - son < SINYAL_ARALIGI_S:
+            return
+        _SINYAL_SON[(pid, eylem)] = simdi
+    try:
+        from tp_core.audit.chain import append_audit
+        from tp_core.db import get_engine
+
+        with get_engine().begin() as conn:
+            append_audit(conn, "system", eylem, None, dict(ozet), project_id=pid)
+    except Exception as exc:
+        log.debug("denetim sinyali yazılamadı (%s): %s", eylem, type(exc).__name__)
+
+
+def _g3_koru(pid: str, gorunum: ApKurulum) -> ApKurulum:
+    """Home listesi (tp-assistant hariç) boşken legacy AI sistemleri ezilmez (G3 göç sırası)."""
+    if any(s.id != TP_ASSISTANT_ID and s.tur != "tp_assistant" for s in gorunum.ai_systems):
+        return gorunum
+    try:
+        from tp_core.proje.ayar import ayar
+
+        ham = ayar(ANAHTAR_AI_SYSTEMS, pid=pid)
+    except Exception:
+        return gorunum
+    legacy = [
+        s
+        for s in ayristir(pid, {ANAHTAR_AI_SYSTEMS: ham}).ai_systems
+        if s.id != TP_ASSISTANT_ID and s.tur != "tp_assistant"
+    ]
+    if not legacy:
+        return gorunum
+    log.warning(
+        "G3 göçü eksik (proje %s): Home AI sistemi listesi boş, legacy %d ürün korunuyor",
+        pid,
+        len(legacy),
+    )
+    _denetim_sinyali(
+        pid, "agent_probe.g3_gocu_eksik", {"legacy_urun": sorted(s.id for s in legacy)[:50]}
+    )
+    return replace(gorunum, ai_systems=tuple(gorunum.ai_systems) + tuple(legacy))
 
 
 class HomeInstallsKaynagi:
@@ -323,16 +397,25 @@ class HomeInstallsKaynagi:
         self.yedek = yedek or EnvApKurulumKaynagi()
 
     def oku(self, pid: str) -> ApKurulum:
-        legacy = self.yedek.oku(pid)
-        try:
-            from tp_core.home_config import durum
+        if not _home_kipi():
+            # Geliştirici / on-prem `CONFIG_SOURCE=env`: legacy görünüm (tek yedek yolu).
+            legacy = self.yedek.oku(pid)
+            try:
+                from tp_core.home_config import durum
 
-            cfg = durum.etkin(pid)
-        except Exception:
-            cfg = None
+                cfg = durum.etkin(pid)
+            except Exception:
+                cfg = None
+            if cfg is None:
+                return legacy
+            return installs_ayristir(pid, cfg.ham, legacy) or legacy
+        from tp_core.home_config import durum
+
+        cfg = durum.etkin(pid)
         if cfg is None:
-            return legacy
-        return installs_ayristir(pid, cfg.ham, legacy) or legacy
+            return ApKurulum(pid=pid)  # Home'suz çalışma yok (L1); legacy env okunmaz
+        gorunum = installs_ayristir(pid, cfg.ham, None) or ApKurulum(pid=pid)
+        return _g3_koru(pid, gorunum)
 
 
 _KILIT = threading.Lock()
@@ -344,10 +427,17 @@ def kaynak_ayarla(kaynak: ApKurulumKaynagi | None) -> None:
     global _KAYNAK
     with _KILIT:
         _KAYNAK = kaynak or HomeInstallsKaynagi()
+        _LKG.clear()
+
+
+_LKG: dict[str, ApKurulum] = {}
 
 
 def kurulum(pid: str | None = None) -> ApKurulum:
-    """Projenin güncel AP görünümü (`pid` yoksa bağlamdaki proje). Okuma hatası → `off`."""
+    """Projenin güncel AP görünümü (`pid` yoksa bağlamdaki proje).
+
+    Okuma hatasında projenin son başarılı görünümü (LKG) döner; LKG yoksa `off` (Temel paket).
+    Hata hiçbir zaman sessiz değildir: error log + `agent_probe.guard_dusus` (saatte bir)."""
     if pid is None:
         from tp_core.proje.baglam import mevcut_pid
 
@@ -355,10 +445,27 @@ def kurulum(pid: str | None = None) -> ApKurulum:
     with _KILIT:
         k = _KAYNAK
     try:
-        return k.oku(pid)
-    except Exception as exc:  # görünüm okunamazsa AP'ye gidilmez; Temel paket sürer
-        log.warning("AP kurulum görünümü okunamadı (proje %s): %s", pid, type(exc).__name__)
-        return ApKurulum(pid=pid)
+        g = k.oku(pid)
+    except Exception as exc:
+        with _KILIT:
+            lkg = _LKG.get(pid)
+        log.error(
+            "AP kurulum görünümü okunamadı (proje %s): %s; %s",
+            pid,
+            type(exc).__name__,
+            "son başarılı görünüm kullanılıyor" if lkg else "Temel paket",
+        )
+        _denetim_sinyali(
+            pid,
+            "agent_probe.guard_dusus",
+            {"kanal": "kurulum", "hata": type(exc).__name__, "lkg": lkg is not None},
+        )
+        return lkg or ApKurulum(pid=pid)
+    with _KILIT:
+        if len(_LKG) > 10_000:
+            _LKG.clear()
+        _LKG[pid] = g
+    return g
 
 
 class SabitApKurulumKaynagi:

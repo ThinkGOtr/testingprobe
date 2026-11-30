@@ -14,16 +14,22 @@ Bağlayıcı kural:
   yerel T0a'da kesin talimat/gizli metin bulgusu varsa engelle; aksi hâlde geç (asistanın bugünkü
   kullanılabilirliği korunur).
 - `403 consent_missing|not_installed` (yarış): AP yokmuş gibi — tp-gecit kararı aynen geçerli.
+- **Havuz** (kod-tur1 Ö6): iş parçacığı sayısı asistan şeridinin paralelliğine göre
+  (`budget.paralel()`; eşzamanlı her cevap soru+cevap için en çok 2 kontrol). Bütçe kontrolün
+  BAŞLADIĞI andan ölçülür (havuz kuyruğunda bekleme bütçeden düşmez); kuyrukta en çok bir bütçe
+  kadar beklenir. Zaman aşımında future iptal edilir. AP sonucu gelmezse (zaman aşımı, kuyruk)
+  yerel T0a senkron çalışır ve `KESIN_T0` uygulanır (güvenlik Ö-15).
 """
 
 from __future__ import annotations
 
 import concurrent.futures as cf
 import logging
+import threading
 import time
 import uuid
-from dataclasses import dataclass
-from typing import Final, Literal
+from dataclasses import dataclass, field
+from typing import Any, Final, Literal
 
 from tp_core.ports import MessageScore
 
@@ -35,15 +41,48 @@ _SIRA: Final = {"gec": 0, "uyar": 1, "engelle": 2}
 # Yerel T0a'da koruma modunda AP yokken tek başına engelleyen kesin bulgular.
 KESIN_T0: Final = frozenset({"prompt_injection", "hidden_text", "encoded_instruction"})
 
-_HAVUZ = cf.ThreadPoolExecutor(max_workers=4, thread_name_prefix="ap-guard")
+_HAVUZ: cf.ThreadPoolExecutor | None = None
+_HAVUZ_KILIT = threading.Lock()
+
+
+def havuz_boyutu() -> int:
+    from tp_core.features.assistant.budget import paralel
+
+    return max(2, 2 * paralel())
+
+
+def _havuz() -> cf.ThreadPoolExecutor:
+    global _HAVUZ
+    with _HAVUZ_KILIT:
+        if _HAVUZ is None:
+            # Görevler proje bağlamıyla sarılı gönderilir (`baslat`: `baglamla(motor.guard_check)`).
+            _HAVUZ = cf.ThreadPoolExecutor(
+                max_workers=havuz_boyutu(), thread_name_prefix="ap-guard"
+            )
+        return _HAVUZ
 
 
 @dataclass
 class ApKontrolu:
-    """Başlatılmış paralel AP kontrolü (`None` döndüyse koruma modu yok)."""
+    """Başlatılmış paralel AP kontrolü (`None` döndüyse koruma modu yok).
+
+    `basla`: kuyruğa verilme anı. `basladi` işaretlendiğinde `baslama` iş parçacığının çalışmaya
+    başladığı andır; bütçe oradan sayılır. `basladi=None` → kuyruk yok sayılır (`basla`)."""
 
     gelecek: cf.Future
     basla: float
+    istek: Any = None
+    basladi: threading.Event | None = None
+    baslama: list[float] = field(default_factory=list)
+
+
+def _zamanli(kontrol_baslama: list[float], olay: threading.Event, fn: Any) -> Any:
+    def calistir(*a: Any, **kw: Any) -> Any:
+        kontrol_baslama.append(time.monotonic())
+        olay.set()
+        return fn(*a, **kw)
+
+    return calistir
 
 
 @dataclass(frozen=True)
@@ -88,8 +127,43 @@ def baslat(metin: str, yon: Literal["soru", "cevap"], mesaj_id: uuid.UUID) -> Ap
         correlation={"interaction_id": str(mesaj_id)},
         budget_ms=int(AP_BUTCE_S * 1000),
     )
-    gelecek = _HAVUZ.submit(baglamla(motor.guard_check), istek, zaman_asimi_s=AP_BUTCE_S, ap=ap)
-    return ApKontrolu(gelecek, time.monotonic())
+    olay = threading.Event()
+    baslama: list[float] = []
+    gelecek = _havuz().submit(
+        _zamanli(baslama, olay, baglamla(motor.guard_check)), istek, zaman_asimi_s=AP_BUTCE_S, ap=ap
+    )
+    return ApKontrolu(gelecek, time.monotonic(), istek=istek, basladi=olay, baslama=baslama)
+
+
+def _sonuc_bekle(kontrol: ApKontrolu) -> Any:
+    """Bütçe başlama anından; kuyrukta en çok bir bütçe beklenir. Zaman aşımında iptal."""
+    if kontrol.basladi is not None and not kontrol.gelecek.done():
+        kuyruk_kalan = max(0.0, AP_BUTCE_S - (time.monotonic() - kontrol.basla))
+        if not kontrol.basladi.wait(timeout=kuyruk_kalan):
+            kontrol.gelecek.cancel()
+            log.info("asistan AP kontrolü havuz kuyruğunda bütçeyi aştı")
+            return None
+    bas = kontrol.baslama[0] if kontrol.baslama else kontrol.basla
+    kalan = max(0.05, AP_BUTCE_S - (time.monotonic() - bas))
+    try:
+        return kontrol.gelecek.result(timeout=kalan)
+    except Exception as exc:  # zaman aşımı / beklenmeyen hata → erişilemez
+        kontrol.gelecek.cancel()
+        log.info("asistan AP kontrolü yanıt vermedi (%s)", type(exc).__name__)
+        return None
+
+
+def _yerel(kontrol: ApKontrolu) -> Any:
+    """AP sonucu yoksa yerel T0a (senkron; güvenlik Ö-15)."""
+    if kontrol.istek is None:
+        return None
+    try:
+        from tp_core.integrations.agent_probe.guard import motor
+
+        return motor.yerel_karar(kontrol.istek)
+    except Exception:
+        log.warning("asistan yerel T0a çalıştırılamadı")
+        return None
 
 
 def _kategori(check: str) -> str | None:
@@ -111,17 +185,13 @@ def birlestir(
         return Birlesim(skor)
     from tp_core.vendor.ap_contracts.guard import guard_to_tp
 
-    kalan = max(0.05, AP_BUTCE_S - (time.monotonic() - kontrol.basla))
-    sonuc = None
-    try:
-        sonuc = kontrol.gelecek.result(timeout=kalan)
-    except Exception as exc:  # zaman aşımı / beklenmeyen hata → erişilemez
-        log.info("asistan AP kontrolü yanıt vermedi (%s)", type(exc).__name__)
+    sonuc = _sonuc_bekle(kontrol)
     if sonuc is not None and sonuc.yaris:
         return Birlesim(skor)
     if sonuc is None or sonuc.erisilemedi or sonuc.karar.kaynak != "ap":
-        kesin = sonuc is not None and any(
-            f.check in KESIN_T0 and f.severity in ("high", "critical") for f in sonuc.yerel.findings
+        yerel = sonuc.yerel if sonuc is not None else _yerel(kontrol)
+        kesin = yerel is not None and any(
+            f.check in KESIN_T0 and f.severity in ("high", "critical") for f in yerel.findings
         )
         if skor.karar in ("uyar", "engelle") or kesin:
             kat = list(skor.kategoriler)

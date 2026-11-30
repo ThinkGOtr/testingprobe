@@ -20,11 +20,16 @@ türetir.
   (§11.2-12: AP'den içerik silinir, skor ve meta kalır). Gönderim: ap-eval-v1 1.1
   `POST /v1/interactions:delete-content` (`interaction_ids`, nedene göre gruplu, ≤500; uç
   idempotent). `deleted`, `already_deleted` ve `not_found` kimlikleri tamamlanmış sayılır
-  (`accepted`); 400 `invalid_request` satırları `rejected`; 401/403 tur hatasıdır (satır bekler).
+  (`accepted`). `skipped_legacy` > 0 ise listelerde olmayan kimlikler TAMAMLANMIŞ SAYILMAZ
+  (`SilmeAck.bekleyen`; satır bekler, `guard.mirror` uyarı/denetim yazar). Kalıcı istek hatası
+  (400/409/413/422, 403 `cross_project`) satırları `rejected`; 404 (uç yok: AP 1.1 öncesi) ve
+  401/403 tur hatasıdır (satır bekler; silme olayları eskimez).
 
 **Skor gösterimi (§4A.5-4, §11.2-2):** Kanonik etkileşim skoru YALNIZ AP'de hesaplanır; TP
 `GET /v1/interactions/{id}/score` yanıtındaki `overall` değerini AYNEN gösterir (süreç içi TTL
-önbellek). TP'nin kendi puanı ayrı sayıdır ve "İçerik kontrolü (TP)" adını taşır.
+önbellek; boş sonuç kısa TTL). Mesaj ayrıntısı AP'yi beklemez: önbellek değeri döner, yenileme
+arka planda ≤1 sn zaman aşımıyla yapılır (kod-tur1 Ö11). TP'nin kendi puanı ayrı sayıdır ve
+"İçerik kontrolü (TP)" adını taşır.
 """
 
 from __future__ import annotations
@@ -95,6 +100,52 @@ def outbox_yaz(conn: Connection, mesaj_id: uuid.UUID) -> uuid.UUID | None:
     except Exception as exc:
         log.warning("etkileşim outbox'a yazılamadı (%s)", type(exc).__name__)
         return None
+
+
+CEVAP_IZ_ALANI: Final = "_ap"
+
+
+def cevap_izi_yaz(conn: Connection, mesaj_id: uuid.UUID, *, rol: str | None) -> None:
+    """Cevap anındaki dağıtım sürümü ve rolü `asistan_mesaj.cevap._ap`'ye yazar (kod-tur1 Ö10).
+
+    İç alandır (istemciye gönderilmez: `api.CEVAP_IC_ALANLARI`). Hata cevabı düşürmez (savepoint);
+    yazılamazsa kurucu gönderim anındaki değere düşer."""
+    import json
+
+    from tp_core.features.assistant import surum
+    from tp_core.vendor.ap_contracts import to_wire
+
+    try:
+        iz = {"deployment_version": to_wire(surum.dagitim_surumu(conn)), "rol": rol}
+        with conn.begin_nested():
+            conn.execute(
+                text(
+                    "UPDATE asistan_mesaj SET cevap = COALESCE(cevap, '{}'::jsonb) || "
+                    "jsonb_build_object('_ap', CAST(:j AS jsonb)) "
+                    "WHERE id = :i AND project_id = :pid"
+                ),
+                pid_param(j=json.dumps(iz, ensure_ascii=False), i=mesaj_id),
+            )
+    except Exception as exc:
+        log.warning("cevap izi yazılamadı (%s)", type(exc).__name__)
+
+
+def _iz(cevap: Any) -> Mapping[str, Any]:
+    if isinstance(cevap, Mapping) and isinstance(cevap.get(CEVAP_IZ_ALANI), Mapping):
+        return cevap[CEVAP_IZ_ALANI]
+    return {}
+
+
+def kayitli_surum(cevap: Any) -> dict[str, Any] | None:
+    """Cevap anında kaydedilen `deployment_version` (tel biçimi) ya da None (eski satır)."""
+    dv = _iz(cevap).get("deployment_version")
+    return dict(dv) if isinstance(dv, Mapping) and dv.get("fingerprint") else None
+
+
+def kayitli_rol(cevap: Any) -> str | None:
+    """Cevap anındaki rol ya da None (eski satır: çağıran gönderim anındaki role düşer)."""
+    rol = _iz(cevap).get("rol")
+    return rol if isinstance(rol, str) and rol else None
 
 
 def silme_yaz(conn: Connection, *, sohbet_id: uuid.UUID | None = None) -> int:
@@ -305,7 +356,7 @@ def etkilesim_kaydi(conn: Connection, mesaj_id: uuid.UUID) -> Any | None:
         }.items()
         if v
     }
-    rol = r["rol"] if isinstance(r["rol"], str) else None
+    rol = kayitli_rol(cevap) or (r["rol"] if isinstance(r["rol"], str) else None)
     model = cevap.get("model") if isinstance(cevap.get("model"), str) else None
     ts = r["tamamlanma"] or r["olusturma"] or datetime.now(UTC)
     try:
@@ -314,7 +365,7 @@ def etkilesim_kaydi(conn: Connection, mesaj_id: uuid.UUID) -> Any | None:
             project_id=mevcut_pid(),
             system=SISTEM,
             ai_system_id=AI_SYSTEM_ID,
-            deployment_version=surum.dagitim_surumu(conn),
+            deployment_version=kayitli_surum(cevap) or surum.dagitim_surumu(conn),
             session_id=str(r["sohbet_id"]),
             turn=int(r["sira"]),
             actor=_aktor(r["kullanici_id"]),
@@ -368,8 +419,13 @@ SKOR_DURUMLARI: Final = frozenset(
     }
 )
 
+SKOR_BOS_TTL_S: Final = 15.0  # gönderilmedi/ulaşılamadı: kısa TTL (yeni etkileşim çabuk görünsün)
+SKOR_ZAMAN_ASIMI_S: Final = 1.0  # skor okuması kullanıcı isteğini bekletmez (kod-tur1 Ö11)
+
 _SKOR_KILIT = threading.Lock()
 _SKOR_ONBELLEK: dict[tuple[str, str], tuple[float, dict[str, Any] | None]] = {}
+_SKOR_UCUSTA: set[tuple[str, str]] = set()
+_SKOR_HAVUZ: Any = None
 
 
 def _skor_cek(pid: str, interaction_id: str) -> dict[str, Any] | None:
@@ -381,22 +437,66 @@ def _skor_cek(pid: str, interaction_id: str) -> dict[str, Any] | None:
     if not ap.ap_kurulu:
         return None
     try:
-        ham = istemci.istemci().score(ap, interaction_id)
+        ham = (
+            istemci.istemci()._istek(
+                ap,
+                "GET",
+                f"/v1/interactions/{interaction_id}/score",
+                zaman_asimi_s=SKOR_ZAMAN_ASIMI_S,
+            )
+            or {}
+        )
         ozet = CanonicalScoreSummary.model_validate(ham)
-    except Exception as exc:
+    except Exception as exc:  # 404 (henüz gönderilmedi) dahil → None (kısa TTL)
         log.info("etkileşim skoru alınamadı (%s)", type(exc).__name__)
         return None
     durum = ozet.status if ozet.status in SKOR_DURUMLARI else "unchecked"
     return {"durum": durum, "overall": ozet.overall, "karar": ozet.decision}
 
 
+def _ttl(deger: dict[str, Any] | None) -> float:
+    return SKOR_TTL_S if deger is not None else SKOR_BOS_TTL_S
+
+
+def _skor_yenile(pid: str, interaction_id: str, saat: Any) -> dict[str, Any] | None:
+    anahtar = (pid, interaction_id)
+    try:
+        deger = _skor_cek(pid, interaction_id)
+        with _SKOR_KILIT:
+            if len(_SKOR_ONBELLEK) > 5000:
+                _SKOR_ONBELLEK.clear()
+            _SKOR_ONBELLEK[anahtar] = (saat(), deger)
+        return deger
+    finally:
+        with _SKOR_KILIT:
+            _SKOR_UCUSTA.discard(anahtar)
+
+
+def _havuz() -> Any:
+    global _SKOR_HAVUZ
+    import concurrent.futures as cf
+
+    with _SKOR_KILIT:
+        if _SKOR_HAVUZ is None:
+            # Görevler proje bağlamıyla sarılı gönderilir (`etkilesim_skoru`: `baglamla(...)`).
+            _SKOR_HAVUZ = cf.ThreadPoolExecutor(max_workers=2, thread_name_prefix="ap-skor")
+        return _SKOR_HAVUZ
+
+
 def etkilesim_skoru(
-    interaction_id: uuid.UUID | str, *, ag: bool = True, saat: Any = time.monotonic
+    interaction_id: uuid.UUID | str,
+    *,
+    ag: bool = True,
+    arka_plan: bool = False,
+    saat: Any = time.monotonic,
 ) -> dict[str, Any] | None:
     """`{durum, overall, karar}` ya da None (AP yok / ulaşılamadı / gönderilmedi).
 
-    Değer AP'nin kanonik skorudur; TP hesaplamaz, yuvarlamaz, değiştirmez. `ag=False`: yalnız
-    önbellek (liste uçları ağa çıkmaz)."""
+    Değer AP'nin kanonik skorudur; TP hesaplamaz, yuvarlamaz, değiştirmez.
+    - `ag=False`: yalnız önbellek (liste uçları ağa çıkmaz).
+    - `arka_plan=True`: önbellekte yoksa/eskiyse yenileme arka planda başlatılır ve o anki önbellek
+      değeri döner (mesaj ayrıntısı isteği AP'yi beklemez; kod-tur1 Ö11).
+    - aksi: senkron çekme (≤ `SKOR_ZAMAN_ASIMI_S`)."""
     pid = mevcut_pid()
     if not _gozlemleniyor(pid):
         return None
@@ -404,21 +504,32 @@ def etkilesim_skoru(
     simdi = saat()
     with _SKOR_KILIT:
         kayit = _SKOR_ONBELLEK.get(anahtar)
-    if kayit is not None and simdi - kayit[0] < SKOR_TTL_S:
+    if kayit is not None and simdi - kayit[0] < _ttl(kayit[1]):
         return kayit[1]
     if not ag:
         return kayit[1] if kayit else None
-    deger = _skor_cek(pid, str(interaction_id))
+    if arka_plan:
+        from tp_core.proje.baglam import baglamla
+
+        with _SKOR_KILIT:
+            basla = anahtar not in _SKOR_UCUSTA
+            _SKOR_UCUSTA.add(anahtar)
+        if basla:
+            try:
+                _havuz().submit(baglamla(_skor_yenile), pid, str(interaction_id), saat)
+            except RuntimeError:  # havuz kapandı (süreç sonu)
+                with _SKOR_KILIT:
+                    _SKOR_UCUSTA.discard(anahtar)
+        return kayit[1] if kayit else None
     with _SKOR_KILIT:
-        if len(_SKOR_ONBELLEK) > 5000:
-            _SKOR_ONBELLEK.clear()
-        _SKOR_ONBELLEK[anahtar] = (simdi, deger)
-    return deger
+        _SKOR_UCUSTA.add(anahtar)
+    return _skor_yenile(pid, str(interaction_id), saat)
 
 
 def skor_onbellegini_temizle() -> None:
     with _SKOR_KILIT:
         _SKOR_ONBELLEK.clear()
+        _SKOR_UCUSTA.clear()
 
 
 @gonderici_kaydet(TUR_ETKILESIM)
@@ -441,10 +552,14 @@ class SilmeAck:
     accepted: int = 0
     duplicates: int = 0
     rejected: list[_Ret] | None = None
+    bekleyen: list[str] | None = None  # AP'nin dokunmadığı (skipped_legacy) kimlikler: bekler
+    skipped_legacy: int = 0
 
     def __post_init__(self) -> None:
         if self.rejected is None:
             self.rejected = []
+        if self.bekleyen is None:
+            self.bekleyen = []
 
 
 @gonderici_kaydet(TUR_SILME)
@@ -452,11 +567,12 @@ def _silme_gondericisi(ap: Any, kayitlar: list[Any]) -> SilmeAck:
     """`SilmeOlayi` listesi → AP `POST /v1/interactions:delete-content` (ap-eval-v1 1.1).
 
     Nedene göre gruplanır, ≤500'lük partiler. Uç idempotenttir: `deleted`, `already_deleted`,
-    `not_found` tamamlanmış sayılır (yeniden gönderim gerekmez). 400 `invalid_request` →
-    partinin satırları `rejected` (sonsuz yeniden deneme yok); diğer hatalar (401/403, 5xx,
-    ağ) yükselir ve `guard.mirror` turu durdurur, satırlar outbox'ta bekler."""
+    `not_found` tamamlanmış sayılır. `skipped_legacy` > 0 ise listelerde olmayan kimlikler
+    `bekleyen`'e girer (tamamlanmış sayılmaz). Kalıcı istek hatası (`ApKaliciIstekHatasi`) →
+    partinin satırları `rejected` (sonsuz yeniden deneme yok); 404 (`ApUcYok`), 401/403, 5xx ve ağ
+    hataları yükselir: `guard.mirror` türü/turu bekletir, satırlar outbox'ta kalır."""
     from tp_core.integrations.agent_probe.guard.hazirla import PidUyusmazligi
-    from tp_core.integrations.agent_probe.guard.istemci import ApYapilandirmaHatasi, istemci
+    from tp_core.integrations.agent_probe.guard.istemci import ApKaliciIstekHatasi, istemci
     from tp_core.vendor.ap_contracts.evaluation import InteractionContentDeleteRequest
 
     if any(k.project_id != ap.pid for k in kayitlar):
@@ -474,10 +590,8 @@ def _silme_gondericisi(ap: Any, kayitlar: list[Any]) -> SilmeAck:
                     project_id=ap.pid, interaction_ids=parti, reason=neden
                 )
                 yanit = istemci().interactions_delete_content(ap, istek)
-            except ApYapilandirmaHatasi as exc:
-                if exc.durum != 400:
-                    raise
-                log.warning("AP içerik silme isteğini reddetti (400 %s)", exc.kod)
+            except ApKaliciIstekHatasi as exc:
+                log.warning("AP içerik silme isteğini reddetti (%s %s)", exc.durum, exc.kod)
                 ack.rejected += [_Ret(x) for x in parti]  # type: ignore[operator]
                 continue
             except ValueError:  # sözleşmeye uymayan kimlik (şema): parti reddedilir
@@ -485,4 +599,10 @@ def _silme_gondericisi(ap: Any, kayitlar: list[Any]) -> SilmeAck:
                 continue
             ack.accepted += len(yanit.deleted)
             ack.duplicates += len(yanit.already_deleted) + len(yanit.not_found)
+            legacy = int(getattr(yanit, "skipped_legacy", 0) or 0)
+            if legacy > 0:
+                biten = {*yanit.deleted, *yanit.already_deleted, *yanit.not_found}
+                kalan = [x for x in parti if x not in biten]
+                ack.bekleyen += kalan  # type: ignore[operator]
+                ack.skipped_legacy += legacy
     return ack

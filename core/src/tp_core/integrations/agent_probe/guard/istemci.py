@@ -11,17 +11,27 @@
     yeniler, o çağrı için `tp` kipine düşer, denetim olayı yazmaz.
   - `ApErisilemez`: zaman aşımı, bağlantı, `5xx`, `429` → fail-mode matrisi (gözlemde iş sürer,
     korumada fail-defer). Kota kaynaklı `degraded` yanıt erişilemezlik sayılmaz.
-- Devre kesici (proje başına): art arda 3 erişim hatası → 60 sn çağrı yapılmaz (`ApErisilemez`).
+- `ApKaliciIstekHatasi` (`ApYapilandirmaHatasi` alt sınıfı): `400/409/413/422`, `403 cross_project`
+  — isteğin kendisi kalıcı olarak reddedildi; outbox bu satırları `rejected` yazar (kuyruk
+  tıkanmaz). `ApUcYok`: `404` — uç bu AP sürümünde yok; outbox o türü bekletir, diğerlerini sürer.
+- Zaman aşımı kanal bütçesinden türer: istekte `budget_ms` varsa istemci `budget_ms + AG_PAYI_S`
+  bekler (toplu girdi 15 sn → 17 sn; asistan 1,2 sn → 1,5 sn). AP bütçe aşımında
+  `200 + degraded` döner.
+- Devre kesici (proje başına) yalnız GERÇEK erişilemezlikte sayar: bağlantı hatası/bağlantı zaman
+  aşımı, servis kimliği alınamaması, `5xx`, Guard ucunda `401`/`404` (SRE-E4: Guard bağlanmamış;
+  ayrıca Home bildirimi). İstemci tarafı okuma zaman aşımı ve `429` sayılmaz
+  (AP ayakta ama yavaş/meşgul). Art arda 3 sayım → 60 sn çağrı yapılmaz (`ApErisilemez`).
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Final
 
 import httpx
@@ -33,6 +43,8 @@ from tp_core.vendor.ap_contracts import guard as wire
 log = logging.getLogger(__name__)
 
 ZAMAN_ASIMI_S: Final = 5.0
+CASE_AUDIT_ZAMAN_ASIMI_S: Final = 600.0  # AP-S: Opus + effort high denetimi uzun sürer
+AG_PAYI_S: Final = 2.0  # budget_ms üstüne ağ/serileştirme payı
 DEVRE_ESIGI: Final = 3
 DEVRE_SURESI_S: Final = 60.0
 YARIS_KODLARI: Final = frozenset({"consent_missing", "not_installed"})
@@ -47,6 +59,26 @@ class ApHatasi(Exception):
 
 class ApYapilandirmaHatasi(ApHatasi):
     """401 / 403 cross_org / eksik org ya da adres."""
+
+
+class ApKaliciIstekHatasi(ApYapilandirmaHatasi):
+    """400/409/413/422 ya da 403 cross_project: istek kalıcı olarak reddedildi (yeniden
+    denenmez)."""
+
+
+class ApUcYok(ApYapilandirmaHatasi):
+    """404: uç bu AP sürümünde yok (ör. ap-eval-v1 1.1 öncesi `delete-content`)."""
+
+
+KALICI_DURUMLAR: Final = frozenset({400, 409, 413, 422})
+
+
+def zaman_asimi(budget_ms: int | None, varsayilan: float = ZAMAN_ASIMI_S) -> float:
+    """Kanal bütçesiyle uyumlu istemci zaman aşımı (`budget_ms + AG_PAYI_S`)."""
+    if budget_ms and budget_ms > 0:
+        b = budget_ms / 1000.0
+        return b + min(AG_PAYI_S, max(0.3, b * 0.25))
+    return varsayilan
 
 
 class ApYarisi(ApHatasi):
@@ -76,6 +108,12 @@ def _varsayilan_bildirim(pid: str) -> None:
     bildirim.devre_acildi(pid)
 
 
+def _varsayilan_yapilandirma_bildirimi(pid: str, durum: int, kod: str | None) -> None:
+    from tp_core.integrations.agent_probe.guard import bildirim
+
+    bildirim.yapilandirma_hatasi(pid, durum, kod)
+
+
 def _varsayilan_token(audience: str) -> str:
     from tp_core.auth import aiprobe
 
@@ -93,8 +131,15 @@ class HttpAgentProbe:
         saat: Callable[[], float] = time.monotonic,
         zaman_asimi_s: float = ZAMAN_ASIMI_S,
         devre_acildi: Callable[[str], None] | None = None,
+        yapilandirma_bildirimi: Callable[[str, int, str | None], None] | None = None,
     ) -> None:
         self._token = token or _varsayilan_token
+        # Guard ucunda 401/404 (SRE-E4): Home bildirimi (`bildirim.yapilandirma_hatasi`, dedupe).
+        self._yapilandirma = (
+            yapilandirma_bildirimi
+            if yapilandirma_bildirimi is not None
+            else _varsayilan_yapilandirma_bildirimi
+        )
         # Devre açılınca (proje başına) çağrılır: Home bildirim merkezi (`bildirim.devre_acildi`).
         self._devre_acildi = devre_acildi if devre_acildi is not None else _varsayilan_bildirim
         self._client = httpx.Client(
@@ -171,23 +216,37 @@ class HttpAgentProbe:
                 params=params,
                 timeout=zaman_asimi_s or ZAMAN_ASIMI_S,
             )
+        except (httpx.ReadTimeout, httpx.WriteTimeout, httpx.PoolTimeout) as exc:
+            # AP'ye ulaşıldı ama bütçe içinde yanıt gelmedi: erişilemez gibi işlenir, devre SAYMAZ.
+            raise ApErisilemez(type(exc).__name__, kod="timeout") from exc
         except httpx.HTTPError as exc:
             self._hata(ap.pid)
             raise ApErisilemez(type(exc).__name__, kod="network") from exc
+        durum = yanit.status_code
         kod = _hata_kodu(yanit)
-        if yanit.status_code == 401 or (yanit.status_code == 403 and kod == "cross_org"):
-            raise ApYapilandirmaHatasi(
-                f"AP {yanit.status_code} {kod}", durum=yanit.status_code, kod=kod
-            )
-        if yanit.status_code == 403 and kod in YARIS_KODLARI:
-            raise ApYarisi(f"AP 403 {kod}", durum=403, kod=kod)
-        if yanit.status_code == 429 or yanit.status_code >= 500:
+        if durum == 401 or (durum == 404 and yol.startswith("/v1/guard/")):
+            # SRE-E4: Guard bağlanmamış / kimlik yanlış — AP'ye fiilen ulaşılamıyor: devre sayar,
+            # Home bildirimi yazılır (dedupe); çağıran "denetlenmedi" bandına düşer.
             self._hata(ap.pid)
-            raise ApErisilemez(f"AP {yanit.status_code}", durum=yanit.status_code, kod=kod)
-        if yanit.status_code >= 400:
-            raise ApYapilandirmaHatasi(
-                f"AP {yanit.status_code} {kod}", durum=yanit.status_code, kod=kod
-            )
+            try:
+                self._yapilandirma(ap.pid, durum, kod)
+            except Exception:
+                log.warning("yapılandırma bildirimi yazılamadı (proje %s)", ap.pid)
+        if durum == 401 or (durum == 403 and kod in ("cross_org", "invalid_caller")):
+            raise ApYapilandirmaHatasi(f"AP {durum} {kod}", durum=durum, kod=kod)
+        if durum == 403 and kod in YARIS_KODLARI:
+            raise ApYarisi(f"AP 403 {kod}", durum=403, kod=kod)
+        if durum == 429:
+            raise ApErisilemez("AP 429", durum=durum, kod=kod)  # meşgul: devre saymaz
+        if durum >= 500:
+            self._hata(ap.pid)
+            raise ApErisilemez(f"AP {durum}", durum=durum, kod=kod)
+        if durum in KALICI_DURUMLAR or (durum == 403 and kod == "cross_project"):
+            raise ApKaliciIstekHatasi(f"AP {durum} {kod}", durum=durum, kod=kod)
+        if durum == 404:
+            raise ApUcYok(f"AP 404 {kod}", durum=durum, kod=kod)
+        if durum >= 400:
+            raise ApYapilandirmaHatasi(f"AP {durum} {kod}", durum=durum, kod=kod)
         self._basari(ap.pid)
         if yanit.status_code == 204 or not yanit.content:
             return None
@@ -202,7 +261,11 @@ class HttpAgentProbe:
         self, ap: ApKurulum, istek: wire.GuardCheckRequest, *, zaman_asimi_s: float | None = None
     ) -> wire.GuardCheckResponse:
         ham = self._istek(
-            ap, "POST", "/v1/guard/check", govde=_tel(istek), zaman_asimi_s=zaman_asimi_s
+            ap,
+            "POST",
+            "/v1/guard/check",
+            govde=_tel(istek),
+            zaman_asimi_s=zaman_asimi_s or zaman_asimi(istek.budget_ms),
         )
         try:
             return wire.GuardCheckResponse.model_validate(ham)
@@ -245,6 +308,10 @@ class HttpAgentProbe:
         return wire.FeedbackAck.model_validate(ham)
 
     # ------------------------------------------------------------ ap-eval-v1
+    # Taban adres: `installs.ap.eval_endpoint` kökü (`ApKurulum.eval_url`); yoksa Guard kökü.
+    # Yol, yöntem, gövde ve yanıt modelleri vendored `contracts/ap-eval-v1.openapi.yaml` ile
+    # birebir (tüketici testi: `test_ap_eval_tuketici.py`). Yanıt şemaya uymazsa
+    # `ApSozlesmeHatasi`; yol parametresi desene uymazsa istek hiç gönderilmez (`ValueError`).
 
     def interactions(
         self, ap: ApKurulum, kayitlar: Sequence[ev.InteractionRecord]
@@ -252,8 +319,8 @@ class HttpAgentProbe:
         batch = ev.InteractionIngestBatch(interactions=list(kayitlar))
         if any(k.project_id != ap.pid for k in batch.interactions):
             raise ValueError("etkileşim toplu isteği tek projeye ait olmalı")
-        ham = self._istek(ap, "POST", "/v1/interactions:ingest", govde=_tel(batch))
-        return wire.BatchAck.model_validate(ham)
+        ham = self._istek(_eval(ap), "POST", "/v1/interactions:ingest", govde=_tel(batch))
+        return _dogrula(wire.BatchAck, ham)
 
     def interactions_delete_content(
         self, ap: ApKurulum, istek: ev.InteractionContentDeleteRequest
@@ -262,32 +329,64 @@ class HttpAgentProbe:
         skor ve meta AP'de kalır."""
         if istek.project_id != ap.pid:
             raise ValueError("silme isteği bağlamdaki projeye ait olmalı")
-        ham = self._istek(ap, "POST", "/v1/interactions:delete-content", govde=_tel(istek))
-        try:
-            return ev.InteractionContentDeleteAck.model_validate(ham)
-        except Exception as exc:
-            raise ApSozlesmeHatasi("InteractionContentDeleteAck şemaya uymuyor") from exc
+        ham = self._istek(_eval(ap), "POST", "/v1/interactions:delete-content", govde=_tel(istek))
+        return _dogrula(ev.InteractionContentDeleteAck, ham)
 
     def score(self, ap: ApKurulum, interaction_id: str) -> dict[str, Any]:
-        return self._istek(ap, "GET", f"/v1/interactions/{interaction_id}/score") or {}
+        _yol_parametresi(interaction_id, _ITEM_ID, "interaction_id")
+        return self._istek(_eval(ap), "GET", f"/v1/interactions/{interaction_id}/score") or {}
 
     def agent_test_create(
         self, ap: ApKurulum, istek: ev.AgentTestCreateRequest
     ) -> ev.AgentTestTicket:
-        ham = self._istek(ap, "POST", "/v1/agent-tests", govde=_tel(istek))
-        return ev.AgentTestTicket.model_validate(ham)
+        """`POST /v1/agent-tests` → 202 yeni bilet / 200 aynı anahtarla mevcut bilet (idempotent:
+        proje + ai_system_id + requirement_ref.key + content_hash)."""
+        ham = self._istek(_eval(ap), "POST", "/v1/agent-tests", govde=_tel(istek))
+        return _dogrula(ev.AgentTestTicket, ham)
 
     def agent_test_get(self, ap: ApKurulum, ticket_id: str) -> ev.AgentTestTicket:
-        ham = self._istek(ap, "GET", f"/v1/agent-tests/{ticket_id}")
-        return ev.AgentTestTicket.model_validate(ham)
+        _yol_parametresi(ticket_id, _BILET, "ticket_id")
+        ham = self._istek(_eval(ap), "GET", f"/v1/agent-tests/{ticket_id}")
+        return _dogrula(ev.AgentTestTicket, ham)
 
     def case_audit(
-        self, ap: ApKurulum, istek: ev.CaseAuditRequest, *, zaman_asimi_s: float = 120.0
+        self,
+        ap: ApKurulum,
+        istek: ev.CaseAuditRequest,
+        *,
+        zaman_asimi_s: float = CASE_AUDIT_ZAMAN_ASIMI_S,
     ) -> ev.CaseAuditResult:
         ham = self._istek(
-            ap, "POST", "/v1/eval/case-audit", govde=_tel(istek), zaman_asimi_s=zaman_asimi_s
+            _eval(ap),
+            "POST",
+            "/v1/eval/case-audit",
+            govde=_tel(istek),
+            zaman_asimi_s=zaman_asimi_s,
         )
-        return ev.CaseAuditResult.model_validate(ham)
+        return _dogrula(ev.CaseAuditResult, ham)
+
+
+_ITEM_ID: Final = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+_BILET: Final = re.compile(r"^APT-[0-9A-HJKMNP-TV-Z]{26}$")
+
+
+def _eval(ap: ApKurulum) -> ApKurulum:
+    """ap-eval-v1 uçları için taban: `eval_url` (Home `installs.ap.eval_endpoint`) varsa o."""
+    if ap.eval_url and ap.eval_url != ap.ap_url:
+        return replace(ap, ap_url=ap.eval_url)
+    return ap
+
+
+def _yol_parametresi(deger: str, desen: re.Pattern[str], ad: str) -> None:
+    if not isinstance(deger, str) or not desen.fullmatch(deger):
+        raise ValueError(f"{ad} sözleşme desenine uymuyor")
+
+
+def _dogrula(model: Any, ham: Any) -> Any:
+    try:
+        return model.model_validate(ham)
+    except Exception as exc:
+        raise ApSozlesmeHatasi(f"{model.__name__} şemaya uymuyor") from exc
 
 
 def _tel(model: Any) -> dict[str, Any]:

@@ -217,21 +217,37 @@ def acik_yuksek_bulgu(
     *,
     workflow_id: uuid.UUID | None = None,
     requirement_id: uuid.UUID | None = None,
+    sonra: datetime | None = None,
 ) -> str | None:
-    """Dış yazım kapısı (a): bu iş akışında/gereksinimde istisnasız yüksek ciddiyetli bulgu."""
+    """Dış yazım kapısı (a): bu iş akışında/gereksinimde geçerli istisnası olmayan, yüksek
+    ciddiyetli, BAĞLAYICI moddaki (`shadow` değil) `block`/`redact` bulgusu.
+
+    - Gözlem (`mode='shadow'`) bulguları kapıyı kapatmaz (karar: gözlem modu TP'yi asla
+      bloklamaz; portalda yalnız bilgi satırı).
+    - İstisna `istisna_gecerli` ile aynı kurala bağlıdır: verilmiş, geri alınmamış, süresi
+      dolmamış (kod-tur1 Ö3).
+    - `sonra` verilirse yalnız o andan SONRA oluşan bulgular sayılır (owner açışı yalnız açılış
+      anındaki bulguları kapsar).
+    - Dönüş: AP bulgusunda `check_id`, Temel paket (yerel T0) bulgusunda `'T0'`."""
     if workflow_id is None and requirement_id is None:
         return None
     r = conn.execute(
         text(
             "SELECT coalesce(b.check_id, 'T0') FROM guard_bulgu b WHERE b.project_id = :pid "
             "AND b.severity IN ('high', 'critical') AND b.decision IN ('block', 'redact') "
+            "AND b.mode <> 'shadow' "
+            "AND (CAST(:sonra AS timestamptz) IS NULL "
+            "OR b.olusturma > CAST(:sonra AS timestamptz)) "
             "AND ((CAST(:w AS uuid) IS NOT NULL AND b.workflow_id = CAST(:w AS uuid)) OR "
             "(CAST(:r AS uuid) IS NOT NULL AND b.requirement_id = CAST(:r AS uuid))) "
             "AND NOT EXISTS (SELECT 1 FROM guard_istisna i WHERE i.project_id = b.project_id "
-            "AND i.check_id = b.check_id AND i.olay = 'granted') "
+            "AND i.check_id = b.check_id AND i.olay = 'granted' "
+            "AND (i.son_gecerlilik IS NULL OR i.son_gecerlilik > now()) "
+            "AND NOT EXISTS (SELECT 1 FROM guard_istisna x WHERE x.project_id = i.project_id "
+            "AND x.exception_id = i.exception_id AND x.olay = 'revoked')) "
             "ORDER BY b.olusturma DESC LIMIT 1"
         ),
-        {"pid": pid, "w": workflow_id, "r": requirement_id},
+        {"pid": pid, "w": workflow_id, "r": requirement_id, "sonra": sonra},
     ).scalar()
     return r
 
@@ -288,16 +304,51 @@ class OutboxSatiri:
     olusturma: datetime
 
 
-def bekleyenler(conn: Connection, pid: str, limit: int = 100) -> list[OutboxSatiri]:
+TARAMA_PENCERESI_GUN: Final = 37  # eskime (7 g) + duraklama payı (30 g); bkz. `bekleyenler`
+TUR_SILME: Final = "silme"
+
+
+def bekleyenler(
+    conn: Connection,
+    pid: str,
+    limit: int = 100,
+    *,
+    turler: Sequence[str] | None = None,
+    haric_turler: Sequence[str] | None = None,
+    haric_idler: Sequence[uuid.UUID] = (),
+    pencere_gun: int | None = None,
+) -> list[OutboxSatiri]:
+    """Gönderilmemiş outbox satırları (en eski önce).
+
+    - `turler` / `haric_turler`: tür süzgeci (silme kuyruğu ayrı ve önceliklidir).
+    - `haric_idler`: bu turda zaten denenmiş ya da süreç içi geri çekilmedeki satırlar.
+    - `pencere_gun`: yalnız son N gün (mimar Ö9: `(project_id, tur, olusturma)` dizini üzerinde
+      sınırlı tarama; eskime 7 günden eski silme dışı satırları zaten kapatır)."""
+    kosul = ""
+    if turler is not None:
+        kosul += " AND o.tur = ANY(:turler)"
+    if haric_turler:
+        kosul += " AND NOT (o.tur = ANY(:haric_turler))"
+    if haric_idler:
+        kosul += " AND NOT (o.id = ANY(:haric_idler))"
+    if pencere_gun is not None:
+        kosul += " AND o.olusturma >= now() - make_interval(days => :pg)"
     rows = (
         conn.execute(
             text(
                 "SELECT o.id, o.project_id, o.tur, o.kaynak_tablo, o.kaynak_id, o.system, "
                 "o.channel, o.reason, o.meta, o.olusturma FROM guard_outbox o "
-                "WHERE o.project_id = :pid AND NOT EXISTS (SELECT 1 FROM guard_gonderildi g "
-                "WHERE g.outbox_id = o.id) ORDER BY o.olusturma, o.id LIMIT :n"
+                f"WHERE o.project_id = :pid{kosul} AND NOT EXISTS (SELECT 1 FROM "
+                "guard_gonderildi g WHERE g.outbox_id = o.id) ORDER BY o.olusturma, o.id LIMIT :n"
             ),
-            {"pid": pid, "n": limit},
+            {
+                "pid": pid,
+                "n": limit,
+                "turler": list(turler or []),
+                "haric_turler": list(haric_turler or []),
+                "haric_idler": list(haric_idler),
+                "pg": pencere_gun,
+            },
         )
         .mappings()
         .all()
@@ -305,13 +356,28 @@ def bekleyenler(conn: Connection, pid: str, limit: int = 100) -> list[OutboxSati
     return [OutboxSatiri(**dict(r)) for r in rows]
 
 
+def bekleyen_silme(conn: Connection, pid: str) -> tuple[int, datetime | None]:
+    """(bekleyen silme olayı sayısı, en eskisinin zamanı) — portal/denetim uyarısı için."""
+    r = conn.execute(
+        text(
+            "SELECT count(*), min(o.olusturma) FROM guard_outbox o WHERE o.project_id = :pid "
+            "AND o.tur = 'silme' AND NOT EXISTS (SELECT 1 FROM guard_gonderildi g "
+            "WHERE g.outbox_id = o.id)"
+        ),
+        {"pid": pid},
+    ).first()
+    return (int(r[0] or 0), r[1]) if r else (0, None)
+
+
 def bekleyen_projeler(conn: Connection) -> list[str]:
     return list(
         conn.execute(
             text(
-                "SELECT DISTINCT o.project_id FROM guard_outbox o WHERE NOT EXISTS "
+                "SELECT DISTINCT o.project_id FROM guard_outbox o WHERE (o.tur = 'silme' OR "
+                "o.olusturma >= now() - make_interval(days => :pg)) AND NOT EXISTS "
                 "(SELECT 1 FROM guard_gonderildi g WHERE g.outbox_id = o.id)"
-            )
+            ),
+            {"pg": TARAMA_PENCERESI_GUN},
         ).scalars()
     )
 

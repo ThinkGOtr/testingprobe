@@ -294,6 +294,23 @@ def test_dis_yazim_kapisi(engine: Engine) -> None:
             check_id="APG-X",
             workflow_id=wf,
         )
+    # Karar: gözlem modu TP'yi asla bloklamaz — gözlem bulgusu kapıyı kapatmaz.
+    with engine.connect() as c:
+        assert kapi.kapi_engeli(c, pid, eylem="codegen_pr", nesne="script:x", workflow_id=wf) is None
+    with engine.begin() as c:
+        depo.bulgu_yaz(
+            c,
+            pid,
+            system="tp.case_review",
+            channel="output",
+            decision="block",
+            mode="enforce",
+            severity="high",
+            bulgu="secret",
+            kaynak="ap",
+            check_id="APG-X",
+            workflow_id=wf,
+        )
     with engine.connect() as c:
         assert (
             kapi.kapi_engeli(c, pid, eylem="codegen_pr", nesne="script:x", workflow_id=wf)
