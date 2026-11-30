@@ -25,6 +25,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from sqlalchemy import text
+from starlette.concurrency import run_in_threadpool
 
 from tp_core.api.errors import KodluHata
 from tp_core.auth import servis_kimligi
@@ -38,6 +39,7 @@ log = logging.getLogger(__name__)
 
 router = APIRouter(tags=["agent-probe"])
 UC: Final = "ap-asistan-isi"
+GECERLI_KURULUM: Final = frozenset({"setup", "active"})
 _PID: Final = re.compile(r"^[0-9a-f]{12}$|^[a-z0-9][a-z0-9_-]{0,63}$")
 
 
@@ -80,6 +82,9 @@ def _proje_kontrol(session: Any, pid: str, oid: str, cagiran: str) -> None:
     ap = kurulum(pid)
     if not ap.ap_kurulu:
         raise asistan_isi.ApIsHatasi(403, "not_installed", "Agent Probe projede kurulu değil")
+    if ap.observed_state is not None and ap.observed_state not in GECERLI_KURULUM:
+        # K-18: kurulum kaldırılıyor/askıda ise AP çağrısı kabul edilmez.
+        raise asistan_isi.ApIsHatasi(403, "not_installed", "Agent Probe kurulumu etkin değil")
     if not ap.org_id or not hmac.compare_digest(ap.org_id.encode(), oid.encode()):
         audit_on_commit(
             session, f"svc:{cagiran}", "agent_probe.cross_org", f"proje:{pid}", {"uc": UC}
@@ -90,6 +95,35 @@ def _proje_kontrol(session: Any, pid: str, oid: str, cagiran: str) -> None:
         raise asistan_isi.ApIsHatasi(
             403, "system_not_linked", "Testing Probe Asistanı Agent Probe'a bağlı değil"
         )
+
+
+def _olustur(
+    pid: str, oid: str, cagiran: str, istek: AssistantJobRequest
+) -> tuple[uuid.UUID, bool]:
+    """Senkron DB işi (olay döngüsü dışında; mimar K9). İdempotensi yarışında (aynı
+    `(run_id, case_id)` eşzamanlı) tekil kısıt ihlali 500 değil mevcut iş olur (K-18)."""
+    from sqlalchemy.exc import IntegrityError
+
+    from tp_core.models import new_session
+
+    with proje_icinde(pid, kaynak="sistem"):
+        with new_session() as session:
+            try:
+                _proje_kontrol(session, pid, oid, cagiran)
+                sonuc = asistan_isi.olustur(session, istek)
+                session.commit()
+                return sonuc
+            except asistan_isi.ApIsHatasi:
+                session.rollback()
+                raise
+            except IntegrityError:
+                session.rollback()
+        with new_session() as session:
+            var = asistan_isi.mevcut(session, istek)
+            session.rollback()
+        if var is None:
+            raise asistan_isi.ApIsHatasi(409, "conflict", "İş kaydı yarışı; yeniden deneyin")
+        return var, True
 
 
 @router.post("/ap/v1/agents/assistant/jobs", status_code=202)
@@ -112,16 +146,10 @@ async def is_olustur(request: Request) -> JSONResponse:
         istek = AssistantJobRequest.model_validate(ham)
     except ValidationError:
         return _hata(400, "bad_request", "İstek sözleşmeye uymuyor")
-    from tp_core.models import new_session
-
-    with proje_icinde(pid, kaynak="sistem"), new_session() as session:
-        try:
-            _proje_kontrol(session, pid, oid, cagiran)
-            job_id, tekrar = asistan_isi.olustur(session, istek)
-            session.commit()
-        except asistan_isi.ApIsHatasi as exc:
-            session.rollback()
-            return _hata(exc.durum, exc.kod, exc.detay, exc.retry_after_s)
+    try:
+        job_id, tekrar = await run_in_threadpool(_olustur, pid, oid, cagiran, istek)
+    except asistan_isi.ApIsHatasi as exc:
+        return _hata(exc.durum, exc.kod, exc.detay, exc.retry_after_s)
     ref = AssistantJobRef(job_id=job_id.hex, durum="queued", duplicate=True if tekrar else None)
     return JSONResponse(to_wire(ref), status_code=200 if tekrar else 202)
 

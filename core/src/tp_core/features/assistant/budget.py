@@ -43,7 +43,6 @@ from sqlalchemy import Connection, Engine, TextClause, text
 from tp_core.gateway.budget import Budget, InMemorySpendLedger
 from tp_core.gateway.errors import BudgetExceeded
 from tp_core.proje import pid_param
-from tp_core.workflow.budget import daily_spend_usd
 
 ASISTAN_GUNLUK_USD: Final = Decimal("10")
 KULLANICI_GUNLUK_USD: Final = Decimal("1")
@@ -176,10 +175,19 @@ def asistan_gunluk_usd(conn: Connection, gun: date | None = None) -> Decimal:
 
 # ------------------------------------------------------------------ AP bütçe kovası (§5.4a)
 # `ai_call.ek.tetik='ap'`: proje başına günlük tavan (öneri karar: $5), kullanıcı haklarından
-# (günlük $1, soru başı, saatlik) düşmez; asistan şeridindeki global iş payının en çok %25'i.
+# (günlük $1, soru başı, saatlik) düşmez ve kurulumun genel günlük tavanını TÜKETMEZ (kod-tur1 Ö7:
+# genel tavan hesabı `genel_harcama_usd` AP satırlarını saymaz). AP işleri düşük öncelikli
+# (`yuk.oncelik='dusuk'`; `workflow.jobs.claim` önce kullanıcı işlerini alır) ve çalışan
+# kapasitesinin en çok %25'ini tutar: `floor(paralel × 0.25)` yuva. `paralel < 4` iken pay 0'dır:
+# AP işi yalnız asistan şeridi boştayken (bitmemiş kullanıcı işi yokken) tek iş olarak kabul edilir.
+# Org başına adalet (Ö13, SaaS): bir org AP yuvalarının en çok yarısını (en az 1) tutabilir;
+# iş yükünde `org_id` taşınır. K-19: tavan kontrolünde uçuştaki AP işleri iş başına
+# `AP_IS_REZERV_USD` ile rezerve sayılır (önce-kontrol-sonra-harcama yarışına üst sınır).
 AP_TETIK: Final = "ap"
 AP_PROJE_GUNLUK_USD: Final = Decimal("5")
 AP_GLOBAL_PAY: Final = Decimal("0.25")
+AP_IS_REZERV_USD: Final = SORU_BASI_USD
+AP_ONCELIK: Final = "dusuk"
 
 
 def ap_proje_gunluk_usd(conn: Connection, gun: date | None = None) -> Decimal:
@@ -196,22 +204,67 @@ def ap_proje_gunluk_usd(conn: Connection, gun: date | None = None) -> Decimal:
     )
 
 
+def ap_proje_ucusta(conn: Connection) -> int:
+    """Bağlamdaki projenin bitmemiş AP tetikli asistan işleri (rezervasyon için)."""
+    return int(
+        conn.execute(
+            text(
+                "SELECT count(*) FROM job WHERE project_id = :pid AND tur = :t "
+                "AND durum IN ('queued','running','retry') AND yuk->>'tetik' = 'ap'"
+            ),
+            pid_param(t=ASISTAN_IS_TURU),
+        ).scalar_one()
+    )
+
+
+def ap_proje_rezervli_usd(conn: Connection) -> Decimal:
+    """Bugünkü AP harcaması + uçuştaki AP işlerinin rezervi (K-19)."""
+    return ap_proje_gunluk_usd(conn) + AP_IS_REZERV_USD * ap_proje_ucusta(conn)
+
+
 def ap_global_pay() -> int:
-    """AP işlerinin aynı anda tutabileceği asistan şeridi yuvası (en az 1)."""
-    return max(1, int(Decimal(global_sinir()) * AP_GLOBAL_PAY))
+    """AP işlerinin aynı anda tutabileceği asistan yuvası: çalışan sayısının %25'i (aşağı yuvarlama;
+    `paralel < 4` iken 0 → yalnız şerit boştayken tek iş, `ap_kabul`)."""
+    return int(Decimal(paralel()) * AP_GLOBAL_PAY)
 
 
-def ap_bekleyen(conn: Connection) -> int:
-    """Bitmemiş AP tetikli `assistant.answer` işleri (kurulum geneli; şerit ortak)."""
+def ap_org_pay() -> int:
+    """Bir org'un tutabileceği AP yuvası (Ö13): payın yarısı, en az 1."""
+    return max(1, ap_global_pay() // 2)
+
+
+def ap_bekleyen(conn: Connection, org_id: str | None = None) -> int:
+    """Bitmemiş AP tetikli `assistant.answer` işleri (kurulum geneli; şerit ortak). `org_id`
+    verilirse yalnız o org'un işleri (`yuk.org_id`)."""
     return int(
         conn.execute(
             _kurulum_geneli(
                 "SELECT count(*) FROM job WHERE tur = :t AND durum IN ('queued','running','retry') "
-                "AND yuk->>'tetik' = 'ap'"
+                "AND yuk->>'tetik' = 'ap' AND (CAST(:o AS text) IS NULL OR yuk->>'org_id' = :o)"
             ),
-            {"t": ASISTAN_IS_TURU},
+            {"t": ASISTAN_IS_TURU, "o": org_id},
         ).scalar_one()
     )
+
+
+def ap_kabul(conn: Connection, org_id: str | None) -> bool:
+    """Yeni AP işi kabul edilebilir mi (çağıran `global_kilit` altında)."""
+    pay = ap_global_pay()
+    toplam = ap_bekleyen(conn)
+    if pay <= 0:
+        # Küçük şerit: yalnız boştayken tek AP işi (gerçek kullanıcılar önceliklidir).
+        return toplam == 0 and global_bekleyen(conn) == 0
+    if toplam >= pay:
+        return False
+    return org_id is None or ap_bekleyen(conn, org_id) < ap_org_pay()
+
+
+def genel_harcama_usd(conn: Connection, gun: date | None = None) -> Decimal:
+    """Genel günlük tavana sayılan harcama: kurulum geneli, AP kovası (`ek.tetik='ap'`) HARİÇ
+    (`workflow.budget.daily_spend_usd`; geçidin iş akışı bütçesiyle aynı kaynak)."""
+    from tp_core.workflow.budget import daily_spend_usd
+
+    return _dec(daily_spend_usd(conn, gun))
 
 
 def genel_gunluk_sinir_usd() -> Decimal:
@@ -244,7 +297,7 @@ def kalanlar(
     return Kalanlar(
         kullanici=KULLANICI_GUNLUK_USD - kullanici_gunluk_usd(conn, kullanici_id),
         asistan=ASISTAN_GUNLUK_USD - asistan_gunluk_usd(conn),
-        genel=genel_gunluk_sinir_usd() - _dec(daily_spend_usd(conn)),
+        genel=genel_gunluk_sinir_usd() - genel_harcama_usd(conn),
         soru=None if kok_id is None else SORU_BASI_USD - soru_harcamasi_usd(conn, kok_id),
     )
 
@@ -288,11 +341,15 @@ def global_sinir() -> int:
 
 
 def global_bekleyen(conn: Connection, *, haric_is: uuid.UUID | None = None) -> int:
-    """Bitmemiş `assistant.answer` işleri (otomatik dahil); `haric_is` çağıranın kendi işi."""
+    """Bitmemiş kullanıcı/otomatik `assistant.answer` işleri; `haric_is` çağıranın kendi işi.
+
+    AP tetikli işler SAYILMAZ (kod-tur1 Ö7): kendi payları vardır (`ap_kabul`) ve kullanıcıların
+    kuyruk hakkını düşürmezler."""
     return int(
         conn.execute(
             text(
                 "SELECT count(*) FROM job WHERE tur = :t AND durum IN ('queued','running','retry') "
+                "AND COALESCE(yuk->>'tetik', '') <> 'ap' "
                 "AND (CAST(:h AS uuid) IS NULL OR id <> CAST(:h AS uuid))"
             ),
             {"t": ASISTAN_IS_TURU, "h": haric_is},
@@ -452,7 +509,7 @@ class AsistanBudget(Budget):
                     KULLANICI_GUNLUK_USD,
                 ),
                 ("asistan günlük", asistan_gunluk_usd(conn), ASISTAN_GUNLUK_USD),
-                ("günlük", _dec(daily_spend_usd(conn)), self._genel_sinir()),
+                ("günlük", genel_harcama_usd(conn), self._genel_sinir()),
             )
         for kapsam, harcanan, tavan in olcumler:
             if harcanan + tahmin >= tavan:
@@ -463,10 +520,11 @@ class AsistanBudget(Budget):
 
 
 class ApBudget(Budget):
-    """AP çağrısının geçit bütçesi: proje AP günlük tavanı + genel günlük tavan.
+    """AP çağrısının geçit bütçesi: proje AP günlük tavanı + genel günlük tavan (saygı).
 
     Kullanıcı günlük, soru başı ve asistan günlük (kullanıcı payı) tavanları UYGULANMAZ ve AP
-    harcaması onlara sayılmaz (`ek.tetik='ap'`, gizli sistem hesabının `kullanici_id`'si)."""
+    harcaması onlara sayılmaz (`ek.tetik='ap'`, gizli sistem hesabının `kullanici_id`'si). Genel
+    tavan doluysa AP de durur, ama AP harcaması genel tavanı tüketmez (`genel_harcama_usd`)."""
 
     def __init__(
         self,
@@ -489,7 +547,7 @@ class ApBudget(Budget):
         with self._engine.connect() as conn:
             olcumler = (
                 ("AP günlük", ap_proje_gunluk_usd(conn), AP_PROJE_GUNLUK_USD),
-                ("günlük", _dec(daily_spend_usd(conn)), self._genel_sinir()),
+                ("günlük", genel_harcama_usd(conn), self._genel_sinir()),
             )
         for kapsam, harcanan, tavan in olcumler:
             if harcanan + tahmin >= tavan:

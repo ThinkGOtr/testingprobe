@@ -390,7 +390,8 @@ def claim(
     haric: list[str] | None = None,
 ) -> ClaimedJob | None:
     """Zamanı gelmiş en eski işi `running` yapar (SKIP LOCKED); `turler` (yalnızca bunlar) ve
-    `haric` (bunlar dışında) ile süzülebilir."""
+    `haric` (bunlar dışında) ile süzülebilir. Düşük öncelikli işler (`yuk.oncelik='dusuk'`; ör. AP
+    tetikli asistan işleri, v4.1 §5.4a) zamanı gelmiş normal işlerden SONRA alınır."""
     filtre = "AND tur = ANY(:turler)" if turler is not None else ""
     if haric:
         filtre += " AND NOT (tur = ANY(:haric))"
@@ -399,7 +400,8 @@ def claim(
             "UPDATE job SET durum = 'running', deneme = deneme + 1, baslama = now(), "
             "guncelleme = now(), kilitleyen = :w "
             "WHERE id = (SELECT id FROM job WHERE durum IN ('queued', 'retry') "
-            f"AND run_after <= now() {filtre} ORDER BY run_after, olusturma LIMIT 1 "
+            f"AND run_after <= now() {filtre} "
+            "ORDER BY (COALESCE(yuk->>'oncelik', '') = 'dusuk'), run_after, olusturma LIMIT 1 "
             "FOR UPDATE SKIP LOCKED) "
             "RETURNING id, tur, yuk, deneme, max_deneme, workflow_id, zaman_asimi_s, project_id"
         ),

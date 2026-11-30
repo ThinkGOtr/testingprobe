@@ -73,6 +73,8 @@ _ZORUNLU_TANIYICILAR: Final[tuple[Recognizer, ...]] = (_IBAN_GENIS, _TCKN_GENIS)
 _TUM_TANIYICILAR: Final[tuple[Recognizer, ...]] = _ZORUNLU_TANIYICILAR + tuple(
     r for r in RECOGNIZERS if r.kind not in ZORUNLU_TURLER
 )
+# AP yükü maskelemesi (`guard.hazirla._ApOturumu`) aynı geniş kümeyi kullanır (güvenlik Ö-11).
+GENIS_TANIYICILAR: Final[tuple[Recognizer, ...]] = _TUM_TANIYICILAR
 
 
 @dataclass

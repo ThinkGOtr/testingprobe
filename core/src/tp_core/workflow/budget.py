@@ -72,6 +72,8 @@ def daily_spend_usd(conn: Connection, gun: date | None = None) -> Decimal:
             text(
                 "SELECT COALESCE(SUM(maliyet), 0) FROM ai_call "
                 "WHERE olusturma >= :bas AND olusturma < :bit "
+                # AP kovası (`ek.tetik='ap'`; v4.1 §5.4a, kod-tur1 Ö7) genel tavanı tüketmez.
+                "AND COALESCE(ek->>'tetik', '') <> 'ap' "
                 "/* project_id süzülmez: kurulum geneli günlük bütçe (§8.2) */"
             ),
             {"bas": bas, "bit": bas + timedelta(days=1)},

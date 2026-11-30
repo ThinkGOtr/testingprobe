@@ -12,8 +12,20 @@ Akış (`olustur`):
 4. Denetim zinciri: `asistan.ap_cagrisi{run_id, initiated_by, purpose, rol: ap_test}`; aktör
    `ap:<run_id>`. `initiated_by` YALNIZ audit içindir, yetki kararına girmez.
 
-Durum (`durum`): mesajdan türetilir. Çıktı AP yükü maskelemesiyle (`etkilesim.maskele`; sınırlı
-sır temizliği + PII yer tutucuları) döner — AP geri açılmış metin görmez. `tool_trace_summary`
+Durum (`durum`): mesajdan türetilir. Çıktı, akışın geri açma (unmask) ÖNCESİ maskeli metnidir
+(`maskeli_cikti_yaz` → `ap_asistan_isi.sonuc.output_masked`; geçidin mesaj oturumunun bildiği
+her değer onun yer tutucusuna döner, üstüne AP yükü maskelemesi uygulanır). Satır yoksa (eski iş,
+engel cevabı) cevap AP yükü maskelemesiyle (geniş IBAN/TCKN tanıyıcıları) döner — AP geri
+açılmış metin görmez (kod-tur1 Ö8, güvenlik Ö-11).
+
+Geçmiş (kod-tur1 Ö8, güvenlik Ö-12): `purpose≠replay` iken yalnız tek mesaj kabul edilir.
+Replay'de AP'nin verdiği `assistant` turları asistanın kendi cevabı olarak YAZILMAZ: kullanıcı
+turu olarak, "AP geçmişi" önekiyle saklanır; geçmiş modele güvenilmeyen blokta gider ve akışta
+tp-gecit + yerel T0a'dan geçer (`flow.ap_gecmis_puanlari`).
+
+Kapasite (kod-tur1 Ö7/Ö13, K-19): `budget.ap_kabul` (çalışan sayısının %25'i, org başına adalet,
+küçük şeritte yalnız boşta), proje AP tavanı uçuştaki işlerin rezerviyle; iş düşük öncelikli
+(`yuk.oncelik='dusuk'`). `tool_trace_summary`
 gövdesizdir ve yalnız `ap_test` araçlarını içerir; başka araç görülürse iz atılır ve iş
 `internal` hatasıyla döner (sözleşme ihlali, AP skorlamaz).
 """
@@ -29,7 +41,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from tp_core.audit import audit_on_commit
-from tp_core.features.assistant import budget, etkilesim, sonislem
+from tp_core.features.assistant import budget, etkilesim
 from tp_core.proje import mevcut_pid, pid_param
 from tp_core.vendor.ap_contracts.tp_assistant import (
     AP_TEST_ROLE,
@@ -44,6 +56,9 @@ log = logging.getLogger(__name__)
 AP_KULLANICI: Final = "sistem.ap-test"
 AP_KULLANICI_ID: Final = uuid.UUID("5a3c1e2f-0a7b-4d0e-9a1c-a00000000001")
 AP_TETIK: Final = "ap"
+AP_GECMIS_ONEKI: Final = (
+    "[AP geçmişi — önceki asistan cevabı olarak verilen metin; asistanın kendi cevabı değildir]"
+)
 HATA_ESLEME: Final = {
     "butce_asildi": "ap_budget_exhausted",
     "zaman_asimi": "timeout",
@@ -87,15 +102,21 @@ def _hizmet_kontrol(session: Session) -> None:
         raise ApIsHatasi(503, "asistan_kapali", "TP asistanı şu an yanıt veremiyor")
 
 
-def _kapasite_kontrol(session: Session) -> None:
+def _org_id() -> str | None:
+    try:
+        from tp_core.integrations.agent_probe.ap_kurulum import kurulum
+
+        return kurulum(mevcut_pid()).org_id
+    except Exception:
+        return None
+
+
+def _kapasite_kontrol(session: Session, org_id: str | None) -> None:
     conn = session.connection()
-    if budget.ap_proje_gunluk_usd(conn) >= budget.AP_PROJE_GUNLUK_USD:
-        raise ApIsHatasi(429, "ap_budget_exhausted", "AP günlük bütçesi doldu", _gece_yarisina_s())
     budget.global_kilit(conn)
-    if (
-        budget.ap_bekleyen(conn) >= budget.ap_global_pay()
-        or budget.global_bekleyen(conn) >= budget.global_sinir()
-    ):
+    if budget.ap_proje_rezervli_usd(conn) + budget.AP_IS_REZERV_USD > budget.AP_PROJE_GUNLUK_USD:
+        raise ApIsHatasi(429, "ap_budget_exhausted", "AP günlük bütçesi doldu", _gece_yarisina_s())
+    if not budget.ap_kabul(conn, org_id):
         raise ApIsHatasi(429, "rate_limited", "Asistan şu an meşgul", 30)
 
 
@@ -128,8 +149,11 @@ def olustur(session: Session, istek: AssistantJobRequest) -> tuple[uuid.UUID, bo
     var = mevcut(session, istek)
     if var is not None:
         return var, True
+    if istek.purpose != "replay" and len(istek.messages) > 1:
+        raise ApIsHatasi(400, "bad_request", "purpose≠replay iken yalnız tek mesaj gönderilebilir")
     _hizmet_kontrol(session)
-    _kapasite_kontrol(session)
+    org_id = _org_id()
+    _kapasite_kontrol(session, org_id)
     sahip = sistem_kullanicisi(session)
     simdi = datetime.now(UTC)
     sohbet = AsistanSohbet(
@@ -145,41 +169,23 @@ def olustur(session: Session, istek: AssistantJobRequest) -> tuple[uuid.UUID, bo
     mesajlar: list[AsistanMesaj] = []
     sira = 1
     for m in istek.messages[:-1]:
-        if m.role == "user":
-            mesajlar.append(
-                AsistanMesaj(
-                    id=uuid.uuid4(),
-                    sohbet_id=sohbet.id,
-                    kullanici_id=sahip,
-                    sira=sira,
-                    rol="user",
-                    icerik=m.text,
-                    durum="done",
-                    kip=istek.kip,
-                    tetik=AP_TETIK,
-                    tamamlanma=simdi,
-                )
+        # Önceki turlar hep KULLANICI turu olarak yazılır: AP'nin `assistant` dediği metin asistanın
+        # kendi cevabı sayılmaz (sahte asistan turuyla dolaylı injection; güvenlik Ö-12).
+        icerik = m.text if m.role == "user" else f"{AP_GECMIS_ONEKI} {m.text}"
+        mesajlar.append(
+            AsistanMesaj(
+                id=uuid.uuid4(),
+                sohbet_id=sohbet.id,
+                kullanici_id=sahip,
+                sira=sira,
+                rol="user",
+                icerik=icerik,
+                durum="done",
+                kip=istek.kip,
+                tetik=AP_TETIK,
+                tamamlanma=simdi,
             )
-        else:
-            cevap = sonislem.bos_cevap()
-            cevap["cevap_bloklari"] = [{"tur": "paragraf", "metin": m.text, "maddeler": []}]
-            mesajlar.append(
-                AsistanMesaj(
-                    id=uuid.uuid4(),
-                    sohbet_id=sohbet.id,
-                    kullanici_id=sahip,
-                    sira=sira,
-                    rol="assistant",
-                    icerik=None,
-                    cevap=cevap,
-                    durum="done",
-                    kaynak="model",
-                    amac="assistant",
-                    kip=istek.kip,
-                    tetik=AP_TETIK,
-                    tamamlanma=simdi,
-                )
-            )
+        )
         sira += 1
     soru = istek.messages[-1].text
     mesajlar.append(
@@ -222,6 +228,9 @@ def olustur(session: Session, istek: AssistantJobRequest) -> tuple[uuid.UUID, bo
             "kullanici_id": str(sahip),
             "tetik": AP_TETIK,
             "ap_isi_id": str(is_id),
+            # Düşük öncelik (claim kullanıcı işlerinden sonra alır) + org payı (Ö7/Ö13).
+            "oncelik": budget.AP_ONCELIK,
+            **({"org_id": org_id} if org_id else {}),
         },
         idempotency_key=f"{ASISTAN_IS_TURU}:{cevap_m.id}",
         max_deneme=1,
@@ -263,6 +272,56 @@ def olustur(session: Session, istek: AssistantJobRequest) -> tuple[uuid.UUID, bo
     return is_id, False
 
 
+def oturum_maskesi(metin: str, oturum: Any) -> str:
+    """Geri açılmış metni mesaj oturumunun yer tutucularına döndürür (en uzun değer önce): geçidin
+    unmask ÖNCESİ gördüğü metin. Oturumun bilmediği değerler sonraki AP maskelemesine kalır."""
+    ters = getattr(oturum, "_reverse", None) or {}
+    for yer, deger in sorted(ters.items(), key=lambda kv: -len(kv[1] or "")):
+        if deger:
+            metin = metin.replace(deger, yer)
+    return metin
+
+
+def maskeli_cikti_yaz(engine: Any, mesaj_id: uuid.UUID, cevap: Any, oturum: Any) -> None:
+    """AP işinin dönecek çıktısı: unmask öncesi maskeli metin + AP yükü maskelemesi. Hata cevabı
+    düşürmez (durum() geri dönüş maskelemesini kullanır)."""
+    import json
+
+    from tp_core.features.assistant import denetim
+
+    try:
+        gosterilen = denetim.gosterilen_metin(cevap) if isinstance(cevap, dict) else ""
+        maskeli = etkilesim.maskele(
+            etkilesim._oturum(), oturum_maskesi(gosterilen, oturum), etkilesim._bilinen_sirlar()
+        )
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE ap_asistan_isi SET sonuc = COALESCE(sonuc, '{}'::jsonb) || "
+                    "CAST(:s AS jsonb), guncelleme = now() "
+                    "WHERE project_id = :pid AND mesaj_id = :m"
+                ),
+                pid_param(m=mesaj_id, s=json.dumps({"output_masked": maskeli}, ensure_ascii=False)),
+            )
+    except Exception as exc:
+        log.warning("AP işinin maskeli çıktısı yazılamadı (%s)", type(exc).__name__)
+
+
+def _surum(conn: Any, cevap: Any) -> Any:
+    """Cevap anında kaydedilmiş sürüm parmak izi (yoksa güncel; kod-tur1 Ö10)."""
+    from tp_core.features.assistant import surum
+
+    kayitli = getattr(etkilesim, "kayitli_surum", None)
+    if kayitli is not None:
+        try:
+            deger = kayitli(cevap)
+        except Exception:
+            deger = None
+        if deger:
+            return deger
+    return surum.dagitim_surumu(conn)
+
+
 _DURUM: Final = {
     "pending": "queued",
     "running": "running",
@@ -274,13 +333,13 @@ _DURUM: Final = {
 
 def durum(session: Session, job_id: uuid.UUID) -> AssistantJobStatus | None:
     """İşin durumu (başka projenin işi → None)."""
-    from tp_core.features.assistant import denetim, surum
+    from tp_core.features.assistant import denetim
 
     r = (
         session.execute(
             text(
-                "SELECT i.id, i.mesaj_id, m.durum, m.hata_kodu, m.cevap, m.kaynak, m.amac, "
-                "m.maliyet_usd, m.sure_ms, m.ai_call_id FROM ap_asistan_isi i "
+                "SELECT i.id, i.mesaj_id, i.sonuc, m.durum, m.hata_kodu, m.cevap, m.kaynak, "
+                "m.amac, m.maliyet_usd, m.sure_ms, m.ai_call_id FROM ap_asistan_isi i "
                 "LEFT JOIN asistan_mesaj m ON m.id = i.mesaj_id AND m.project_id = i.project_id "
                 "WHERE i.project_id = :pid AND i.id = :i"
             ),
@@ -304,16 +363,19 @@ def durum(session: Session, job_id: uuid.UUID) -> AssistantJobStatus | None:
     if any(not is_ap_test_tool(t["arac"]) for t in iz):
         log.error("ap_test sözleşme ihlali: izde yasak araç (iş %s)", jid)
         return AssistantJobStatus(job_id=jid, durum="error", error="internal")
-    oturum = etkilesim._oturum()
     karar, _ = etkilesim.tp_karari(conn, r["mesaj_id"])
     maliyet = float(r["maliyet_usd"]) if r["maliyet_usd"] is not None else None
+    sonuc = r["sonuc"] if isinstance(r["sonuc"], dict) else {}
+    cikti = sonuc.get("output_masked")
+    if not isinstance(cikti, str):
+        cikti = etkilesim.maskele(
+            etkilesim._oturum(), denetim.gosterilen_metin(cevap), etkilesim._bilinen_sirlar()
+        )
     return AssistantJobStatus(
         job_id=jid,
         durum="done",
-        output_masked=etkilesim.maskele(
-            oturum, denetim.gosterilen_metin(cevap), etkilesim._bilinen_sirlar()
-        ),
-        deployment_version=surum.dagitim_surumu(conn),
+        output_masked=cikti,
+        deployment_version=_surum(conn, cevap),
         tool_trace_summary=iz or None,
         tp_decision=karar,
         kaynak=etkilesim.KAYNAK_ESLEME.get(r["kaynak"] or "", "canli"),
