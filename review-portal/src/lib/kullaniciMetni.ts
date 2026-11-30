@@ -189,6 +189,8 @@ const OLAY_ETIKETI: Record<string, string> = {
   "agent_probe.g3_gocu_eksik": "AI sistemleri Home'a taşınmamış; eski ürün listesi korunuyor",
   "agent_probe.silme_atlandi": "Agent Probe içerik silmesini atladı (eski kayıt)",
   "agent_probe.silme_birikti": "Agent Probe'a gönderilemeyen içerik silmeleri birikti",
+  "agent_probe.silme_reddedildi": "Agent Probe içerik silmesini kalıcı olarak reddetti (müdahale gerekir)",
+  "privacy.person_deleted": "Kişi başvurusu: kişinin Testing Probe verisi silindi",
   "guard.inceleme_istegi": "Güvenlik kontrolü için inceleme istendi",
   "guard.inceleme_sonucu": "Güvenlik kontrolü incelemesi sonuçlandı",
   "guard.yeniden_kontrol": "Güvenlik kontrolü yeniden başlatıldı",
