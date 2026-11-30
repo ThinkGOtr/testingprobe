@@ -212,7 +212,7 @@ async def kisi_aktorleri(request: Request) -> JSONResponse:
     g = await _kisi_istegi(request)
     if isinstance(g, JSONResponse):
         return g
-    return JSONResponse({"actors": await run_in_threadpool(kisi.aktorler, g[0])})
+    return JSONResponse({"actors": await run_in_threadpool(kisi.aktorler, g[0], g[1])})
 
 
 def _ap_aktor(pid: str, oid: str | None, uid: str) -> list[str]:

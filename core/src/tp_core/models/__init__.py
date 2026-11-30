@@ -41,7 +41,7 @@ from tp_core.models.delivery import (
     TestResult,
 )
 from tp_core.models.guard import StateWriteForbidden
-from tp_core.models.identity import ApiToken, AppUser, KimlikBagi, Oturum
+from tp_core.models.identity import ApiToken, AppUser, KimlikBagi, KisiSilmeMezar, Oturum
 from tp_core.models.kalite_feature import (
     CaseOracleKontrol,
     HataKosusu,
@@ -125,6 +125,7 @@ __all__ = [
     "Job",
     "KararTablosu",
     "KimlikBagi",
+    "KisiSilmeMezar",
     "MetamorfikIliski",
     "MetamorfikTuretme",
     "OracleIstisna",

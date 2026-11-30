@@ -113,3 +113,18 @@ class KimlikBagi(Base):
         ForeignKey("app_user.id", ondelete="CASCADE"), unique=True
     )
     olusturma: Mapped[datetime] = olusturma_col()
+
+
+class KisiSilmeMezar(Base):
+    """Kişi başvurusu mezar taşı (0059, kod-tur3 Y3-Ö1/T3-Ö2): başvuru kimliği ↔ silinen kişinin
+    TP rol hesabı. Kimlik bağı silindikten sonra da aynı başvurunun yeniden yürütmesi kişiyi
+    bulur (açık sohbet `partial` kalır; AP'ye aynı takma adlar gider). Kişisel veri içermez
+    (başvuru kimliği + takma kimlik olan hesap UUID'si); `tp_app` UPDATE/DELETE yapamaz."""
+
+    __tablename__ = "kisi_silme_mezar"
+
+    request_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    app_user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("app_user.id", ondelete="CASCADE"), primary_key=True
+    )
+    olusturma: Mapped[datetime] = olusturma_col()

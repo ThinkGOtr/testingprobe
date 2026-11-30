@@ -10,12 +10,23 @@ Home sırayla çağırır (yalnız Home SA'sı, TP örneğinin kendi audience'ı
    - Her projede kişinin asistan sohbetleri (mesajlar CASCADE), öneri geri bildirimleri ve
      güvenlik olayları fiziksel silinir; AP'ye gitmiş etkileşimler için önce silme olayı outbox'a
      yazılır (§11.2-12). Açık (`pending`/`running`) cevabı olan sohbet silinmez → `partial`.
-   - Oturumlar ve API token'ları silinir; kimlik bağı kaldırılır; rol hesabı anonimleştirilir
-     (ad, kullanıcı adı, parola) ve `auth_epoch` artırılır. Hesap satırı iş kayıtlarının
-     (gereksinim, karar …) yabancı anahtarı olduğu için silinmez; artık kişiyi tanımlamaz.
-   - `kept`: append-only denetim kayıtları (`audit_event`, `ai_call`, `tool_call`) — kişiyi yalnız
-     takma kimlikle (hesap UUID'si) taşır; yasal saklama gereği silinmez.
-   İdempotent: ikinci çağrı `done` ve sıfır sayılar döner.
+   - Oturumlar ve API token'ları silinir. Açık sohbet kalmadıysa kimlik bağı kaldırılır; rol
+     hesabı anonimleştirilir (ad, kullanıcı adı, parola) ve `auth_epoch` artırılır. Hesap satırı
+     iş kayıtlarının (gereksinim, karar …) yabancı anahtarı olduğu için silinmez; artık kişiyi
+     tanımlamaz.
+   - `kept`: append-only denetim kayıtları (`audit_event`, `ai_call`, `tool_call`). `audit_event`
+     kişiyi yalnız takma kimlikle (hesap UUID'si) taşır. `ai_call`/`tool_call` ise asistanın
+     **maskeli** LLM girdisini, çıktısını ve araç sonucu özetini içerir (çıktı maskelenmez);
+     zincir bütünlüğü yüzünden bu turda silinmez (veri-sre V3-Ö6: içerik alanı için saklama
+     süresi + teknik imha teslimat sonrası). `kept` bunu `KEPT_CONTENT` girdileriyle açıkça yazar.
+
+Mezar taşı ve tekrar (kod-tur3 Y3-Ö1 / T3-Ö2): kişinin hesap kimlikleri ilk çağrıda
+`kisi_silme_mezar`'a başvuru kimliğiyle yazılır; `person-actors` ve `person-delete` kişiyi kimlik
+bağı ∪ mezar taşından bulur. Açık (`pending`/`running`) cevabı olan sohbet kaldıkça kimlik bağı
+silinmez, hesap anonimleştirilmez ve sonuç `partial` kalır; aynı başvurunun yeniden yürütmesi
+(sohbet kapandıktan sonra) sohbeti, AP içerik silme olayını (outbox) ve son adımları tamamlar
+(`done`). Home yeniden yürütmede AP'ye aynı takma adları gönderir. İdempotent: `done` sonrası
+tekrar `done` döner.
 """
 
 from __future__ import annotations
@@ -28,6 +39,10 @@ from typing import Any, Final
 from sqlalchemy import text
 
 KEPT: Final = ("audit_event", "ai_call", "tool_call")
+# `kept` içinde maskeli sohbet İÇERİĞİ taşıyan append-only alanlar (veri-sre V3-Ö6): süresiz kalır;
+# saklama kararı + teknik imha teslimat sonrası. Yanıtın `kept` listesinde açıkça yazılır (Home
+# başvuru kaydı `kept`'i olduğu gibi saklar).
+KEPT_CONTENT: Final = ("ai_call:maskeli_sohbet_icerigi", "tool_call:maskeli_arac_sonucu")
 
 
 def hesaplar(conn: Any, uid: str) -> list[uuid.UUID]:
@@ -40,12 +55,32 @@ def hesaplar(conn: Any, uid: str) -> list[uuid.UUID]:
     ]
 
 
-def aktorler(uid: str) -> list[str]:
+def mezar_hesaplari(conn: Any, request_id: str | None) -> list[uuid.UUID]:
+    if not request_id:
+        return []
+    return [
+        r[0]
+        for r in conn.execute(
+            text(
+                "SELECT app_user_id FROM kisi_silme_mezar WHERE request_id = :r ORDER BY olusturma"
+            ),
+            {"r": request_id[:64]},
+        )
+    ]
+
+
+def kisi_hesaplari(conn: Any, uid: str, request_id: str | None) -> list[uuid.UUID]:
+    """Kimlik bağı ∪ başvurunun mezar taşı (sıra korunur)."""
+    out = hesaplar(conn, uid)
+    return out + [h for h in mezar_hesaplari(conn, request_id) if h not in out]
+
+
+def aktorler(uid: str, request_id: str | None = None) -> list[str]:
     from tp_core.db import get_engine
     from tp_core.features.assistant.etkilesim import aktor_takma_adlari
 
     with get_engine().connect() as c:
-        hs = hesaplar(c, uid)
+        hs = kisi_hesaplari(c, uid, request_id)
     out: list[str] = []
     for h in hs:
         out += [a for a in aktor_takma_adlari(h) if a not in out]
@@ -99,14 +134,42 @@ def _proje_sil(pid: str, ids: list[uuid.UUID]) -> tuple[dict[str, int], int]:
     return sayi, acik
 
 
+def _kimlik_kaldir(eng: Any, uid: str, ids: list[uuid.UUID], toplam: dict[str, int]) -> None:
+    """Son adım (açık sohbet kalmadığında): rol hesabı anonimleştirilir, kimlik bağı silinir."""
+    with eng.begin() as c:
+        for h in ids:
+            ad = "silindi-" + hashlib.sha256(f"{h}".encode()).hexdigest()[:16]
+            c.execute(
+                text(
+                    "UPDATE app_user SET kullanici_adi = :k, ad_soyad = NULL, "
+                    "ad_kaynak = NULL, parola_hash = :p, auth_epoch = auth_epoch + 1 "
+                    "WHERE id = :i"
+                ),
+                {"k": ad, "p": "!silindi:" + secrets.token_hex(16), "i": h},
+            )
+        toplam["kimlik_bagi"] = c.execute(
+            text("DELETE FROM kimlik_bagi WHERE external_uid = :u"), {"u": uid}
+        ).rowcount
+        toplam["app_user_anonim"] = len(ids)
+
+
 def kisi_sil(uid: str, request_id: str) -> dict[str, Any]:
     from tp_core.audit.chain import append_audit
     from tp_core.db import get_engine
     from tp_core.proje import kurulu_projeler
 
     eng = get_engine()
-    with eng.connect() as c:
-        ids = hesaplar(c, uid)
+    rid = request_id[:64]
+    with eng.begin() as c:
+        ids = kisi_hesaplari(c, uid, rid)
+        for h in ids:  # mezar taşı: kimlik bağı gitse de bu başvuru kişiyi bulur
+            c.execute(
+                text(
+                    "INSERT INTO kisi_silme_mezar (request_id, app_user_id) VALUES (:r, :h) "
+                    "ON CONFLICT DO NOTHING"
+                ),
+                {"r": rid, "h": h},
+            )
         pidler = kurulu_projeler(c)
     toplam: dict[str, int] = {}
     acik = 0
@@ -118,20 +181,8 @@ def kisi_sil(uid: str, request_id: str) -> dict[str, Any]:
                 toplam[k] = toplam.get(k, 0) + int(v or 0)
         with eng.begin() as c:
             c.execute(text("DELETE FROM oturum WHERE user_id = ANY(:ids)"), {"ids": ids})
-            for h in ids:
-                ad = "silindi-" + hashlib.sha256(f"{h}".encode()).hexdigest()[:16]
-                c.execute(
-                    text(
-                        "UPDATE app_user SET kullanici_adi = :k, ad_soyad = NULL, "
-                        "ad_kaynak = NULL, parola_hash = :p, auth_epoch = auth_epoch + 1 "
-                        "WHERE id = :i"
-                    ),
-                    {"k": ad, "p": "!silindi:" + secrets.token_hex(16), "i": h},
-                )
-            toplam["kimlik_bagi"] = c.execute(
-                text("DELETE FROM kimlik_bagi WHERE external_uid = :u"), {"u": uid}
-            ).rowcount
-            toplam["app_user_anonim"] = len(ids)
+        if not acik:
+            _kimlik_kaldir(eng, uid, ids, toplam)
     durum = "partial" if acik else "done"
     if pidler:
         from tp_core.proje.baglam import proje_icinde
@@ -143,10 +194,10 @@ def kisi_sil(uid: str, request_id: str) -> dict[str, Any]:
                 "svc:home",
                 "privacy.person_deleted",
                 None,
-                {"request_id": request_id[:64], "status": durum, "hesap": len(ids), **toplam},
+                {"request_id": rid, "status": durum, "hesap": len(ids), **toplam},
             )
-    out: dict[str, Any] = {"status": durum, "deleted": toplam, "kept": list(KEPT)}
+    out: dict[str, Any] = {"status": durum, "deleted": toplam, "kept": [*KEPT, *KEPT_CONTENT]}
     if acik:
-        out["kept"] = [*KEPT, "asistan_sohbet_acik"]
+        out["kept"] = [*KEPT, *KEPT_CONTENT, "asistan_sohbet_acik"]
         out["open_conversations"] = acik
     return out

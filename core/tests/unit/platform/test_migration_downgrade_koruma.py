@@ -1,4 +1,4 @@
-"""SRE-Ö12: 0053–0056 ve 0058 downgrade'leri veri siler; bayraksız reddedilir. 0053 dolu
+"""SRE-Ö12: 0053–0056, 0058 ve 0059 downgrade'leri veri siler; bayraksız reddedilir. 0053 dolu
 append-only Guard tablolarını ikinci onay (`TP_ALLOW_AUDIT_LOSS=1`) olmadan düşürmez."""
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ DOSYALAR = (
     "0055_asistan_ap_check.py",
     "0056_oturum_ctx_seed.py",
     "0058_guard_icerik.py",
+    "0059_kisi_silme_mezar.py",
 )
 
 
