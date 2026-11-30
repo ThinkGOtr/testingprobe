@@ -33,6 +33,7 @@ GENISLETILEBILIR_METNI: Final = "Agent Probe ile genişletilebilir"
 # AP bileti: APT-<ULID>; sim bileti: APT-<yıl>-<n> (geriye uyum: eski talepler sim'de sorgulanır).
 _AP_BILETI: Final = re.compile(r"^APT-[0-9A-HJKMNP-TV-Z]{26}$")
 _JIRA_ANAHTARI: Final = re.compile(r"^[A-Z][A-Z0-9_]{0,31}-[0-9]{1,9}$")
+_YEREL: Final = re.compile(r"^[a-z]{2}(-[A-Z]{2})?$")
 _ACIK: Final = frozenset({"1", "true", "on", "yes", "evet", "acik"})
 
 
@@ -108,13 +109,20 @@ def baslat(
         raise AjanTestiKullanilamaz(
             "Agent Probe ajan testi Jira anahtarlı gereksinim ister (serbest metin desteklenmez)."
         )
-    istek = ev.AgentTestCreateRequest(
-        ai_system_id=ai_system_id,
-        requirement_ref=ev.RequirementRef(key=anahtar, id=str(requirement_id)),
-        content_hash=str(gereksinim.get("content_hash") or ""),
-        locale=str(gereksinim.get("locale") or "tr"),
-    )
-    return _bilet(istemci().agent_test_create(ap, istek), requirement_id)
+    yerel = str(gereksinim.get("locale") or "tr")
+    try:
+        istek = ev.AgentTestCreateRequest(
+            ai_system_id=ai_system_id,
+            requirement_ref=ev.RequirementRef(key=anahtar, id=str(requirement_id)),
+            content_hash=str(gereksinim.get("content_hash") or ""),
+            locale=yerel if _YEREL.fullmatch(yerel) else "tr",
+        )
+    except ValueError as exc:  # sözleşme deseni (ai_system_id / content_hash): AP'ye gidilmez
+        raise AjanTestiKullanilamaz("Ajan testi isteği sözleşmeye uymuyor") from exc
+    bilet = istemci().agent_test_create(ap, istek)
+    if bilet.requirement_ref.key != anahtar or bilet.ai_system_id != ai_system_id:
+        raise AjanTestiKullanilamaz("Agent Probe başka bir gereksinimin biletini döndürdü")
+    return _bilet(bilet, requirement_id)
 
 
 def sorgula(ap: ApKurulum, ticket_id: str, requirement_id: UUID | None) -> AgentTestTicket:

@@ -34,3 +34,30 @@ def test_modeller_sema_tanimlariyla_eslesir() -> None:
         sema = json.loads((SOZ / f"{sozlesme}.schema.json").read_text())
         assert set(registry.MODELS[sozlesme]) <= set(sema.get("$defs", {})), sozlesme
         jsonschema.Draft202012Validator.check_schema(sema)
+
+
+# Kaynak: aiprobe-platform `contracts/SHA256SUMS` @ 8178b79 (ap-contracts 1.1.0). int-ap
+# `src/ap_contracts/VENDORED_FROM` ve int-home ile aynı dosya; üç repo bu özetle karşılaştırılır.
+KAYNAK_SUMS_OZETI = "0375c652db4795c91338d26c07bee40a2c945aef090cdef84cb45cb587ee38cf"
+
+
+def test_sha256sums_kaynak_depo_ile_ayni() -> None:
+    assert hashlib.sha256((SOZ / "SHA256SUMS").read_bytes()).hexdigest() == KAYNAK_SUMS_OZETI
+
+
+def test_pin_elle_ek_tasimaz_ve_surum_1_1() -> None:
+    pin = (KOK / "PIN").read_text()
+    assert "yerel_ek" not in pin and "(1.1.0)" in pin
+    assert apc.__version__ == "1.1.0"
+    assert apc.CONTRACT_VERSIONS["ap-eval-v1"] == "1.1"
+
+
+def test_silme_modelleri_kaynak_paketten() -> None:
+    from tp_core.vendor.ap_contracts import evaluation as ev
+
+    kaynak = (KOK / "evaluation.py").read_text()
+    assert "YEREL EK" not in kaynak
+    assert {"InteractionContentDeleteRequest", "InteractionContentDeleteAck"} <= set(
+        registry.MODELS["ap-eval-v1"]
+    )
+    assert "skipped_legacy" in ev.InteractionContentDeleteAck.model_fields

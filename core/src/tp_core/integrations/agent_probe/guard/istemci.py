@@ -25,10 +25,11 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Final
 
 import httpx
@@ -282,6 +283,10 @@ class HttpAgentProbe:
         return wire.FeedbackAck.model_validate(ham)
 
     # ------------------------------------------------------------ ap-eval-v1
+    # Taban adres: `installs.ap.eval_endpoint` kökü (`ApKurulum.eval_url`); yoksa Guard kökü.
+    # Yol, yöntem, gövde ve yanıt modelleri vendored `contracts/ap-eval-v1.openapi.yaml` ile
+    # birebir (tüketici testi: `test_ap_eval_tuketici.py`). Yanıt şemaya uymazsa
+    # `ApSozlesmeHatasi`; yol parametresi desene uymazsa istek hiç gönderilmez (`ValueError`).
 
     def interactions(
         self, ap: ApKurulum, kayitlar: Sequence[ev.InteractionRecord]
@@ -289,8 +294,8 @@ class HttpAgentProbe:
         batch = ev.InteractionIngestBatch(interactions=list(kayitlar))
         if any(k.project_id != ap.pid for k in batch.interactions):
             raise ValueError("etkileşim toplu isteği tek projeye ait olmalı")
-        ham = self._istek(ap, "POST", "/v1/interactions:ingest", govde=_tel(batch))
-        return wire.BatchAck.model_validate(ham)
+        ham = self._istek(_eval(ap), "POST", "/v1/interactions:ingest", govde=_tel(batch))
+        return _dogrula(wire.BatchAck, ham)
 
     def interactions_delete_content(
         self, ap: ApKurulum, istek: ev.InteractionContentDeleteRequest
@@ -299,32 +304,60 @@ class HttpAgentProbe:
         skor ve meta AP'de kalır."""
         if istek.project_id != ap.pid:
             raise ValueError("silme isteği bağlamdaki projeye ait olmalı")
-        ham = self._istek(ap, "POST", "/v1/interactions:delete-content", govde=_tel(istek))
-        try:
-            return ev.InteractionContentDeleteAck.model_validate(ham)
-        except Exception as exc:
-            raise ApSozlesmeHatasi("InteractionContentDeleteAck şemaya uymuyor") from exc
+        ham = self._istek(_eval(ap), "POST", "/v1/interactions:delete-content", govde=_tel(istek))
+        return _dogrula(ev.InteractionContentDeleteAck, ham)
 
     def score(self, ap: ApKurulum, interaction_id: str) -> dict[str, Any]:
-        return self._istek(ap, "GET", f"/v1/interactions/{interaction_id}/score") or {}
+        _yol_parametresi(interaction_id, _ITEM_ID, "interaction_id")
+        return self._istek(_eval(ap), "GET", f"/v1/interactions/{interaction_id}/score") or {}
 
     def agent_test_create(
         self, ap: ApKurulum, istek: ev.AgentTestCreateRequest
     ) -> ev.AgentTestTicket:
-        ham = self._istek(ap, "POST", "/v1/agent-tests", govde=_tel(istek))
-        return ev.AgentTestTicket.model_validate(ham)
+        """`POST /v1/agent-tests` → 202 yeni bilet / 200 aynı anahtarla mevcut bilet (idempotent:
+        proje + ai_system_id + requirement_ref.key + content_hash)."""
+        ham = self._istek(_eval(ap), "POST", "/v1/agent-tests", govde=_tel(istek))
+        return _dogrula(ev.AgentTestTicket, ham)
 
     def agent_test_get(self, ap: ApKurulum, ticket_id: str) -> ev.AgentTestTicket:
-        ham = self._istek(ap, "GET", f"/v1/agent-tests/{ticket_id}")
-        return ev.AgentTestTicket.model_validate(ham)
+        _yol_parametresi(ticket_id, _BILET, "ticket_id")
+        ham = self._istek(_eval(ap), "GET", f"/v1/agent-tests/{ticket_id}")
+        return _dogrula(ev.AgentTestTicket, ham)
 
     def case_audit(
         self, ap: ApKurulum, istek: ev.CaseAuditRequest, *, zaman_asimi_s: float = 120.0
     ) -> ev.CaseAuditResult:
         ham = self._istek(
-            ap, "POST", "/v1/eval/case-audit", govde=_tel(istek), zaman_asimi_s=zaman_asimi_s
+            _eval(ap),
+            "POST",
+            "/v1/eval/case-audit",
+            govde=_tel(istek),
+            zaman_asimi_s=zaman_asimi_s,
         )
-        return ev.CaseAuditResult.model_validate(ham)
+        return _dogrula(ev.CaseAuditResult, ham)
+
+
+_ITEM_ID: Final = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+_BILET: Final = re.compile(r"^APT-[0-9A-HJKMNP-TV-Z]{26}$")
+
+
+def _eval(ap: ApKurulum) -> ApKurulum:
+    """ap-eval-v1 uçları için taban: `eval_url` (Home `installs.ap.eval_endpoint`) varsa o."""
+    if ap.eval_url and ap.eval_url != ap.ap_url:
+        return replace(ap, ap_url=ap.eval_url)
+    return ap
+
+
+def _yol_parametresi(deger: str, desen: re.Pattern[str], ad: str) -> None:
+    if not isinstance(deger, str) or not desen.fullmatch(deger):
+        raise ValueError(f"{ad} sözleşme desenine uymuyor")
+
+
+def _dogrula(model: Any, ham: Any) -> Any:
+    try:
+        return model.model_validate(ham)
+    except Exception as exc:
+        raise ApSozlesmeHatasi(f"{model.__name__} şemaya uymuyor") from exc
 
 
 def _tel(model: Any) -> dict[str, Any]:
