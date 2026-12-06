@@ -692,3 +692,53 @@ def test_onizleme_son_yayin_isi_ve_sonuclari(
     assert son["durum"] == "done" and son["bitis"]
     assert [(r["case_id"], r["durum"]) for r in son["sonuclar"]] == [(a["id"], "created")]
     assert son["sonuclar"][0]["external_key"]
+
+
+def test_yayin_beklerken_havuz_baglantisi_tutulmaz(
+    api: TestClient, engine: Engine, yayin_testci, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-11-26 olayı: `POST /publish` worker işini beklerken (≤ `BEKLEME_S`) isteğin oturum
+    bağımlılığı açık işlemle bir havuz bağlantısı tutmamalı (worker meşgulken her bekleyen yayın
+    havuzdan bir bağlantı eksiltiyordu). Worker koşmuyor: iş kuyrukta kalır, uç 202 döner."""
+    import threading
+    import time
+
+    monkeypatch.setattr(publish, "BEKLEME_S", 3.0)
+    login(api, yayin_testci)
+    sonuc: dict[str, Any] = {}
+
+    def yayinla() -> None:
+        sonuc["r"] = api.post("/publish", json={"case_ids": [str(uuid.uuid4())]})
+
+    def kuyrukta() -> bool:
+        with engine.connect() as c:
+            return bool(
+                c.execute(
+                    text(
+                        "SELECT count(*) FROM job WHERE job.project_id = 'test-a' "
+                        "AND tur = :t AND durum = 'queued'"
+                    ),
+                    {"t": publish.PUBLISH_JOB},
+                ).scalar_one()
+            )
+
+    t = threading.Thread(target=yayinla)
+    t.start()
+    try:
+        son = time.monotonic() + 10
+        while not kuyrukta():
+            assert time.monotonic() < son, "yayın işi kuyruğa girmedi"
+            time.sleep(0.05)
+        time.sleep(0.3)
+        with engine.connect() as c:
+            acik = c.execute(
+                text(
+                    "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                    "AND state LIKE 'idle in transaction%' AND pid <> pg_backend_pid()"
+                )
+            ).scalar_one()
+        assert t.is_alive(), "yayın isteği beklemeden önce dönmemeli (test kurgusu)"
+        assert acik == 0, f"yayın beklerken {acik} bağlantı açık işlemde"
+    finally:
+        t.join(15)
+    assert sonuc["r"].status_code == 202, sonuc["r"].text

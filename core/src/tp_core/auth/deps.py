@@ -61,6 +61,11 @@ def current_user(
     user = session_valid(session, veri, uzat=True, durum=durum)
     if user is None:
         raise HTTPException(401, "Oturumunuz geçersiz veya süresi dolmuş")
+    # Oturum satırına yazılan `son_kontrol`/`son_kullanma` hemen commit edilir: aksi halde satır
+    # kilidi ve havuz bağlantısı uç bitene dek (ör. `POST /publish` worker işini ≤ 45 sn beklerken)
+    # tutulur, aynı kullanıcının diğer istekleri kilitte bekleyip havuzu tüketir (2026-11-26 olayı).
+    # Commit bağlantıyı havuza bırakır; uç oturumu yeniden kullanırsa yeni işlem açılır.
+    session.commit()
     if durum.degraded:
         # aiprobe-home erişilemedi: oturum süre sınırları içinde korunur; portal uyarı bandı
         # gösterir.
@@ -124,6 +129,8 @@ def require_token(kapsam: str) -> Callable[..., AsyncIterator[Principal]]:
             raise HTTPException(
                 401, "Geçersiz veya süresi dolmuş token", headers={"WWW-Authenticate": "Bearer"}
             )
+        # `son_kullanim` güncellemesi ve bağlantı, uç worker işini beklerken tutulmasın.
+        session.commit()
         request.state.principal = p
         return p
 

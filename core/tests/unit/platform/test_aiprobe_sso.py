@@ -1951,3 +1951,70 @@ def test_rol_secici_ve_rol_degistirde_ctx_seed_tasinir(
     r = client.post("/auth/aiprobe/rol-degistir", json={"app_user_id": str(analist.id)})
     assert r.status_code == 200, r.text
     assert _tohumlar(engine) == [TOHUM]
+
+
+# ------------------------------------------------- uzun iş beklerken havuz/kilit (2026-11-26 olayı)
+
+
+def _islemde_bekleyen_baglanti(engine: Engine) -> int:
+    """Bu veritabanında işlemi açık bırakıp boşta bekleyen (havuzdan alınmış) bağlantı sayısı."""
+    with engine.connect() as c:
+        return int(
+            c.execute(
+                text(
+                    "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                    "AND state LIKE 'idle in transaction%' AND pid <> pg_backend_pid()"
+                )
+            ).scalar_one()
+        )
+
+
+def test_yayin_beklerken_oturum_satiri_kilitli_kalmaz_ve_baglanti_tutulmaz(
+    client: TestClient, home: SahteHome, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Olay (2026-11-26): `POST /publish` worker işini ≤ 45 sn beklerken `current_user`'ın oturum
+    satırına yazdığı `son_kontrol`/`son_kullanma` güncellemesi commit edilmemiş kalıyordu. Aynı
+    kullanıcının portal yenilemeleri aynı satırı güncellemeye çalışıp kilitte (havuz bağlantısı ve
+    thread tutarak) bekledi; havuz (5+10) doldu, `/health` dahil API bir dakika yanıt vermedi.
+
+    Worker çalışmıyor (iş kuyrukta kalır): yayın isteği bekleme süresince açık işlem tutmamalı ve
+    aynı oturumun diğer istekleri beklememeli."""
+    import threading
+    import time
+
+    from tp_core.features.publish import service as yayin
+
+    monkeypatch.setattr(yayin, "BEKLEME_S", 4.0)
+    _giris(client, home, ["tester"])
+    _kontrol_zamanini_eskit(engine)  # yayın isteğinin current_user'ı oturum satırını günceller
+    with engine.begin() as c:  # boşta süresi de kaydırılsın (sure_uzat yazar)
+        c.execute(text("UPDATE oturum SET son_kullanma = now() + interval '1 minute'"))
+
+    sonuc: dict[str, Any] = {}
+
+    def yayinla() -> None:
+        sonuc["r"] = client.post("/publish", json={"case_ids": [str(uuid.uuid4())]})
+
+    t = threading.Thread(target=yayinla)
+    t.start()
+    try:
+        _bekle(lambda: _is_kuyrukta(engine))  # istek await_job'da
+        time.sleep(0.3)
+        acik = _islemde_bekleyen_baglanti(engine)
+        bas = time.monotonic()
+        assert client.get("/auth/me").status_code == 200
+        assert time.monotonic() - bas < 2.0, "oturum satırı kilidi yayın bitene kadar bekletti"
+        assert t.is_alive(), "yayın isteği beklemeden önce dönmemeli (test kurgusu)"
+        assert acik == 0, f"yayın beklerken {acik} bağlantı açık işlemde"
+    finally:
+        t.join(15)
+    assert sonuc["r"].status_code == 202, sonuc["r"].text
+
+
+def _is_kuyrukta(engine: Engine) -> bool:
+    with engine.connect() as c:
+        return bool(
+            c.execute(
+                text("SELECT count(*) FROM job WHERE tur = 'publish.cases' AND durum = 'queued'")
+            ).scalar_one()
+        )
