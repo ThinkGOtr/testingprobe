@@ -33,7 +33,6 @@ export const ROTA_DESENLERI: readonly string[] = [
   "/yol-haritasi",
   "/denetim",
   "/ajan-urunleri",
-  "/claude-code",
   "/demo",
   "/test-verisi",
   "/otomasyon",

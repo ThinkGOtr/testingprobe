@@ -1,5 +1,5 @@
 // UX şerit "pano": Kontrol Kulesi bölüm sekmeleri + KPI şeridi (IA-19/ET-08), Kod üretimi ayar düzeni (IA-13),
-// Otomasyon kart başı (IA-25), Claude Code ve Yol haritası ortak bileşenleri.
+// Otomasyon kart başı (IA-25), Yol haritası ortak bileşenleri.
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { describe, expect, it } from "vitest";
@@ -117,15 +117,7 @@ describe("Otomasyon: kart başı (IA-25)", () => {
   });
 });
 
-describe("Claude Code kanalı ve Yol haritası: ortak bileşenler", () => {
-  it("Claude Code: boş token listesi sonraki adımı söyler (satır boş durumu)", async () => {
-    await oturumAc("testci");
-    uygulama("/claude-code");
-    const bos = await screen.findByText("Henüz token yok.");
-    expect(bos.closest(".bos-durum")).toHaveClass("bos-durum-satir");
-    expect(bos.closest(".bos-durum")).toHaveTextContent(/token oluşturun/);
-  });
-
+describe("Yol haritası: ortak bileşenler", () => {
   it("Yol haritası: adım türü ortak Cip (yerel .yh-tur hap kopyası yok)", async () => {
     await oturumAc("sunucu");
     uygulama("/yol-haritasi");

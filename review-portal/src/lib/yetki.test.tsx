@@ -143,7 +143,6 @@ const MENU: Record<string, string> = {
   "/kontrol-kulesi": "Kontrol Kulesi",
   "/demo": "Demo kontrolleri",
   "/denetim": "Denetim kaydı",
-  "/claude-code": "Claude Code kanalı",
   "/ajan-urunleri": "Ajan ürünleri",
 };
 
@@ -170,11 +169,13 @@ describe("menü: yalnız izinli ekranlar (ANALIZ §4.2)", () => {
       if (gorunur) expect(within(menu).getByText(ad), `${rol}: ${ad}`).toBeInTheDocument();
       else expect(within(menu).queryByText(ad), `${rol}: ${ad}`).toBeNull();
     }
+    // Claude Code kanalı ekranı kaldırıldı: hiçbir rolün menüsünde yok.
+    expect(within(menu).queryByText("Claude Code kanalı")).toBeNull();
     // Kullanıcı kutusunda yeni rol etiketi.
     expect(document.querySelector(".kullanici-rol")).toHaveTextContent(ROL_ETIKETLERI[rol]);
   });
 
-  it("beklenen menüler: Görüntüleyici yalnız Kontrol Kulesi + Koşular; Geliştirici Claude Code ve Kod görmez", async () => {
+  it("beklenen menüler: Görüntüleyici yalnız Kontrol Kulesi + Koşular; Geliştirici Kod görmez", async () => {
     await oturumAc("izleyici");
     uygulama("/kontrol-kulesi");
     const menu = await screen.findByRole("navigation", { name: "Ana menü" });

@@ -69,15 +69,12 @@ import type {
   Kullanici,
   CikisYaniti,
   AiprobeHesaplari,
-  McpToken,
-  McpTokenKaydi,
   Platform,
   PullRequest,
   Script,
   ScriptDetay,
   SerbestMetinGirdisi,
   TestCase,
-  TokenKapsami,
   YayinOnizleme,
   YayinSonucu,
   DerinlestirmeDurumu,
@@ -574,11 +571,6 @@ export const api = {
   ajanUrunuBagla: (id: string, urunKodu: string | null) =>
     istek<AjanTestiGorunumu>("PUT", `/requirements/${yol(id)}/agent-product`, { govde: { urun_kodu: urunKodu } }),
   ajanTestiBaslat: (id: string) => istek<AjanTestiGorunumu>("POST", `/requirements/${yol(id)}/agent-test`),
-
-  // Claude Code kanalı
-  tokenOlustur: (kapsam: TokenKapsami) => istek<McpToken>("POST", "/tokens", { govde: { kapsam } }),
-  tokenlar: () => istek<McpTokenKaydi[]>("GET", "/tokens"),
-  tokenIptal: (id: string) => istek<void>("DELETE", `/tokens/${yol(id)}`, { kaynak: ["GET", "/tokens"] }),
 
   // Test verisi kataloğu (013 §3.3)
   testVerileri: async (): Promise<TestVerisi[]> => testVerileriUyarla(await istek<unknown>("GET", "/test-data")),

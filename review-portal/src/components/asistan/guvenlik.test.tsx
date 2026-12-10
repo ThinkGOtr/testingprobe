@@ -263,19 +263,20 @@ describe("kip rozeti", () => {
         eylem_reddi: false,
       },
     });
-    // 2026-11-14: /demo `demo.read` (eylemler `demo.manage`); /claude-code `claude_code.read` (Geliştirici dahil).
+    // 2026-11-14: /demo `demo.read` (eylemler `demo.manage`). /claude-code ekranı portaldan kaldırıldı
+    // (rules/assistant/rotalar.json'da kalsa da portal rotası değil): hiçbir rolde "Git" çizilmez.
     const { unmount } = kart(m, null, "tester");
     expect(screen.getByRole("link", { name: "Git: Kontrol Kulesi" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Git: Demo kontrolleri" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Git: Claude Code kanalı" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Git: Claude Code kanalı" })).toBeNull();
     unmount();
     const k1 = kart(m, null, "developer");
     expect(screen.queryByRole("link", { name: "Git: Demo kontrolleri" })).toBeNull();
-    expect(screen.getByRole("link", { name: "Git: Claude Code kanalı" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Git: Claude Code kanalı" })).toBeNull();
     k1.unmount();
     const k2 = kart(m, null, "admin");
     expect(screen.getByRole("link", { name: "Git: Demo kontrolleri" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Git: Claude Code kanalı" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Git: Claude Code kanalı" })).toBeNull();
     k2.unmount();
     const k3 = kart(m, null, "viewer");
     expect(screen.getByRole("link", { name: "Git: Kontrol Kulesi" })).toBeInTheDocument();

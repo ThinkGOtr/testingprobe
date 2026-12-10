@@ -40,12 +40,12 @@ describe("oturum ve yönlendirme", () => {
     expect(screen.getByText("ÖRNEK VERİ")).toBeInTheDocument();
   });
 
-  it("menü role duyarlı: Claude Code kanalı claude_code.read rollerine görünür (PO görmez; Geliştirici görür)", async () => {
+  it("menü: Claude Code kanalı ekranı kaldırıldı; hiçbir rolde menüde yok", async () => {
     await oturumAc("gelistirici");
     const ilk = uygulama("/");
     expect(await screen.findByRole("heading", { name: "Koşular", level: 1 })).toBeInTheDocument();
     let menu = screen.getByRole("navigation", { name: "Ana menü" });
-    expect(within(menu).getByText("Claude Code kanalı")).toBeInTheDocument();
+    expect(within(menu).queryByText("Claude Code kanalı")).toBeNull();
     expect(within(menu).getByText("Kontrol Kulesi")).toBeInTheDocument();
     ilk.unmount();
     await oturumAc("muhendis");
@@ -53,34 +53,13 @@ describe("oturum ve yönlendirme", () => {
     // TP UX IA-01: Otomasyon Mühendisinin açılışı İşlerim (rolün kuyruğu).
     expect(await screen.findByRole("heading", { name: "İşlerim", level: 1 })).toBeInTheDocument();
     menu = screen.getByRole("navigation", { name: "Ana menü" });
-    expect(within(menu).getByText("Claude Code kanalı")).toBeInTheDocument();
+    expect(within(menu).queryByText("Claude Code kanalı")).toBeNull();
   });
 
-  it("yetkisiz rolde Claude Code ekranı erişim mesajı verir", async () => {
-    await oturumAc("po");
+  it("eski /claude-code yer imi bilinmeyen rota olarak 'Sayfa bulunamadı' açar", async () => {
+    await oturumAc("testci");
     uygulama("/claude-code");
-    expect(await screen.findByText("Bu ekran için yetkiniz yok.")).toBeInTheDocument();
-    expect(screen.getByText("Gereken rol: Sistem Yöneticisi / Analist / Test Uzmanı / Otomasyon Mühendisi / Geliştirici")).toBeInTheDocument();
-  });
-
-  it("Geliştirici kendi token'ını üretir; publish kapsamı Test Uzmanına ait (case.publish)", async () => {
-    await oturumAc("gelistirici");
-    const u = userEvent.setup();
-    uygulama("/claude-code");
-    const d = await screen.findByRole("button", { name: "8 saatlik token oluştur" });
-    expect(d).toBeEnabled();
-    const yayin = screen.getByRole("radio", { name: /publish_test_cases/ });
-    expect(yayin).toBeDisabled();
-    expect(yayin.closest("label")).toHaveAttribute("title", "Bu işlem için gereken rol: Test Uzmanı");
-    await u.click(d);
-    expect(await screen.findByLabelText("Ortam değişkeni komutu")).toBeInTheDocument();
-  });
-
-  it("Analist Claude Code ekranını görür; token oluşturma Test Uzmanı ve Geliştiriciye ait (token.issue)", async () => {
-    await oturumAc("analist");
-    uygulama("/claude-code");
-    expect(await screen.findByText("Bu adım Test Uzmanı / Geliştirici rolünde: Fatih Arslan bekleniyor")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "8 saatlik token oluştur" })).toBeNull();
+    expect(await screen.findByRole("heading", { level: 1, name: "Sayfa bulunamadı" })).toBeInTheDocument();
   });
 
   it("çıkış oturumu kapatır", async () => {
@@ -394,17 +373,6 @@ describe("ekranlar", () => {
     expect(await screen.findByText(/Yalnız sizin olaylarınız gösterilir/)).toBeInTheDocument();
     expect(screen.queryByText("✓ Zincir doğrulandı")).toBeNull();
     expect(screen.queryByRole("button", { name: "Zinciri yeniden doğrula" })).toBeNull();
-  });
-
-  it("Claude Code kanalı: token ve .mcp.json", async () => {
-    await oturumAc("testci");
-    const u = userEvent.setup();
-    uygulama("/claude-code");
-    await u.click(await screen.findByRole("button", { name: "8 saatlik token oluştur" }));
-    const blok = await screen.findByLabelText(".mcp.json içeriği");
-    const json = JSON.parse(blok.textContent ?? "{}");
-    expect(json.mcpServers["testing-probe"].url).toBe("http://127.0.0.1:8000/mcp");
-    expect(json.mcpServers["testing-probe"].headers.Authorization).toMatch(/^Bearer tpk_mock_[0-9a-f]{48}$/);
   });
 
   it("koşu detayı test sonuçlarını ve triage bağlantısını gösterir", async () => {

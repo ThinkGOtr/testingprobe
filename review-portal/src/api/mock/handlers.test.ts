@@ -49,7 +49,6 @@ describe("mock arka uç: oturum ve roller", () => {
     await expect(api.jiradanCek()).rejects.toMatchObject({ status: 403 });
     await expect(api.caseUret("req-tpd-1")).rejects.toMatchObject({ status: 403, kod: "yetki_yok" });
     await expect(api.bugKarari("bug-1", { ...bugH("bug-1"), karar: "new" })).rejects.toMatchObject({ status: 403 });
-    await expect(api.tokenOlustur("submit")).rejects.toMatchObject({ status: 403 });
   });
 
   it("/auth/me izinleri rolün katalogdaki izinleridir (core rol_izinleri)", async () => {
@@ -567,17 +566,6 @@ describe("mock arka uç: Demo-A ölçüm, yeniden açma, token, olaylar", () => 
     expect(p.jira_browse_url).toBe("http://127.0.0.1:8090");
     const s = await api.yayinla(["case-1-7"]);
     expect(s.sonuclar[0]).toMatchObject({ durum: "created", url: `http://127.0.0.1:8090/browse/${s.sonuclar[0].external_key}` });
-  });
-
-  it("token listesi ham token içermez; iptal edilen token listede iptal görünür", async () => {
-    await girisYap("testci");
-    const t = await api.tokenOlustur("publish");
-    const liste = await api.tokenlar();
-    expect(liste).toHaveLength(1);
-    expect(JSON.stringify(liste)).not.toContain(t.token);
-    await api.tokenIptal(liste[0].id);
-    expect((await api.tokenlar())[0].iptal).toBe(true);
-    await expect(api.tokenIptal("yok")).rejects.toMatchObject({ status: 404 });
   });
 
   it("PO onayı po.approved, inceleme finding.verified olayı yayımlar", async () => {

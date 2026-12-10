@@ -146,6 +146,11 @@ def _metinler(*parcalar: Any) -> Iterator[str]:
 # anahtarı istem metnine bağlı); asistan bağlamı dışında.
 ASISTAN_DISI = frozenset({"/rol-sec", "/islerim", "/hatalar", "/ayarlar"})
 
+# Portaldan kaldırılan ama `rotalar.json`'da kalan ekranlar: /claude-code (2026-12-10, ekran kaldırıldı).
+# rotalar.json asistan değerlendirme hash'ine girer (gateway/evaluation.py); değişirse kapı kapanır, bu
+# yüzden bu şeritte değiştirilmedi. Portal bu rotaya bağlantı çizmez (lib/rotalar.ts uygulamaRotasiMi).
+PORTALDAN_KALDIRILAN = frozenset({"/claude-code"})
+
 
 def _app_rotalari() -> set[str]:
     """App.tsx `<Route path=…>` / `<Route index …>` (Kabuk altı "/" + giriş)."""
@@ -159,7 +164,7 @@ def _app_rotalari() -> set[str]:
         if path == "*":
             continue
         out.add(path if path.startswith("/") else "/" + path)
-    return out - ASISTAN_DISI
+    return (out - ASISTAN_DISI) | PORTALDAN_KALDIRILAN
 
 
 def _kalip_regex(kalip: str) -> str:
@@ -180,7 +185,8 @@ def test_rotalar_json_lib_rotalar_ts_ile_birebir() -> None:
     src = (REPO / "review-portal" / "src" / "lib" / "rotalar.ts").read_text(encoding="utf-8")
     desenler = re.search(r"ROTA_DESENLERI[^=]*=\s*\[(.*?)\];", src, re.DOTALL)
     if desenler:  # react-router desenleri (`:id`), kalıplar bunlardan türetilir
-        assert set(re.findall(r'"([^"]+)"', desenler.group(1))) - ASISTAN_DISI == set(_rotalar())
+        ts_desenleri = set(re.findall(r'"([^"]+)"', desenler.group(1))) - ASISTAN_DISI
+        assert ts_desenleri | PORTALDAN_KALDIRILAN == set(_rotalar())
         return
     blok = re.search(r"ROTA_KALIPLARI[^=]*=\s*\[(.*?)\];", src, re.DOTALL)
     assert blok, "lib/rotalar.ts ROTA_DESENLERI/ROTA_KALIPLARI bulunamadı"

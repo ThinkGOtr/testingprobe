@@ -3650,17 +3650,6 @@ body:has(.asistan-panel:not(.asistan-panel-modal)) .bildirimler {
   color: var(--text-2);
 }
 
-/* Claude Code kanalı: numaralı kurulum adımları */
-.adim-liste {
-  margin: 0;
-  padding-left: 1.25rem;
-  display: grid;
-  gap: 0.75rem;
-}
-.adim-liste .kod-blok {
-  margin: 0.25rem 0;
-}
-
 /* Düğme içindeki ikincil bilgi (ör. kontrol turu) */
 .dugme-ek {
   font-weight: 400;
@@ -7112,8 +7101,8 @@ code {
   margin: 0 0 12px;
 }
 
-/* ===== Şerit pano (UX: Kontrol Kulesi IA-19/ET-08, Kod üretimi IA-13/DZ-06, Yol haritası, Otomasyon,
-   Claude Code) — yalnız ölçek değişkenleri ve mevcut renk belirteçleri ===== */
+/* ===== Şerit pano (UX: Kontrol Kulesi IA-19/ET-08, Kod üretimi IA-13/DZ-06, Yol haritası, Otomasyon)
+   — yalnız ölçek değişkenleri ve mevcut renk belirteçleri ===== */
 
 /* Kule KPI şeridi: en çok 6 karar göstergesi (ölçülmeyenler kutu değil, tek satır). Öğe sayısı veriye göre
    1–6 değişir; sütunlar eşit ve sarar (≥11rem), öğeler subgrid (etiket · değer · çubuk/alt · hedef aynı

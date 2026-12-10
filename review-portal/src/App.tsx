@@ -9,7 +9,6 @@ import { AsistanPaneli } from "./components/asistan/AsistanPaneli";
 import { BosDurum, Kart, SayfaBasligi, Yukleniyor } from "./components/ui";
 import { BugTaslakDetay, BugTaslaklari } from "./pages/BugTaslaklari";
 import { CaseReview } from "./pages/CaseReview";
-import { ClaudeCode } from "./pages/ClaudeCode";
 import { AjanUrunleri } from "./pages/AjanUrunleri";
 import { Denetim } from "./pages/Denetim";
 import { DemoKontrolleri } from "./pages/DemoKontrolleri";
@@ -130,7 +129,6 @@ export function Rotalar() {
         <Route path="otomasyon" element={<Korumali yol="/otomasyon"><Otomasyon /></Korumali>} />
         {/* AP-ÜRÜNLEŞTİRME G7: yalnız tp.* düzenlenir; ortak ayarlar salt okunur ("AI Probe'da düzenle →"). */}
         <Route path="ayarlar" element={<Korumali yol="/ayarlar"><Ayarlar /></Korumali>} />
-        <Route path="claude-code" element={<Korumali yol="/claude-code"><ClaudeCode /></Korumali>} />
         <Route path="demo" element={<Korumali yol="/demo"><DemoKontrolleri /></Korumali>} />
         <Route path="*" element={<Bulunamadi />} />
       </Route>

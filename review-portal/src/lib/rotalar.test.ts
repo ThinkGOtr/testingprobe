@@ -49,7 +49,9 @@ describe("ROTA_DESENLERI", () => {
     // /islerim ve /hatalar (TP UX IA-01/IA-16): rules/assistant/rotalar.json güncellenene kadar dışarıda
     // (rules/assistant bu şeritte değiştirilmedi; core test_rules_asistan.ASISTAN_DISI ile aynı).
     // /ayarlar (AP-ÜRÜNLEŞTİRME G7): asistan istemi değişmedi (REPLAY), core ASISTAN_DISI ile aynı.
-    const disarida = ["/giris", "/rol-sec", "/islerim", "/hatalar", "/ayarlar"].map((d) => desenKalibi(d).source);
+    // /claude-code (2026-12-10): ekran portaldan kaldırıldı; rotalar.json asistan değerlendirme hash'ine
+    // girdiği için (kapı kapanmasın) bu şeritte değiştirilmedi. Portal bağlantı çizmez (uygulamaRotasiMi).
+    const disarida = ["/giris", "/rol-sec", "/islerim", "/hatalar", "/ayarlar", "/claude-code"].map((d) => desenKalibi(d).source);
     const json = yolDizgeleri(JSON.parse(readFileSync(ROTALAR_JSON, "utf8")) as unknown);
     const portal = new Set(ROTA_DESENLERI.map(kaynak).filter((s) => !disarida.includes(s)));
     const core = new Set(json.map(kaynak).filter((s) => !disarida.includes(s)));

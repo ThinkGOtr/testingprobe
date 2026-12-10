@@ -221,10 +221,6 @@ export const ROTA_IZINLERI: Record<string, readonly Izin[]> = {
   // Engineer) ister ve diğer rollerde pasiftir. core asistan rota/izin eşlemesi aynıdır.
   "/demo": ["demo.read"],
   "/denetim": ["audit.read_all", "audit.read_own"],
-  // `token.read` (kendi token'larını listele/iptal et) API düzeyinde tüm rollerdedir; ekran ise token
-  // üretme kanalını anlatır ve ANALIZ 012 §4.2'de `claude_code.read` ile sınırlıdır (PO, Denetçi,
-  // Görüntüleyici token üretemez; Geliştirici 2026-11-14'ten beri görür ve kendi token'ını üretir).
-  "/claude-code": ["claude_code.read"],
   "/test-verisi": ["case.read"],
   "/otomasyon": ["requirement.read"],
   // AP-ÜRÜNLEŞTİRME G7: ayarları yazabilen roller ve Denetçi görür (core okuma ucu `dashboard.read`);

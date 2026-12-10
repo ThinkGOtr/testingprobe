@@ -80,7 +80,6 @@ const ROTALAR: { yol: string; ad: string; baslik: RegExp; rol?: string }[] = [
   { yol: "/bug-taslaklari/bug-1", ad: "14-bug-taslak-detay", baslik: /7 adet Portakal Gazozu/ },
   { yol: "/kontrol-kulesi", ad: "15-kontrol-kulesi", baslik: /^Kontrol Kulesi$/ },
   { yol: "/denetim", ad: "16-denetim", baslik: /^Denetim kaydı$/ },
-  { yol: "/claude-code", ad: "17-claude-code", baslik: /^Claude Code kanalı$/, rol: "testci" },
   { yol: "/hatalar/fail-4", ad: "40-triage-c3-defect", baslik: /^TPD-1 C3 · / },
   { yol: "/hatalar/fail-3", ad: "41-triage-ortam", baslik: /^TPD-1 C1 · / },
   { yol: "/bug-taslaklari/bug-4", ad: "42-bug-c3-taslak", baslik: /6 adet Portakal Gazozu/ },
@@ -199,7 +198,7 @@ test("Demo-A: Test Uzmanı taslağa alır ve kabul eder, Analist onaylar; yayın
   await expect(page.getByRole("button", { name: "Onaya hazır (0)" })).toBeVisible();
   await page.screenshot({ path: `${EKRAN_DIZINI}/26b-case-analist-onayi.png`, fullPage: true });
 
-  // Yayın ve Claude Code token'ı Test Uzmanında.
+  // Yayın Test Uzmanında.
   await page.getByRole("button", { name: "Çıkış" }).click();
   await expect(page.getByRole("heading", { name: "Oturum aç" })).toBeVisible(); // çıkış bitmeden yeni giriş eski oturumda kalıyordu
   await girisYap(page, "testci");
@@ -211,12 +210,6 @@ test("Demo-A: Test Uzmanı taslağa alır ve kabul eder, Analist onaylar; yayın
   await expect(page.getByTestId("yayin-ozeti")).toContainText("oluşturuldu");
   await expect(page.getByTestId("yayin-ozeti").locator("..").getByRole("link").first()).toHaveAttribute("href", /^http:\/\/127\.0\.0\.1:8090\/browse\/TPD-\d+$/);
   await page.screenshot({ path: `${EKRAN_DIZINI}/27-yayin-sonucu.png`, fullPage: true });
-
-  await page.goto("/claude-code");
-  await page.getByRole("button", { name: "8 saatlik token oluştur" }).click();
-  await expect(page.getByLabel(".mcp.json (ortam değişkeniyle)")).toContainText("${TP_MCP_TOKEN}");
-  await expect(page.getByRole("region", { name: "Token listesi" }).getByText("Etkin")).toBeVisible();
-  await page.screenshot({ path: `${EKRAN_DIZINI}/28-claude-code-token.png`, fullPage: true });
 });
 
 test("case kararları durum makinesine uyar: reddedilen kabul edilemez, onaylı reddedilemez", async ({ page }) => {
@@ -746,7 +739,6 @@ const AXE_SAYFALARI: { yol: string; ad: string; hazir: (p: Page) => Promise<void
   { yol: "/kontrol-kulesi", ad: "15-kontrol-kulesi", hazir: (p) => expect(p.getByText("Karne (story ve uygulama alanı)").first()).toBeVisible() },
   // 012 rol/yetki: zincir doğrulaması yalnız Sistem Yöneticisi ve Denetçide; bu turun rolü kendi olaylarını görür.
   { yol: "/denetim", ad: "16-denetim", hazir: (p) => expect(p.getByRole("region", { name: /^Olaylar(ınız)? \(\d+\)$/ })).toBeVisible() },
-  { yol: "/claude-code", ad: "17-claude-code", hazir: (p) => expect(p.getByText("Token oluştur").first()).toBeVisible() },
   { yol: "/yol-haritasi", ad: "52-yol-haritasi", hazir: (p) => expect(p.getByText("Test bakımı yolu").first()).toBeVisible() },
   // 012 Ş7: "Örnekle dene" açık (form alanları da denetlensin).
   {
@@ -794,7 +786,6 @@ const F0_INCOMPLETE: Record<string, [number, number, number, number, number]> = 
   "/kontrol-kulesi": [6, 6, 6, 6, 6],
   "/gereksinimler/req-ft-1": [2, 13, 2, 13, 2],
   "/gereksinimler/req-tpd-1/yayin": [0, 0, 0, 0, 0],
-  "/claude-code": [0, 0, 0, 0, 0],
   "/hatalar/fail-2": [11, 11, 11, 11, 11],
   // DS-1 FAZ 2: triage sekmelere bölündü; her sekme eski tek sayfanın alt kümesi → eski tavan korunur.
   "/hatalar/fail-2?sekme=kanit": [11, 11, 11, 11, 11],

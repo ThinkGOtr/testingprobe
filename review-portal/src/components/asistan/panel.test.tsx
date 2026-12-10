@@ -13,12 +13,10 @@ import { ApiError, yapilandir } from "../../api/http";
 import { asistanMockAyarla, asistanMockBaslat, asistanMockBekleyenler, asistanMockIsle } from "../../api/mock/asistan";
 import { OturumProvider } from "../../auth";
 import { hataKaydet, sonHatayiSifirla } from "../../lib/sonHata";
-import { ClaudeCode } from "../../pages/ClaudeCode";
 import { oturumAc } from "../../test/yardimci";
 import { BildirimProvider } from "../Bildirim";
 import { AsistanaSorDugmesi, HataKutusu } from "../ui";
 import { AsistanPaneli } from "./AsistanPaneli";
-import { elemanTanimi } from "./buNe";
 import { acSekme, asistanKontrolSifirla, useAsistanKontrol } from "./kontrol";
 import { sohbetAyar } from "./SohbetSekmesi";
 
@@ -720,41 +718,6 @@ describe('"? Bu ne?"', () => {
     fireEvent.keyDown(within(p).getByLabelText("Sorunuz"), { key: "Escape" });
     expect(screen.queryByTestId("asistan-paneli")).toBeNull();
     delete (document as { elementsFromPoint?: unknown }).elementsFromPoint;
-  });
-
-  it("data-asistan-gizli kuralı: ClaudeCode token'ı yalnız pre/code/gizli alanlarda; kart tanımı token taşımaz", async () => {
-    await oturumAc("testci");
-    const u = userEvent.setup();
-    const token = "tpk" + "_" + "mock_" + "0123456789abcdef0123456789abcdef01234567";
-    vi.spyOn(api, "tokenOlustur").mockResolvedValue({ id: "tok-1", token, kapsam: "submit", son_kullanma: new Date(Date.now() + 3600_000).toISOString(), mcp_url: "http://127.0.0.1:8000/mcp" });
-    const { container } = render(
-      <MemoryRouter>
-        <OturumProvider>
-          <BildirimProvider>
-            <ClaudeCode />
-          </BildirimProvider>
-        </OturumProvider>
-      </MemoryRouter>,
-    );
-    await u.click(await screen.findByRole("button", { name: "8 saatlik token oluştur" }));
-    await screen.findAllByText((_, el) => !!el && el.tagName === "CODE" && (el.textContent ?? "").includes(token));
-    const yuruyucu = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
-    let bulunan = 0;
-    for (let n = yuruyucu.nextNode(); n; n = yuruyucu.nextNode()) {
-      if ((n.textContent ?? "").includes(token)) {
-        bulunan += 1;
-        expect(n.parentElement!.closest("[data-asistan-gizli], pre, code"), n.textContent ?? "").not.toBeNull();
-      }
-    }
-    for (const el of container.querySelectorAll("*")) {
-      for (const a of Array.from(el.attributes)) {
-        if (a.value.includes(token)) expect(el.closest("[data-asistan-gizli], pre, code"), a.name).not.toBeNull();
-      }
-    }
-    expect(bulunan).toBeGreaterThan(0);
-    for (const kart of container.querySelectorAll(".kart")) {
-      expect(JSON.stringify(elemanTanimi(kart))).not.toContain(token);
-    }
   });
 });
 

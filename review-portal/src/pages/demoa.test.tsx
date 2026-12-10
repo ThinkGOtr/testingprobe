@@ -6,7 +6,6 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Rotalar } from "../App";
 import { api } from "../api/client";
-import { ApiError } from "../api/http";
 import { mockVerisi } from "../api/mock/handlers";
 import { mockOlayYayinla } from "../api/mock/olaylar";
 import type { SonYayin } from "../api/types";
@@ -269,40 +268,5 @@ describe("yayın", () => {
     uygulama("/gereksinimler/req-tpd-1/yayin");
     expect(await screen.findByTestId("yayin-ozeti")).toHaveTextContent("1 oluşturuldu");
     expect(screen.queryByText(/Yayın işi sürüyor/)).toBeNull();
-  });
-});
-
-describe("Claude Code kanalı", () => {
-  it(".mcp.json token'ı ortam değişkeninden okur; token listesi ve iptal", async () => {
-    await oturumAc("testci");
-    const u = userEvent.setup();
-    uygulama("/claude-code");
-    expect(await screen.findByText("Henüz token yok.")).toBeInTheDocument();
-    await u.click(screen.getByRole("button", { name: "8 saatlik token oluştur" }));
-    const blok = await screen.findByLabelText(".mcp.json (ortam değişkeniyle)");
-    const json = JSON.parse(blok.textContent ?? "{}");
-    expect(json.mcpServers["testing-probe"]).toEqual({
-      type: "http",
-      url: "http://127.0.0.1:8000/mcp",
-      headers: { Authorization: "Bearer ${TP_MCP_TOKEN}" },
-    });
-    expect(screen.getByLabelText("Ortam değişkeni komutu")).toHaveTextContent(/^export TP_MCP_TOKEN=tpk_mock_[0-9a-f]{48}$/);
-    expect(screen.getByLabelText("claude mcp add komutu")).toHaveTextContent(
-      'claude mcp add --transport http --scope project testing-probe http://127.0.0.1:8000/mcp --header "Authorization: Bearer ${TP_MCP_TOKEN}"',
-    );
-    const tablo = await screen.findByRole("region", { name: "Token listesi" });
-    expect(within(tablo).getByText("Etkin")).toBeInTheDocument();
-    await u.click(within(tablo).getByRole("button", { name: "submit token'ını iptal et" }));
-    expect(await within(tablo).findByText("İptal")).toBeInTheDocument();
-  });
-
-  it("core 501 (MCP ucu bağlı değil): token ve .mcp.json gösterilmez, nedeni yazılır", async () => {
-    await oturumAc("testci");
-    vi.spyOn(api, "tokenOlustur").mockRejectedValue(new ApiError(501, "IDE (MCP) kanalı henüz etkin değil; token üretilemez"));
-    const u = userEvent.setup();
-    uygulama("/claude-code");
-    await u.click(await screen.findByRole("button", { name: "8 saatlik token oluştur" }));
-    expect(await screen.findByText("IDE (MCP) kanalı henüz etkin değil")).toBeInTheDocument();
-    expect(screen.queryByLabelText(/\.mcp\.json/)).toBeNull();
   });
 });

@@ -47,7 +47,6 @@ export const EKRAN_ADLARI: Record<string, string> = {
   "/yol-haritasi": "Demo yol haritası",
   "/denetim": "Denetim kaydı",
   "/ajan-urunleri": "Ajan ürünleri",
-  "/claude-code": "Claude Code kanalı",
   "/demo": "Demo kontrolleri",
   "/test-verisi": "Test verisi",
   "/otomasyon": "Otomasyon",

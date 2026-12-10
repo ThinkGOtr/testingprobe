@@ -64,7 +64,6 @@ const NAV: { grup: string; ogeler: NavOgesi[] }[] = [
       { yol: "/demo", ad: "Demo kontrolleri", ikon: "demo", uc: ["POST", "/demo/break-locator"] },
       { yol: "/ajan-urunleri", ad: "Ajan ürünleri", ikon: "asistan", uc: ["GET", "/agent-probe/products"], ozellik: "ai_agent" },
       { yol: "/denetim", ad: "Denetim kaydı", ikon: "denetim", uc: ["GET", "/audit"] },
-      { yol: "/claude-code", ad: "Claude Code kanalı", ikon: "terminal", uc: ["GET", "/tokens"] },
     ],
   },
 ];
