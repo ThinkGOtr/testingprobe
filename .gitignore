@@ -36,3 +36,7 @@ review-portal/e2e/ekranlar/
 docs/CANLI-DEMO-SENARYOSU.md
 docs/CANLI-DEMO-SENARYOSU-v2.md
 docs/CANLI-DEMO-SAHNE-KARTLARI-v2.md
+
+# .NET derleme çıktıları (dotnet restore/build)
+toolchain/e2e-csharp-deps/*/obj/
+toolchain/e2e-csharp-deps/*/bin/
