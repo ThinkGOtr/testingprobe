@@ -58,7 +58,18 @@ def _onbellek() -> Iterator[None]:
         ("ab?+", "sahiplenici"),
         ("a{2}+b", "sahiplenici"),
         ("(ab", "derlenemez"),
-        ("BY-.*", "genis"),
+        ("BY-.*", "olumsuz_sinif_tekrari"),
+        # Review tur 1 (ENGELLEYİCİ): eski metin kuralları bunları kabul ediyordu (üstel).
+        ("(?:[0-9]|[0-9]){1,60}-", "ic_ice_niceleyici"),
+        ("(?:a|a){1,60}b", "ic_ice_niceleyici"),
+        ("(a{1,2}){1,30}b", "ic_ice_niceleyici"),
+        ("(?:a{0,2}){2,30}b", "ic_ice_niceleyici"),
+        ("[^a]{1,64}", "olumsuz_sinif_tekrari"),
+        (".{3}x", "olumsuz_sinif_tekrari"),
+        (r"\D{3}x", "olumsuz_sinif_tekrari"),
+        ("BK\x00[0-9]{4}", "kontrol_karakteri"),
+        ("[0-9]{6}", "siradan_metin"),  # "derleme 20261212"
+        ("[A-Z]{3,5}_[A-Z0-9]{1,5}", "siradan_metin"),  # yer tutucuları eşler
         ("BY-[0-9]+", "genis"),
         ("[A-Z]{65}", "genis"),
         ("a?", "fazla_genel"),
@@ -72,9 +83,50 @@ def test_desen_reddi(desen: str, neden: str) -> None:
     assert pd.desen_reddi(desen) == neden
 
 
-@pytest.mark.parametrize("desen", [BAYI, r"\bTR-[A-Z]{2}[0-9]{4}\b", "(?:BY|BZ)-[0-9]{5}"])
+@pytest.mark.parametrize(
+    "desen", [BAYI, r"\bTR-[A-Z]{2}[0-9]{4}\b", "SP-[0-9]{6}", "(?:BY|BK)-[0-9]{5}"]
+)
 def test_desen_kabul(desen: str) -> None:
     assert pd.desen_reddi(desen) is None
+
+
+def test_yer_tutucu_ornegi_tur_ile() -> None:
+    # Desen kendi türünün yer tutucusunu (`<<PII_KOD_1>>`) eşlerse ret: maske kendini bozardı.
+    assert pd.desen_reddi("KOD_1>", "KOD") == "siradan_metin"
+    assert pd.desen_reddi("KOD_1>") is None
+
+
+def test_redos_reddedilir_ve_kabul_edilenler_hizli() -> None:
+    import time
+
+    redos = "(?:[0-9]|[0-9]){1,60}-"
+    assert pd.desen_reddi(redos) is not None
+    ek = hazirla._ek_taniyicilar(
+        [
+            {"kind": "KOTU", "pattern": redos},
+            {"kind": "BAYI_KODU", "pattern": BAYI},
+            {"kind": "SIPARIS", "pattern": "SP-[0-9]{6}"},
+            {"kind": "BK", "pattern": "(?:BY|BK)-[0-9]{5}"},
+        ]
+    )
+    assert [r.kind for r in ek] == ["BAYI_KODU", "SIPARIS", "BK"]
+    o = hazirla._ApOturumu(enabled=True)
+    o.ek = ek
+    t = time.perf_counter()
+    o.mask_text("Siparis no " + "7" * 10_240 + " BY-12345")
+    assert time.perf_counter() - t < 0.5
+
+
+def test_ek_desen_yer_tutucunun_icine_uygulanmaz() -> None:
+    import re
+
+    from tp_core.gateway.masking import Recognizer
+
+    o = hazirla._ApOturumu(enabled=True)
+    o.ek = (Recognizer("KOD", re.compile(r"[A-Z]{3,5}_[A-Z0-9]+")),)  # doğrulayıcı atlatıldı
+    maskeli, bulunan = o.mask_text("mail a@b.com ve <<PII_TCKN_1>> ile ABC_12")
+    assert maskeli == "mail <<PII_EMAIL_1>> ve <<PII_TCKN_1>> ile <<PII_KOD_1>>"
+    assert [b["type"] for b in bulunan] == ["EMAIL", "KOD"]
 
 
 @pytest.mark.parametrize("tur", ["IBAN", "TCKN", "EMAIL", "PHONE"])
@@ -197,6 +249,37 @@ def test_ek_desenler_yuklerken_yeniden_dogrular(engine: Engine) -> None:
     kinds = [r.kind for r in ek_desenler(A)]
     assert "KOTU" not in kinds and kinds[0] == "BAYI_KODU"
     assert len(kinds) == hazirla.EK_DESEN_TAVANI
+
+
+def test_ek_desenler_surum_sirasi(engine: Engine) -> None:
+    """Sayısal sürüm azalan (p-10 > p-9); aynı sürümde sonraki feed olayı kazanır."""
+    _yaz(engine, A, "s1", [{"kind": "ONUNCU", "pattern": r"\bON-[0-9]{3}\b"}], pv="p-10")
+    _yaz(engine, A, "s2", [{"kind": "DOKUZ", "pattern": r"\bDK-[0-9]{3}\b"}], pv="p-9")
+    assert [r.kind for r in ek_desenler(A)] == ["ONUNCU"]
+    _yaz(engine, A, "s3", [{"kind": "YENI", "pattern": r"\bYN-[0-9]{3}\b"}], pv="p-10")
+    hazirla.ek_desen_onbellegini_temizle(A)
+    assert [r.kind for r in ek_desenler(A)] == ["YENI"]
+
+
+def test_ek_desenler_okuma_hatasi_kisa_sure_onbelleklenir(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _yaz(engine, A, "s1", [{"kind": "BAYI_KODU", "pattern": BAYI}])
+    cagri = {"n": 0}
+
+    def _patla(conn: Any, pid: str) -> list[Any]:
+        cagri["n"] += 1
+        raise RuntimeError("okuma hatası")
+
+    monkeypatch.setattr(depo, "son_pii_desen", _patla)
+    saat = {"t": 1000.0}
+    monkeypatch.setattr(hazirla.time, "monotonic", lambda: saat["t"])
+    assert ek_desenler(A) == () and ek_desenler(A) == ()
+    assert cagri["n"] == 1  # 5 sn negatif önbellek
+    saat["t"] += hazirla.EK_DESEN_HATA_TTL_S + 0.1
+    monkeypatch.undo()
+    monkeypatch.setattr(hazirla.time, "monotonic", lambda: saat["t"])
+    assert [r.kind for r in ek_desenler(A)] == ["BAYI_KODU"]
 
 
 def test_ek_desenler_veritabani_okunamazsa_bos(

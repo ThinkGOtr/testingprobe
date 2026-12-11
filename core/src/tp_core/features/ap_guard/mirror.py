@@ -52,6 +52,7 @@ from typing import Any, Final, Literal
 
 from pydantic import ValidationError
 from sqlalchemy import Connection, Engine, text
+from sqlalchemy.exc import DBAPIError
 
 from tp_core.audit.chain import append_audit
 from tp_core.integrations.agent_probe.ap_kurulum import ApKurulum, kurulum
@@ -707,15 +708,30 @@ def _pii_desen_yayini(conn: Connection, pid: str, olay: wire.FeedEvent) -> None:
         )
         return
     desenler, reddedilen = pii_desen.suz(yayin.pii_patterns)
-    yeni = depo.pii_desen_yaz(
-        conn,
-        pid,
-        policy_version=yayin.policy_version,
-        desenler=desenler,
-        reddedilen=reddedilen,
-        ozet=yayin.pii_patterns_digest,
-        feed_seq=olay.seq,
-    )
+    try:
+        # Savepoint: yazım hatası (ör. sütun sınırı) yalnız bu olayı geri alır; sayfanın diğer
+        # olayları ve imleç yazılır, feed kilitlenmez.
+        with conn.begin_nested():
+            yeni = depo.pii_desen_yaz(
+                conn,
+                pid,
+                policy_version=yayin.policy_version,
+                desenler=desenler,
+                reddedilen=reddedilen,
+                ozet=yayin.pii_patterns_digest,
+                feed_seq=olay.seq,
+            )
+    except DBAPIError as exc:
+        log.warning("AP ek PII desen sürümü yazılamadı (%s): %s", olay.seq, type(exc).__name__)
+        append_audit(
+            conn,
+            AKTOR,
+            "agent_probe.pii_desen_reddi",
+            None,
+            {"seq": olay.seq, "policy_version": yayin.policy_version, "neden": "yazim"},
+            project_id=pid,
+        )
+        return
     ek_desen_onbellegini_temizle(pid)
     if yeni:
         append_audit(

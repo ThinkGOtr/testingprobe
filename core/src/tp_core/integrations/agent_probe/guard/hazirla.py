@@ -61,6 +61,9 @@ class Hazirlanmis:
     pid: str
 
 
+_YER_TUTUCU: Final = re.compile(r"(<<PII_[A-Z][A-Z0-9_]*_[0-9]+>>)")
+
+
 class _ApOturumu(MaskingSession):
     """AP yükü için her zaman açık oturum (güvenlik Ö-11).
 
@@ -75,7 +78,8 @@ class _ApOturumu(MaskingSession):
         if not text:
             return text, []
         found: list[dict[str, str]] = []
-        for rec in (*_genis_taniyicilar(), *self.ek):
+        sirali = [(r, False) for r in _genis_taniyicilar()] + [(r, True) for r in self.ek]
+        for rec, ek in sirali:
 
             def repl(m: re.Match[str], rec: Recognizer = rec) -> str:
                 value = m.group(0)
@@ -85,7 +89,15 @@ class _ApOturumu(MaskingSession):
                 found.append({"type": rec.kind, "placeholder": placeholder})
                 return placeholder
 
-            text = rec.pattern.sub(repl, text)
+            if ek:
+                # AP'nin ek deseni hazır/yeni `<<PII_…>>` yer tutucularının İÇİNE uygulanmaz
+                # (yer tutucu bozulmasın, çift sayım olmasın): yalnız aradaki metin taranır.
+                parcalar = _YER_TUTUCU.split(text)
+                text = "".join(
+                    p if i % 2 else rec.pattern.sub(repl, p) for i, p in enumerate(parcalar)
+                )
+            else:
+                text = rec.pattern.sub(repl, text)
         return text, found
 
 
@@ -100,9 +112,12 @@ def _genis_taniyicilar() -> tuple[Recognizer, ...]:
 
 EK_DESEN_TAVANI: Final = 16
 EK_DESEN_TTL_S: Final = 30.0
+EK_DESEN_HATA_TTL_S: Final = 5.0  # okuma hatasında boş küme bu kadar önbelleklenir (DB'yi dövmez)
 _EK_KILIT = threading.Lock()
-# (veritabanı adresi, pid) → (yükleme anı, tanıyıcılar). Adres anahtarı, aynı süreçte başka
-# veritabanına geçen motorun (test) eski projenin kümesini görmesini önler.
+# (veritabanı adresi, pid) → (son geçerlilik anı, tanıyıcılar). Adres anahtarı, aynı süreçte
+# başka veritabanına geçen motorun (test) eski projenin kümesini görmesini önler. Önbellek süreç
+# içidir: feed'i işleyen süreç kendi önbelleğini hemen temizler; çok süreçli kurulumda (api +
+# worker) diğer süreçler yeni sürümü en çok `EK_DESEN_TTL_S` (≤30 sn) gecikmeyle görür.
 _EK_ONBELLEK: dict[tuple[str, str], tuple[float, tuple[Recognizer, ...]]] = {}
 _EK_UYARI: dict[str, float] = {}
 # Geçersiz kılma sayacı: okuma sürerken temizlenen kümenin eski hâli önbelleğe yazılmaz.
@@ -142,8 +157,9 @@ def ek_desenler(pid: str | None = None) -> tuple[Recognizer, ...]:
     """AP'nin bu proje için onayladığı ek PII desenleri (§5.4-2; `pii_patterns@policy_version`).
 
     Kaynak `guard_pii_desen`'deki projenin en son satırıdır (feed `policy.published`, 0060).
-    Sonuç süreç içinde `EK_DESEN_TTL_S` saniye önbelleklenir. Veritabanı okunamazsa boş döner ve
-    uyarı loglanır (çağrı düşmez; hata önbelleklenmez). `pid` yoksa boş."""
+    Sonuç süreç içinde `EK_DESEN_TTL_S` saniye önbelleklenir (diğer süreçlerde ≤30 sn gecikme).
+    Veritabanı okunamazsa boş döner, uyarı loglanır (çağrı düşmez) ve boş küme
+    `EK_DESEN_HATA_TTL_S` saniye önbelleklenir. `pid` yoksa boş."""
     if not pid:
         return ()
     from tp_core.db import get_engine
@@ -158,7 +174,7 @@ def ek_desenler(pid: str | None = None) -> tuple[Recognizer, ...]:
     simdi = time.monotonic()
     with _EK_KILIT:
         kayit = _EK_ONBELLEK.get(anahtar)
-        if kayit is not None and simdi - kayit[0] < EK_DESEN_TTL_S:
+        if kayit is not None and simdi < kayit[0]:
             return kayit[1]
         nesil = _EK_NESIL[0]
     try:
@@ -166,12 +182,19 @@ def ek_desenler(pid: str | None = None) -> tuple[Recognizer, ...]:
             ham = depo.son_pii_desen(conn, pid)
     except Exception as exc:
         _ek_uyari(pid, type(exc).__name__)
+        _ek_onbellege(anahtar, nesil, simdi + EK_DESEN_HATA_TTL_S, ())
         return ()
     taniyicilar = _ek_taniyicilar(ham)
+    _ek_onbellege(anahtar, nesil, simdi + EK_DESEN_TTL_S, taniyicilar)
+    return taniyicilar
+
+
+def _ek_onbellege(
+    anahtar: tuple[str, str], nesil: int, son: float, taniyicilar: tuple[Recognizer, ...]
+) -> None:
     with _EK_KILIT:
         if _EK_NESIL[0] == nesil:
-            _EK_ONBELLEK[anahtar] = (simdi, taniyicilar)
-    return taniyicilar
+            _EK_ONBELLEK[anahtar] = (son, taniyicilar)
 
 
 def _ek_uyari(pid: str, neden: str) -> None:

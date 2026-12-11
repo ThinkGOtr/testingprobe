@@ -728,3 +728,34 @@ def test_feed_politika_bozuk_veri_imleci_kilitlemez(engine: Engine, ap: SahteAp)
         {"seq": "s1", "policy_version": "p-3", "neden": "sema"},
         {"seq": "s2", "policy_version": None, "neden": "sema"},
     ]
+
+
+def test_feed_politika_yazim_hatasi_feedi_kilitlemez(
+    engine: Engine, ap: SahteAp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Yazım hatası (NUL içeren jsonb, doğrulayıcı atlatıldı) yalnız o olayı geri alır: savepoint,
+    `pii_desen_reddi{neden: yazim}`, sayfanın diğer olayları ve imleç yazılır."""
+    from tp_core.integrations.agent_probe.guard import pii_desen
+
+    gercek = pii_desen.suz
+
+    def _nul(ogeler: Any) -> tuple[list[dict[str, str]], int]:
+        desenler, red = gercek(ogeler)
+        if ogeler and ogeler[0].kind == "NUL_TURU":
+            return [{"kind": "NUL_TURU", "pattern": "BY\x00-[0-9]{5}"}], red
+        return desenler, red
+
+    monkeypatch.setattr(pii_desen, "suz", _nul)
+    ap.feed = [
+        _politika("s1", desenler=[{"kind": "NUL_TURU", "pattern": BAYI}]),
+        _politika("s2", pv="p-4"),
+    ]
+    with proje_icinde(P1):
+        s = mirror.tur(engine, P1, gateway_mode="live")
+    assert s.hata is None and s.feed_olay == 2
+    with engine.connect() as c:
+        assert depo.imlec_oku(c, P1) == "c1"
+        assert c.execute(text("SELECT feed_seq FROM guard_pii_desen")).scalars().all() == ["s2"]
+    assert _denetimler(engine, "agent_probe.pii_desen_reddi") == [
+        {"seq": "s1", "policy_version": "p-3", "neden": "yazim"}
+    ]

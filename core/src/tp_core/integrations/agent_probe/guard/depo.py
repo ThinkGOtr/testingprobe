@@ -474,11 +474,15 @@ def pii_desen_yaz(
 
 
 def son_pii_desen(conn: Connection, pid: str) -> list[Any]:
-    """Projenin en son yayınlanan ek PII desenleri (`[{kind, pattern}]`); kayıt yoksa boş."""
+    """Projenin en yüksek sürümlü ek PII desenleri (`[{kind, pattern}]`); kayıt yoksa boş."""
     r = conn.execute(
         text(
             "SELECT desenler FROM guard_pii_desen WHERE project_id = :pid "
-            "ORDER BY olusturma DESC, feed_seq DESC LIMIT 1"
+            # Sayısal sürüm (p-N) azalan; aynı sürümde sonraki feed olayı kazanır.
+            "ORDER BY CASE WHEN policy_version ~ '^p-[0-9]{1,9}$' "
+            "THEN CAST(substring(policy_version FROM 3) AS bigint) ELSE -1 END DESC, "
+            "feed_seq DESC "
+            "LIMIT 1"
         ),
         {"pid": pid},
     ).scalar()
