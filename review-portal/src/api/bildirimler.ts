@@ -96,6 +96,36 @@ export function guvenliBaglanti(link: string | null): string | null {
   }
 }
 
+/** Portalın üst düzey rotaları (App.tsx): göreli bağlantı bunlardan biriyle başlıyorsa TP içi yoldur. */
+const TP_ROTALARI: ReadonlySet<string> = new Set([
+  "islerim", "hatalar", "gereksinimler", "caseler", "kod", "kosular", "bug-taslaklari", "kontrol-kulesi",
+  "yol-haritasi", "denetim", "ajan-urunleri", "test-verisi", "otomasyon", "ayarlar", "demo",
+]);
+
+/**
+ * Bildirimin tıklanınca gideceği adres (duman Ö-6). Home sözleşmesinde göreli `deep_link` **Home**
+ * yoludur (`/projects?oid=…`, `/org?…`; Home zili kendi kökenine göre açar); TP'de olduğu gibi
+ * açılınca "Sayfa bulunamadı" çıkıyordu. Kural:
+ * - https mutlak adres (Home yalnız kayıtlı ürün/Home kökenlerine izin verir) → olduğu gibi (AP, Home).
+ * - Göreli yol TP rotasıyla başlıyorsa → TP içi yol.
+ * - Diğer göreli yol → Home kökenine bağlanır; Home kökeni bilinmiyorsa bağlantısız kalır
+ *   (öğe bildirim listesinde yalnız "okundu" düğmesidir, 404'e gidilmez).
+ */
+export function bildirimHedefi(link: string | null, home: string | null): string | null {
+  const guvenli = guvenliBaglanti(link);
+  if (!guvenli || !guvenli.startsWith("/")) return guvenli;
+  const ilk = guvenli.slice(1).split(/[/?#]/, 1)[0] ?? "";
+  if (TP_ROTALARI.has(ilk)) return guvenli;
+  if (!home) return null;
+  try {
+    const kok = new URL(home);
+    if (kok.protocol !== "https:" && kok.hostname !== "localhost" && kok.hostname !== "127.0.0.1") return null;
+    return new URL(guvenli, kok.origin).href;
+  } catch {
+    return null;
+  }
+}
+
 export const bildirimApi = {
   kutu: () => istek<unknown>("GET", "/notifications").then(bildirimKutusuUyarla),
   okundu: (id: string) => istek<{ ok: boolean }>("POST", `/notifications/${encodeURIComponent(id)}/read`),

@@ -5,11 +5,12 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { OturumProvider } from "../auth";
-import { bildirimKutusuUyarla, bildirimMetni, guvenliBaglanti } from "../api/bildirimler";
+import { bildirimHedefi, bildirimKutusuUyarla, bildirimMetni, guvenliBaglanti } from "../api/bildirimler";
 import { AIPROBE_KIPI, cagrildi, sahteSunucu, type SahteYol } from "../test/sahteSunucu";
 import { BildirimProvider } from "./Bildirim";
 import { zilEtiketi } from "./BildirimZili";
 import { Kabuk } from "./Kabuk";
+import { Rotalar } from "../App";
 
 vi.mock("../lib/degistirici", () => ({
   DEGISTIRICI_SURUMU: "1.2.0",
@@ -153,5 +154,41 @@ describe("bildirim yardımcıları", () => {
     expect(guvenliBaglanti("javascript:alert(1)")).toBeNull();
     expect(guvenliBaglanti("http://home.test/x")).toBeNull();
     expect(guvenliBaglanti("https://home.test/x")).toBe("https://home.test/x");
+  });
+
+  it("Ö-6: göreli Home yolu Home kökenine, TP rotası TP'ye gider; Home bilinmiyorsa bağlantısız", () => {
+    const home = "https://home.test";
+    expect(bildirimHedefi("/projects?oid=o1&pid=p1", home)).toBe("https://home.test/projects?oid=o1&pid=p1");
+    expect(bildirimHedefi("/org?oid=o1&s=usage", home)).toBe("https://home.test/org?oid=o1&s=usage");
+    expect(bildirimHedefi("/gereksinimler/12", home)).toBe("/gereksinimler/12");
+    expect(bildirimHedefi("/ayarlar?x=1", null)).toBe("/ayarlar?x=1");
+    expect(bildirimHedefi("/projects?oid=o1", null)).toBeNull();
+    expect(bildirimHedefi("https://agent.test/app/setup", home)).toBe("https://agent.test/app/setup");
+    expect(bildirimHedefi("//kotu.test/x", home)).toBeNull();
+    expect(bildirimHedefi("/projects", "http://kotu.test")).toBeNull();
+  });
+
+  it("Ö-6: Home'un ürettiği /projects bağlantısı zilde Home adresine çözülür (TP 404'e gitmez)", async () => {
+    const kutu = { ...KUTU, ogeler: [{ ...KUTU.ogeler[0], template_key: "ap.health.unreachable", deep_link: "/projects?oid=o1&pid=p1" }] };
+    kabuk({ "GET /notifications": { govde: kutu } });
+    await userEvent.click(await screen.findByRole("button", { name: /Bildirimler/ }));
+    const panel = screen.getByRole("region", { name: "Bildirimler" });
+    const a = within(panel).getByRole("link", { name: /Agent Probe'a ulaşılamıyor/ });
+    expect(a.getAttribute("href")).toMatch(/^https:\/\/[^/]+\/projects\?oid=o1&pid=p1$/);
+  });
+
+  it("Ö-6: TP'de açılan Home yolu 404 yerine AI Probe'daki sayfayı önerir", async () => {
+    sahteSunucu({ "GET /auth/me": { govde: ME }, "GET /notifications": { govde: KUTU } }, AIPROBE_KIPI);
+    render(
+      <MemoryRouter initialEntries={["/projects?oid=o1&pid=p1"]}>
+        <OturumProvider>
+          <BildirimProvider>
+            <Rotalar />
+          </BildirimProvider>
+        </OturumProvider>
+      </MemoryRouter>,
+    );
+    const a = await screen.findByTestId("home-yonlendirme");
+    expect(a).toHaveAttribute("href", "https://home.test/projects?oid=o1&pid=p1");
   });
 });

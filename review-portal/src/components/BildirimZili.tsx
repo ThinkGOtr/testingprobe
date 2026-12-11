@@ -5,7 +5,8 @@
 // ya da istek hatası) sayı gizlenir, panel "alınamadı" der; portal kırılmaz. Yalnız AI Probe kipinde
 // (Kabuk) çizilir: yerel kipte bildirim merkezi yoktur. Metin her zaman React metni (kaçışlı).
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { BOS_KUTU, bildirimApi, bildirimMetni, guvenliBaglanti, type Bildirim, type BildirimKutusu } from "../api/bildirimler";
+import { BOS_KUTU, bildirimApi, bildirimHedefi, bildirimMetni, type Bildirim, type BildirimKutusu } from "../api/bildirimler";
+import { useKimlikKipi } from "../lib/kimlikKipi";
 import { tarih } from "../lib/format";
 import { Ikon } from "./Ikon";
 
@@ -27,6 +28,7 @@ function zaman(s: number | null): string {
 }
 
 export function BildirimZili() {
+  const { home } = useKimlikKipi();
   const [kutu, setKutu] = useState<BildirimKutusu>(BOS_KUTU);
   const [hata, setHata] = useState(false);
   const [acik, setAcik] = useState(false);
@@ -146,7 +148,7 @@ export function BildirimZili() {
         ) : (
           <ul className="bildirim-zili-liste">
             {kutu.ogeler.map((b) => {
-              const href = guvenliBaglanti(b.deep_link);
+              const href = bildirimHedefi(b.deep_link, home);
               const sinif = `bildirim-zili-oge onem-${b.severity}${b.read_at == null ? " okunmamis" : ""}`;
               const govde = (
                 <>

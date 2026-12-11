@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { canliDerleme, cekirdekYetenekleri, ucVar, type Yetenekler } from "./api/http";
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { OlayProvider } from "./api/events";
+import { bildirimHedefi } from "./api/bildirimler";
 import { OturumProvider, useDemoModu, useIzin, useIzinler, useOturum, varsayilanSayfa } from "./auth";
 import { BildirimProvider } from "./components/Bildirim";
 import { Kabuk } from "./components/Kabuk";
@@ -71,12 +72,28 @@ function AnaSayfa() {
   return <Navigate to={varsayilanSayfa(kullanici.rol, y ? (m, yol) => ucVar(y, m, yol) : undefined, izinler, demo)} replace />;
 }
 
+/** AI Probe (Home) sayfalarının üst düzey yolları: TP'de açılırsa (eski bildirim bağlantısı) Home'a yönlendirilir. */
+const HOME_YOLLARI = new Set(["projects", "org", "account", "apps", "admin"]);
+
 function Bulunamadi() {
+  const { home } = useKimlikKipi();
+  const konum = useLocation();
+  const ilk = konum.pathname.slice(1).split("/", 1)[0] ?? "";
+  // Duman Ö-6: Home'un göreli bağlantısı (`/projects?oid=…`) TP'de açıldıysa 404 yerine AI Probe'daki sayfa önerilir.
+  const homeAdresi = home && HOME_YOLLARI.has(ilk) ? bildirimHedefi(konum.pathname + konum.search, home) : null;
   return (
     <>
       <SayfaBasligi baslik="Sayfa bulunamadı" />
       <Kart>
-        <BosDurum baslik="Aradığınız adres bu portalda yok.">
+        <BosDurum baslik={homeAdresi ? "Bu sayfa AI Probe'dadır." : "Aradığınız adres bu portalda yok."}>
+          {homeAdresi && (
+            <>
+              <a href={homeAdresi} data-testid="home-yonlendirme">
+                AI Probe'da aç
+              </a>
+              {" · "}
+            </>
+          )}
           <Link to="/">Ana sayfaya dön</Link>
         </BosDurum>
       </Kart>
