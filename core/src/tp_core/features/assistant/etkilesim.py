@@ -80,6 +80,26 @@ def _gozlemleniyor(pid: str) -> bool:
     return kanal_modu(pid) != "off"
 
 
+def skor_yok_durumu(pid: str | None = None) -> str | None:
+    """Asistan kanalı AP'de gözlemlenmiyorsa etkileşim skoru hiç oluşmaz; portalın nedeni
+    göstermesi için TP'ye özgü durum: `ap_onay_bekleniyor` (AP eklenmiş, veri işleme onayı yok:
+    TP AP'ye veri göndermez) ya da `ap_kapali` (AP eklenmiş ama Guard ya da asistan kanalı kapalı).
+    Gözlemleniyorsa ya da AP projeye hiç eklenmemişse None (skor kavramı yok; ayrıntı satırı
+    çizilmez)."""
+    pid = pid or mevcut_pid()
+    try:
+        if _gozlemleniyor(pid):
+            return None
+        from tp_core.integrations.agent_probe.ap_kurulum import kurulum
+
+        durum = kurulum(pid).ap_durumu
+        if durum == "yok":
+            return None
+        return "ap_onay_bekleniyor" if durum == "onay_bekleniyor" else "ap_kapali"
+    except Exception:
+        return None
+
+
 def outbox_yaz(conn: Connection, mesaj_id: uuid.UUID) -> uuid.UUID | None:
     """Etkileşim referansını (içerik değil) aynı işlemde outbox'a ekler; AP kapalıysa no-op.
 

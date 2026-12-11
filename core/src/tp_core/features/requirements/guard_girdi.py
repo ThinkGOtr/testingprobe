@@ -384,6 +384,16 @@ GOZLEM_GOREN_ROLLER: Final = frozenset({"admin", "auditor"})
 SONRAKI_ADIM: Final = {"etiket": "İçeriği gözden geçir", "rol": "analyst"}
 
 
+def ap_durumu(pid: str | None = None) -> str | None:
+    """Proje düzeyi AP durumu (`ApKurulum.ap_durumu`); görünüm okunamazsa None. Portal,
+    `onay_bekleniyor` iken gözlem satırı yerine "Agent Probe onayı bekleniyor" gösterir
+    (duman E-1)."""
+    try:
+        return kurulum(pid or mevcut_pid()).ap_durumu
+    except Exception:
+        return None
+
+
 def guard_gorunumleri(
     session: Any, reqs: Sequence[Any], rol: str | None = None
 ) -> dict[uuid.UUID, dict[str, Any] | None]:

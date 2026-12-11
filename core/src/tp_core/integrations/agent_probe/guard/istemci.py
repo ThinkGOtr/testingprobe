@@ -256,9 +256,18 @@ class HttpAgentProbe:
         params: Mapping[str, str] | None = None,
         zaman_asimi_s: float | None = None,
         butceli: bool = False,
+        onaysiz: bool = False,
     ) -> Any:
         """`butceli=True`: istekte `budget_ms` var ve istemci `budget_ms + ağ payı` bekliyor; okuma
-        zaman aşımı AP'nin sözleşmeyi çiğnediği (takıldığı) anlamına gelir → devre sayar (Ö1)."""
+        zaman aşımı AP'nin sözleşmeyi çiğnediği (takıldığı) anlamına gelir → devre sayar (Ö1).
+
+        KVKK son savunma hattı (duman E-1): projede AP veri işleme onayı (`installs.ap.consent`)
+        yoksa istek **hiç gönderilmez** (`ApYarisi consent_missing`, devre saymaz). Çağıranlar zaten
+        `ap_kurulu`/`guard_acik` ile süzer; bu denetim yeni bir çağrı yolunun onaysız veri
+        göndermesini engeller. Tek istisna içerik silme (`onaysiz=True`): silme yükümlülüğü onay
+        geri alınınca da sürer ve kişisel veri taşımaz."""
+        if not ap.onay and not onaysiz:
+            raise ApYarisi("AP veri işleme onayı yok; istek gönderilmedi", kod="consent_missing")
         if not ap.ap_url:
             raise ApYapilandirmaHatasi("AP adresi yok", kod="not_configured")
         if not ap.org_id:
@@ -359,6 +368,7 @@ class HttpAgentProbe:
             # Çağıran sözleşme süresinden KISA bekliyorsa zaman aşımı AP'nin kusuru değildir.
             butceli=bool(istek.budget_ms) and za >= sozlesme_s - 1e-6,
         )
+        _duyuru_kaydet(ap.pid, istek.system, ham)
         try:
             return wire.GuardCheckResponse.model_validate(ham)
         except Exception as exc:
@@ -421,7 +431,9 @@ class HttpAgentProbe:
         skor ve meta AP'de kalır."""
         if istek.project_id != ap.pid:
             raise ValueError("silme isteği bağlamdaki projeye ait olmalı")
-        ham = self._istek(_eval(ap), "POST", "/v1/interactions:delete-content", govde=_tel(istek))
+        ham = self._istek(
+            _eval(ap), "POST", "/v1/interactions:delete-content", govde=_tel(istek), onaysiz=True
+        )
         return _dogrula(ev.InteractionContentDeleteAck, ham)
 
     def score(self, ap: ApKurulum, interaction_id: str) -> dict[str, Any]:
@@ -456,6 +468,50 @@ class HttpAgentProbe:
             zaman_asimi_s=zaman_asimi_s,
         )
         return _dogrula(ev.CaseAuditResult, ham)
+
+
+# ------------------------------------------------------------ AP'nin kanal bütçesi duyurusu
+# AP şeridi asistan kanalında ya T2'yi asenkron yapar (yanıt T0 kararıdır; `pending` > 0, T2 sonucu
+# feed'den `finding.created` ile gelir) ya da kanal bütçesini büyütür (≈2,5 sn). İkincisinde AP
+# yanıtına etkin bütçeyi (`budget_ms`; sözleşme dışı ek alan, `WireModel` onu yok sayar) yazarsa TP
+# sonraki isteklerde bu bütçeyi ister ve istemci zaman aşımını ondan türetir (`zaman_asimi`).
+# Duyuru yoksa TP kendi varsayılanında kalır. Süreç içi, proje × sistem; süre sınırı yok (her
+# yanıtta yenilenir).
+
+_DUYURU_KILIT = threading.Lock()
+_DUYURULAN_BUTCE: dict[tuple[str, str], int] = {}
+_BEKLEYEN_T2: dict[tuple[str, str], int] = {}
+
+
+def _duyuru_kaydet(pid: str, system: str, ham: Any) -> None:
+    if not isinstance(ham, Mapping):
+        return
+    butce = ham.get("budget_ms")
+    bekleyen = ham.get("pending")
+    with _DUYURU_KILIT:
+        if isinstance(butce, int) and not isinstance(butce, bool) and 50 <= butce <= 60000:
+            _DUYURULAN_BUTCE[(pid, system)] = butce
+        if isinstance(bekleyen, int) and not isinstance(bekleyen, bool) and bekleyen >= 0:
+            _BEKLEYEN_T2[(pid, system)] = bekleyen
+    if isinstance(bekleyen, int) and bekleyen > 0:
+        log.info(
+            "AP %s kanalında T2 asenkron (%d hedef); kesin sonuç feed'den gelecek (proje %s)",
+            system,
+            bekleyen,
+            pid,
+        )
+
+
+def duyurulan_butce(pid: str, system: str) -> int | None:
+    """AP'nin son yanıtta bildirdiği kanal bütçesi (ms); bildirmediyse None."""
+    with _DUYURU_KILIT:
+        return _DUYURULAN_BUTCE.get((pid, system))
+
+
+def duyurulari_temizle() -> None:
+    with _DUYURU_KILIT:
+        _DUYURULAN_BUTCE.clear()
+        _BEKLEYEN_T2.clear()
 
 
 _ITEM_ID: Final = re.compile(r"^[A-Za-z0-9_-]{8,64}$")

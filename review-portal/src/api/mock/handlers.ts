@@ -84,7 +84,7 @@ import { asistanMockSifirla, asistanRotalari } from "./asistan";
 import { modelUretimiBaslat, onayliModel, tasarimModeliRotalari, type ModelBaglami } from "./tasarimModeli";
 import { derinlestirmeRotalari, PLATFORM_REPLAY_MISS, platformGoldenAdi, platformGoldeni, uretimGovdesiniDogrula } from "./derinlestirme";
 import { AJAN_URUNU_CASE_YOK, ajanMockSifirla, ajanProbeRotalari, ajanUrunuBagli } from "./ajanProbe";
-import { guardGorunumu, guardMockSifirla, guardRotalari } from "./guard";
+import { guardGorunumu, guardMockSifirla, guardRotalari, mockApDurumu } from "./guard";
 import { KISITLI_CASE_ROLLERI, normalizeRol, rolIzinleri, type Izin } from "../../lib/yetki";
 import { bilinmeyenAtiflar, caseVerisi, otomasyonMockSifirla, otomasyonRotalari, otomatikKodAcik } from "./otomasyon";
 import { ayarlarMockSifirla, ayarlarRotalari } from "./ayarlar";
@@ -2808,6 +2808,7 @@ const ROTALAR: Rota[] = [
         elenen_bulgu: veri.bulgular.filter((b) => b.requirement_id === g.id && b.durum === "discarded").length,
         manuel_baz: manuelBaz(g.id),
         guard: guardGorunumu(g.id, mockOturumu()),
+        ...(mockApDurumu() ? { ap_durumu: mockApDurumu() } : {}),
       };
     },
   ],

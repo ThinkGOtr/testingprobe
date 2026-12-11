@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import contextlib
+
 import httpx
 import pytest
 
@@ -184,8 +186,44 @@ def test_x_aiprobe_org_her_cagrida_home_oid() -> None:
 def test_org_yoksa_istek_gonderilmez() -> None:
     c = _istemci(lambda req: pytest.fail("istek gitmemeli"))
     with pytest.raises(ist.ApYapilandirmaHatasi) as e:
-        c.check(ApKurulum(pid=AP.pid, ap_url="https://ap.test"), _istek(1000))
+        c.check(ApKurulum(pid=AP.pid, onay=True, ap_url="https://ap.test"), _istek(1000))
     assert e.value.kod == "org_missing"
+
+
+def test_onay_yoksa_ap_ye_hic_istek_gitmez() -> None:
+    """KVKK (duman E-1): veri işleme onayı olmayan projede hiçbir AP ucuna istek gönderilmez;
+    devre de saymaz (erişilemezlik değil)."""
+    from dataclasses import replace
+
+    onaysiz = replace(AP, onay=False)
+    c = _istemci(lambda req: pytest.fail("onaysız istek gitmemeli"))
+    for cagri in (
+        lambda: c.check(onaysiz, _istek(1000)),
+        lambda: c.feed(onaysiz, None),
+        lambda: c.score(onaysiz, "abcdefgh12"),
+    ):
+        with pytest.raises(ist.ApYarisi) as e:
+            cagri()
+        assert e.value.kod == "consent_missing"
+    assert not c.devre_acik(AP.pid)
+
+
+def test_icerik_silme_onay_geri_alininca_da_gider() -> None:
+    """Silme yükümlülüğü (§11.2-12) onaydan bağımsız: delete-content gönderilir."""
+    from dataclasses import replace
+
+    giden: list[str] = []
+
+    def h(req: httpx.Request) -> httpx.Response:
+        giden.append(req.url.path)
+        return httpx.Response(200, json={"deleted": 1, "skipped_legacy": 0})
+
+    c = _istemci(h)
+    istek = ev.InteractionContentDeleteRequest(project_id=AP.pid, interaction_ids=["abcdefgh12"])
+    # Yanıt şeması bu testin konusu değil; önemli olan isteğin gitmesi.
+    with contextlib.suppress(ist.ApSozlesmeHatasi):
+        c.interactions_delete_content(replace(AP, onay=False), istek)
+    assert giden == ["/v1/interactions:delete-content"]
 
 
 def _jwt(email: str) -> str:
@@ -232,3 +270,40 @@ def test_sa_uyusmazligi_bir_kez_hata_logu(caplog: pytest.LogCaptureFixture) -> N
             c.check(ap, _istek(1000))
             c.check(ap, _istek(1000))
         assert sum("uyuşmuyor" in r.message for r in caplog.records) == beklenen
+
+
+def test_ap_durumu_onay_bekleniyor_yok_acik_kapali() -> None:
+    """Duman E-1: Home `installs.ap` var ama `consent` yok → `onay_bekleniyor` (Guard `off`,
+    TP AP'ye veri göndermez); blok yok → `yok`; onaylı + açık → `acik`; onaylı + off → `kapali`."""
+    taban = {"org": {"oid": "0123456789ab"}, "project": {"ai_systems": []}}
+    blok = {"state": "enforce", "consent": False, "guard_endpoint": "https://ap.test/v1/guard"}
+    onaysiz = installs_ayristir("p1", {**taban, "installs": {"ap": blok}})
+    assert onaysiz is not None
+    assert onaysiz.ap_durumu == "onay_bekleniyor" and onaysiz.state == "off"
+    assert not onaysiz.ap_kurulu and onaysiz.kanal_modu("tp.assistant") == "off"
+    yok = installs_ayristir("p1", {**taban, "installs": {}})
+    assert yok is not None and yok.ap_durumu == "yok"
+    acik = installs_ayristir("p1", {**taban, "installs": {"ap": {**blok, "consent": True}}})
+    assert acik is not None and acik.ap_durumu == "acik"
+    kapali = installs_ayristir(
+        "p1", {**taban, "installs": {"ap": {**blok, "consent": True, "state": "off"}}}
+    )
+    assert kapali is not None and kapali.ap_durumu == "kapali"
+
+
+def test_skor_yok_durumu(monkeypatch) -> None:
+    from dataclasses import replace
+
+    from tp_core.features.assistant import etkilesim
+    from tp_core.integrations.agent_probe import ap_kurulum
+
+    gorunum = {"v": replace(AP, onay=False, state="off", ap_kayitli=True)}
+    monkeypatch.setattr(etkilesim, "_gozlemleniyor", lambda pid: False)
+    monkeypatch.setattr(ap_kurulum, "kurulum", lambda pid=None: gorunum["v"])
+    assert etkilesim.skor_yok_durumu("p1") == "ap_onay_bekleniyor"
+    gorunum["v"] = replace(AP, state="off", ap_kayitli=True)
+    assert etkilesim.skor_yok_durumu("p1") == "ap_kapali"
+    gorunum["v"] = ApKurulum(pid="p1")
+    assert etkilesim.skor_yok_durumu("p1") is None  # AP projeye hiç eklenmemiş: satır yok
+    monkeypatch.setattr(etkilesim, "_gozlemleniyor", lambda pid: True)
+    assert etkilesim.skor_yok_durumu("p1") is None

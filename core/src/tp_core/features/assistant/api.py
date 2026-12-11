@@ -686,6 +686,10 @@ def _etkilesim_skoru(
         return None
     from tp_core.features.assistant import etkilesim
 
+    yok = etkilesim.skor_yok_durumu()
+    if yok is not None:
+        # Duman (asistan): AP gözlemlemiyorsa skor hiç gelmeyecek; "Skorlanıyor…" yerine nedeni.
+        return {"durum": yok, "overall": None, "karar": None}
     try:
         skor = etkilesim.etkilesim_skoru(m.id, ag=ag, arka_plan=arka_plan)
     except Exception as exc:

@@ -54,6 +54,7 @@ log = logging.getLogger(__name__)
 GuardState = Literal["off", "shadow", "enforce_partial", "enforce"]
 KanalModu = Literal["off", "shadow", "enforce"]
 OnUnavailable = Literal["defer_then_close", "defer_then_open"]
+ApDurumu = Literal["yok", "onay_bekleniyor", "acik", "kapali"]
 
 STATES: Final[frozenset[str]] = frozenset({"off", "shadow", "enforce_partial", "enforce"})
 MODLAR: Final[frozenset[str]] = frozenset({"off", "shadow", "enforce"})
@@ -101,6 +102,19 @@ class ApKurulum:
     # CONTRACT v1.10 (1): Home `installs.tp.service_account` — bu projeye erişebilen tek TP
     # çağıranının SA'sı (küçük harf). AP çağıranı buna göre kabul eder (AP-1).
     tp_sa: str | None = None
+    # Home `installs.ap` bloğu var (AP projeye eklenmiş; onay ayrı). Legacy görünümde adres varlığı.
+    ap_kayitli: bool = False
+
+    @property
+    def ap_durumu(self) -> ApDurumu:
+        """Portal için proje düzeyi AP durumu (duman E-1): `yok` (AP eklenmemiş),
+        `onay_bekleniyor` (eklenmiş ama veri işleme onayı yok → TP AP'ye HİÇ veri göndermez),
+        `acik` (Guard açık), `kapali` (onaylı ama Guard `off`)."""
+        if not self.ap_kayitli and not self.ap_url:
+            return "yok"
+        if not self.onay:
+            return "onay_bekleniyor"
+        return "acik" if self.guard_acik else "kapali"
 
     @property
     def ap_kurulu(self) -> bool:
@@ -332,6 +346,7 @@ def installs_ayristir(
         tp_assistant_bagli=tp_bagli,
         observed_state=v["observed_state"],
         tp_sa=tp_sa,
+        ap_kayitli=True,
     )
 
 

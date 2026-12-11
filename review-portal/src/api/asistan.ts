@@ -71,7 +71,10 @@ export interface EtkilesimSkoru {
     | "tp_check_failed"
     | "judge_error"
     | "unchecked"
-    | "content_expired";
+    | "content_expired"
+    // TP'ye özgü (AP'den gelmez): kanal AP'de gözlemlenmiyor, skor oluşmayacak (duman asistan bulgusu).
+    | "ap_onay_bekleniyor"
+    | "ap_kapali";
   overall: number | null;
   karar: "pass" | "warn" | "fail" | "blocked" | null;
 }

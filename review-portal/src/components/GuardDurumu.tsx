@@ -3,7 +3,7 @@
 // Bulunan bölüm düz metindir (tıklanamaz); görünmez karakterler ⟦U+200B⟧ biçiminde yazılır.
 import { useState } from "react";
 import { api } from "../api/client";
-import type { GuardBilgisi } from "../api/types";
+import type { ApDurumu, GuardBilgisi } from "../api/types";
 import { useOturum } from "../auth";
 import { GOZLEM_ROLLERI, GUARD_METNI, bulguKonumu, gorunmezleriGoster, guardSanalDurum, kisaOlayNo } from "../lib/guard";
 import { tarih } from "../lib/format";
@@ -32,6 +32,7 @@ export function GuardDurumu({
   jiraUrl,
   degisti,
   saltOkunur = false,
+  apDurumu = null,
 }: {
   requirementId: string;
   guard: GuardBilgisi | null | undefined;
@@ -39,9 +40,13 @@ export function GuardDurumu({
   degisti?: () => void;
   /** Denetçi görünümü: banner'daki eylem düğmeleri çizilmez (yalnız bilgi). */
   saltOkunur?: boolean;
+  /** Proje düzeyi AP durumu; `onay_bekleniyor` iken gözlem satırı yerine açıklayıcı durum. */
+  apDurumu?: ApDurumu | null;
 }) {
   const rol = useOturum().kullanici?.rol ?? null;
-  if (!guard) return null;
+  // Duman E-1: onay yokken guard verisi oluşmaz; gözlem satırını görecek rollere nedenini söyle.
+  const onaySatiri = <OnayBekleniyor goster={apDurumu === "onay_bekleniyor" && !!rol && GOZLEM_ROLLERI.has(rol)} />;
+  if (!guard) return onaySatiri;
   const gozlemSatiri =
     // Gözlem modu TP'yi asla bloklamaz: yalnız bilgi satırı (admin/denetçi), ve yalnız gözlem
     // modunda gerçekten olay varken (AP'siz/temiz projede "0 olay" gösterilmez; kod-tur1 K12).
@@ -59,6 +64,7 @@ export function GuardDurumu({
       <>
         <GuardBanner requirementId={requirementId} guard={guard} jiraUrl={jiraUrl} degisti={degisti} saltOkunur={saltOkunur} />
         {gozlemSatiri}
+        {onaySatiri}
       </>
     );
   }
@@ -69,6 +75,7 @@ export function GuardDurumu({
           <Cip ton="notr">{GUARD_METNI.denetlenmedi}</Cip>
         </p>
         {gozlemSatiri}
+        {onaySatiri}
       </>
     );
   }
@@ -83,6 +90,7 @@ export function GuardDurumu({
           </p>
         )}
         <p className="soluk kucuk">{GUARD_METNI.temelEk}</p>
+        {onaySatiri}
       </div>
     );
   }
@@ -93,10 +101,25 @@ export function GuardDurumu({
           <Cip ton="bilgi">{GUARD_METNI.bekleniyor}</Cip>
         </p>
         {gozlemSatiri}
+        {onaySatiri}
       </>
     );
   }
-  return gozlemSatiri;
+  return (
+    <>
+      {gozlemSatiri}
+      {onaySatiri}
+    </>
+  );
+}
+
+function OnayBekleniyor({ goster }: { goster: boolean }) {
+  if (!goster) return null;
+  return (
+    <p className="soluk kucuk" role="status" data-testid="guard-onay-bekleniyor">
+      <Cip ton="bilgi">{GUARD_METNI.onayBekleniyor}</Cip> {GUARD_METNI.onayBekleniyorAciklama}
+    </p>
+  );
 }
 
 function GuardBanner({

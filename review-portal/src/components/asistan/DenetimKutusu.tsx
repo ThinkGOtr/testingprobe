@@ -73,6 +73,10 @@ export function etkilesimSkoruMetni(s: EtkilesimSkoru | null | undefined): strin
       return "Etkileşim skoru alınamadı · Agent Probe";
     case "unchecked":
       return "Denetlenmedi · Agent Probe";
+    case "ap_onay_bekleniyor":
+      return "Etkileşim skoru yok: Agent Probe veri işleme onayı bekleniyor (onay verilene kadar Agent Probe'a veri gönderilmez)";
+    case "ap_kapali":
+      return "Etkileşim skoru yok: Agent Probe bu projede asistanı skorlamıyor";
     case "content_expired":
       return s.overall == null
         ? "İçerik süresi doldu · Agent Probe"

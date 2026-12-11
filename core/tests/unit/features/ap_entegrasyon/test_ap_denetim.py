@@ -233,3 +233,76 @@ def test_kuyrukta_baslamayan_iptal_edilir(monkeypatch) -> None:
 def test_havuz_boyutu_paralellige_gore(monkeypatch) -> None:
     monkeypatch.setenv("TP_WORKER_ASISTAN_PARALEL", "6")
     assert ap_denetim.havuz_boyutu() == 12
+
+
+# ------------------------------------------------------------------ bütçe uyumu (canlı duman)
+
+
+def test_butce_varsayilan_1200_ve_istemci_suresi_yaklasik_1_5(monkeypatch) -> None:
+    from tp_core.integrations.agent_probe.guard import istemci as ist
+
+    ist.duyurulari_temizle()
+    monkeypatch.delenv(ap_denetim.BUTCE_ENV, raising=False)
+    assert ap_denetim.asistan_butcesi_ms("p1") == 1200
+    assert ap_denetim.istemci_suresi(1200) == ap_denetim.ISTEMCI_S
+
+
+def test_butce_ap_duyurusuna_uyar_ve_sure_ondan_turer(monkeypatch) -> None:
+    """AP şeridi bütçeyi ≈2,5 sn'ye çıkarıp yanıtta `budget_ms` duyurursa TP sonraki istekte onu
+    ister; istemci süresi `budget + ağ payı` olur (1,5 sn sabitinde kalıp yanıtı kaçırmaz)."""
+    from tp_core.integrations.agent_probe.guard import istemci as ist
+
+    ist.duyurulari_temizle()
+    monkeypatch.delenv(ap_denetim.BUTCE_ENV, raising=False)
+    ist._duyuru_kaydet("p1", ap_denetim.SISTEM, {"budget_ms": 2500, "decision": "allow"})
+    assert ap_denetim.asistan_butcesi_ms("p1") == 2500
+    assert ap_denetim.asistan_butcesi_ms("p2") == 1200  # proje bazında
+    assert ap_denetim.istemci_suresi(2500) == ist.zaman_asimi(2500)
+    assert ap_denetim.istemci_suresi(2500) > 2.5
+    # Üst sınır: etkileşimli kanal 3 sn'yi aşmaz.
+    ist._duyuru_kaydet("p1", ap_denetim.SISTEM, {"budget_ms": 15000})
+    assert ap_denetim.asistan_butcesi_ms("p1") == ap_denetim.BUTCE_UST_MS
+    ist.duyurulari_temizle()
+
+
+def test_butce_isletim_ayari_onceliklidir(monkeypatch) -> None:
+    from tp_core.integrations.agent_probe.guard import istemci as ist
+
+    ist.duyurulari_temizle()
+    ist._duyuru_kaydet("p1", ap_denetim.SISTEM, {"budget_ms": 2500})
+    monkeypatch.setenv(ap_denetim.BUTCE_ENV, "2000")
+    assert ap_denetim.asistan_butcesi_ms("p1") == 2000
+    monkeypatch.setenv(ap_denetim.BUTCE_ENV, "50")
+    assert ap_denetim.asistan_butcesi_ms("p1") == ap_denetim.BUTCE_ALT_MS
+    ist.duyurulari_temizle()
+
+
+def test_kontrol_kendi_suresiyle_bekler(monkeypatch) -> None:
+    """`sure_s` dolu kontrol `ISTEMCI_S` yerine kendi süresini bekler (2,5 sn bütçede erken
+    düşmez)."""
+    monkeypatch.setattr(ap_denetim, "ISTEMCI_S", 0.01)
+    f: cf.Future = cf.Future()
+    k = ap_denetim.ApKontrolu(f, time.monotonic(), sure_s=0.5)
+
+    def gec() -> None:
+        time.sleep(0.1)
+        f.set_result(_ap("block", [GuardFinding(check="prompt_injection", severity="high")]))
+
+    import threading
+
+    threading.Thread(target=gec).start()
+    b = ap_denetim.birlestir(_skor(), k, "soru")
+    assert b.skor.karar == "engelle" and not b.ap_erisilemedi
+
+
+def test_asenkron_t2_yaniti_t0_karari_baglayicidir() -> None:
+    """AP T2'yi asenkron yaparsa (`pending` > 0) yanıt `degraded` değildir: T0 kararı birleşime
+    aynen girer; kesin T2 sonucu feed'den gelir (burada ek bekleme yok)."""
+    from tp_core.integrations.agent_probe.guard import istemci as ist
+
+    ist.duyurulari_temizle()
+    ist._duyuru_kaydet("p1", ap_denetim.SISTEM, {"pending": 1, "decision": "allow"})
+    assert ist.duyurulan_butce("p1", ap_denetim.SISTEM) is None
+    b = ap_denetim.birlestir(_skor(), _kontrol(_ap("allow")), "cevap")
+    assert b.skor.karar == "gec" and not b.ap_erisilemedi
+    ist.duyurulari_temizle()

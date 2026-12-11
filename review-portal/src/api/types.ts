@@ -173,7 +173,12 @@ export interface Gereksinim {
    * DB durumu değildir: "Güvenlik kontrolünde durdu" portalda türetilen sanal durumdur. Kayıt yoksa null.
    */
   guard?: GuardBilgisi | null;
+  /** Proje düzeyi AP durumu (core `guard_girdi.ap_durumu`; duman E-1). Eski core göndermezse yok. */
+  ap_durumu?: ApDurumu | null;
 }
+
+/** `yok` (AP eklenmemiş) · `onay_bekleniyor` (veri işleme onayı yok: TP AP'ye veri göndermez) · `acik` · `kapali`. */
+export type ApDurumu = "yok" | "onay_bekleniyor" | "acik" | "kapali";
 
 /** Guard gereksinim kararının portal görünümü (core `requirements.serialize` `guard`). */
 export type GuardDurumu = "gozlem" | "denetlenmedi" | "durdu" | "bekleniyor" | "temel" | "temiz";
@@ -194,6 +199,7 @@ export interface GereksinimGuardGorunumu {
   id: string;
   jira_key: string | null;
   guard: GuardBilgisi | null;
+  ap_durumu?: ApDurumu | null;
 }
 
 export interface GuardBilgisi {

@@ -72,6 +72,11 @@ describe("Etkileşim skoru · Agent Probe", () => {
       { durum: "content_expired", overall: 72, karar: "pass" },
       "Etkileşim skoru 72/100 · İçerik süresi doldu · Agent Probe",
     ],
+    [
+      { durum: "ap_onay_bekleniyor", overall: null, karar: null },
+      "Etkileşim skoru yok: Agent Probe veri işleme onayı bekleniyor (onay verilene kadar Agent Probe'a veri gönderilmez)",
+    ],
+    [{ durum: "ap_kapali", overall: null, karar: null }, "Etkileşim skoru yok: Agent Probe bu projede asistanı skorlamıyor"],
   ])("%o → metin", (s, metin) => {
     expect(etkilesimSkoruMetni(s)).toBe(metin);
   });

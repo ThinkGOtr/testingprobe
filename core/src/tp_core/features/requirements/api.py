@@ -149,6 +149,7 @@ def guard_gozlem(req_id: uuid.UUID, session: DbSession, _u: GuardGozlemci) -> di
         "id": str(req.id),
         "jira_key": req.jira_key,
         "guard": guard_girdi.guard_gorunumleri(session, [req], _u.rol).get(req.id),
+        "ap_durumu": guard_girdi.ap_durumu(),
     }
 
 

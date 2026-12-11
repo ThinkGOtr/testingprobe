@@ -4,6 +4,7 @@
 
 import { caseOtomasyonAlanlari, otomatikAkisUyarla } from "./uyumOtomasyon";
 import type {
+  ApDurumu,
   Bulgu,
   DenetimOlayi,
   DenetimYaniti,
@@ -261,8 +262,12 @@ export function gereksinimUyarla(g: Ham): Gereksinim {
     ...(nesneMi(g.siradaki) ? { siradaki: siradakiUyarla(g.siradaki) } : {}),
     ...(g.onceki_tur !== undefined ? { onceki_tur: oncekiTurUyarla(g.onceki_tur) } : {}),
     ...(g.guard !== undefined ? { guard: guardUyarla(g.guard) } : {}),
+    // Duman E-1: proje düzeyi AP durumu (bilinmeyen değer yok sayılır).
+    ...(typeof g.ap_durumu === "string" && AP_DURUMLARI.has(g.ap_durumu) ? { ap_durumu: g.ap_durumu as ApDurumu } : {}),
   };
 }
+
+const AP_DURUMLARI: ReadonlySet<string> = new Set(["yok", "onay_bekleniyor", "acik", "kapali"]);
 
 const GUARD_DURUMLARI: ReadonlySet<string> = new Set(["gozlem", "denetlenmedi", "durdu", "bekleniyor", "temel", "temiz"]);
 const GUARD_KIPLERI: ReadonlySet<string> = new Set(["shadow", "enforce", "tp", "sim"]);

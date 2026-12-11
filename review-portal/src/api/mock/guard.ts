@@ -1,6 +1,6 @@
 // AP Guard gereksinim kararı mock'ları (AP-ÜRÜNLEŞTİRME v4.1 §5.4). Her `guard.durum` için örnek;
 // demo verisi varsayılan olarak guard'sızdır (null) — testler ve demo `guardMockAyarla` ile bağlar.
-import type { GuardBilgisi, GuardDurumu, Kullanici } from "../types";
+import type { ApDurumu, GuardBilgisi, GuardDurumu, Kullanici } from "../types";
 import type { Izin } from "../../lib/yetki";
 import { ApiError } from "../http";
 import { senaryoVar } from "./senaryo";
@@ -57,7 +57,17 @@ export function guardMockAyarla(id: string, g: GuardBilgisi | GuardDurumu | null
   kayit.set(id, typeof g === "string" ? structuredClone(GUARD_ORNEKLERI[g]) : g);
 }
 
+/** Proje düzeyi AP durumu (core `ap_durumu`); varsayılan yok (alan gönderilmez, eski core gibi). */
+let apDurumu: ApDurumu | null = null;
+export function apDurumuMockAyarla(d: ApDurumu | null): void {
+  apDurumu = d;
+}
+export function mockApDurumu(): ApDurumu | null {
+  return apDurumu;
+}
+
 export function guardMockSifirla(): void {
+  apDurumu = null;
   kayit.clear();
   guardCagrilari.length = 0;
 }
@@ -92,7 +102,7 @@ export function guardRotalari(
       (m) => {
         const k = izinGerekli("guard.observe");
         const id = decodeURIComponent(m[1]);
-        return { id, jira_key: jiraAnahtari(id), guard: guardGorunumu(id, k) };
+        return { id, jira_key: jiraAnahtari(id), guard: guardGorunumu(id, k), ...(apDurumu ? { ap_durumu: apDurumu } : {}) };
       },
     ],
     [

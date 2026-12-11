@@ -81,8 +81,8 @@ function GuardGozlemGorunumu() {
         ust={<Link to="/denetim">← Denetim kaydı</Link>}
       />
       <Kart>
-        {g.guard ? (
-          <GuardDurumu requirementId={g.id} guard={g.guard} jiraUrl={null} saltOkunur />
+        {g.guard || g.ap_durumu === "onay_bekleniyor" ? (
+          <GuardDurumu requirementId={g.id} guard={g.guard} jiraUrl={null} saltOkunur apDurumu={g.ap_durumu} />
         ) : (
           <p className="soluk">Bu gereksinimin güncel içeriği için Agent Probe kararı yok.</p>
         )}
@@ -252,7 +252,9 @@ function GereksinimDetayTam() {
       g.guard.durum === "denetlenmedi" ||
       g.guard.durum === "bekleniyor" ||
       g.guard.durum === "temel" ||
-      (g.guard.gozlem_olay_sayisi != null && (rol === "admin" || rol === "auditor")));
+      (g.guard.gozlem_olay_sayisi != null && (rol === "admin" || rol === "auditor"))) ||
+    // Duman E-1: AP onayı yokken guard verisi oluşmaz; gözlem rolleri nedenini görür.
+    (g.ap_durumu === "onay_bekleniyor" && (rol === "admin" || rol === "auditor"));
   // Kimi bekliyoruz (core `siradaki`, yoksa aynı tablo portalda: `siradakiAdim`).
   // Başarısız case üretimini Test Uzmanı yeniden dener (core `failed` → Analist yalnız denetim hatasında doğru).
   const siradakiRol = uretimHatasi ? { rol: "tester" as const, rol_etiketi: ROL_ETIKETLERI.tester } : siradakiAdim(g);
@@ -728,7 +730,7 @@ function GereksinimDetayTam() {
       ust={
         (guardGorunur || inceleme.hata || uretim.hata || (yenidenOnay && reviewAsamasi && caseUretilebilir) || (uretimFormu && caseUretilebilir) || g.son_hata || g.uyarilar.length > 0) && (
           <>
-          <GuardDurumu requirementId={g.id} guard={g.guard} jiraUrl={g.jira_url} degisti={tumunuYenile} />
+          <GuardDurumu requirementId={g.id} guard={g.guard} jiraUrl={g.jira_url} degisti={tumunuYenile} apDurumu={g.ap_durumu} />
           {inceleme.hata && <HataKutusu hata={inceleme.hata} kaynak={inceleme.hataNesnesi} />}
           {uretim.hata && <HataKutusu hata={uretim.hata} kaynak={uretim.hataNesnesi} />}
           {yenidenOnay && reviewAsamasi && caseUretilebilir && (

@@ -400,6 +400,8 @@ def requirement_detail(s: Session, req: Requirement, rol: str | None = None) -> 
             # Jira durum tetiğiyle akışa alındıysa rozet (bkz. `_otomatik_akislar`), yoksa null.
             "otomatik_akis": _otomatik_akislar(s, [req])[req.id],
             "guard": guard_girdi.guard_gorunumleri(s, [req], rol).get(req.id),
+            # Proje düzeyi AP durumu: yok | onay_bekleniyor | acik | kapali (duman E-1).
+            "ap_durumu": guard_girdi.ap_durumu(),
         }
     )
     return out
