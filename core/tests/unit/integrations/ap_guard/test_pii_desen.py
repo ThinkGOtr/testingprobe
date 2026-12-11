@@ -69,7 +69,7 @@ def _onbellek() -> Iterator[None]:
         (r"\D{3}x", "olumsuz_sinif_tekrari"),
         ("BK\x00[0-9]{4}", "kontrol_karakteri"),
         ("[0-9]{6}", "siradan_metin"),  # "derleme 20261212"
-        ("[A-Z]{3,5}_[A-Z0-9]{1,5}", "siradan_metin"),  # yer tutucuları eşler
+        ("[A-Z]{3}_[A-Z0-9]{1,5}", "siradan_metin"),  # yer tutucuları eşler
         ("BY-[0-9]+", "genis"),
         ("[A-Z]{65}", "genis"),
         ("a?", "fazla_genel"),
@@ -337,3 +337,31 @@ def test_llm_mesaj_oturumu_ek_deseni_maskelemez(engine: Engine) -> None:
             o = mesaj_oturumu(PiiMasker(enabled=acik))
             maskeli, bulunan = o.mask_text(METIN)
             assert maskeli == METIN and bulunan == []
+
+
+@pytest.mark.parametrize(
+    "desen",
+    [
+        r"\d{0,7}" * 8 + "Q",
+        r"[0-9]{0,15}" * 4 + "Q",
+        r"\w{0,20}" * 3 + "#",
+        r"\d{0,21}" * 3 + "X",
+    ],
+)
+def test_ardisik_degisken_tekrar_reddedilir(desen: str) -> None:
+    """Güvenlik yeniden review E1: ardışık sınırlı tekrarlar polinom geri izleme yapar."""
+    assert pd.desen_reddi(desen, "OZEL") == "coklu_degisken_tekrar"
+
+
+def test_tek_degisken_tekrar_kabul_ve_hizli() -> None:
+    import re
+    import time
+
+    desenler = [r"BY-[0-9]{4,6}", r"\+?90[0-9]{10}", r"[A-Z]{2}[0-9]{0,3}-[0-9]{5}"]
+    assert all(pd.desen_reddi(d, "OZEL") is None for d in desenler)
+    girdiler = ["1" * 50_000, "A" * 50_000, ("BY-1234" * 8000)[:50_000]]
+    t = time.monotonic()
+    for d in desenler:
+        for g in girdiler:
+            re.compile(d).search(g)
+    assert time.monotonic() - t < 0.5

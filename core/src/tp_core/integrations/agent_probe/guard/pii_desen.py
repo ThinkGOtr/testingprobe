@@ -120,6 +120,33 @@ def _agac_reddi(ogeler: Any) -> str | None:
     return None
 
 
+DEGISKEN_TEKRAR_TAVANI: Final = 1
+ALTERNATIF_TAVANI: Final = 16
+
+
+def _belirsizlik(ogeler: Any) -> tuple[int, int]:
+    """(değişken uzunluklu tekrar sayısı, toplam alternatif sayısı) — AP `_ambiguity` birebir.
+
+    Ardışık sınırlı tekrarlar (`\\d{0,7}` ×8) tek karakter gövdeli olsa da polinom geri izleme
+    yapar (güvenlik yeniden review E1): desende en çok BİR değişken uzunluklu tekrar (min ≠ max,
+    `?` dahil) ve en çok 16 alternatif olur."""
+    degisken = alternatif = 0
+    for op, av in ogeler:
+        ad = str(op)
+        if ad in _TEKRARLAR:
+            if av[0] != av[1]:
+                degisken += 1
+        elif ad == "SUBPATTERN":
+            d, a = _belirsizlik(av[-1])
+            degisken, alternatif = degisken + d, alternatif + a
+        elif ad == "BRANCH":
+            alternatif += len(av[1])
+            for dal in av[1]:
+                d, a = _belirsizlik(dal)
+                degisken, alternatif = degisken + d, alternatif + a
+    return degisken, alternatif
+
+
 def desen_reddi(desen: str, tur: str | None = None) -> str | None:
     """Ret nedeni (kısa kod) ya da kabul için None. Desen metni nedene YAZILMAZ.
 
@@ -145,6 +172,11 @@ def desen_reddi(desen: str, tur: str | None = None) -> str | None:
     neden = _agac_reddi(agac)
     if neden:
         return neden
+    degisken, alternatif = _belirsizlik(agac)
+    if degisken > DEGISKEN_TEKRAR_TAVANI:
+        return "coklu_degisken_tekrar"
+    if alternatif > ALTERNATIF_TAVANI:
+        return "cok_alternatif"
     en_dar, en_genis = (int(w) for w in agac.getwidth())
     if en_genis > GENISLIK_TAVANI:
         return "genis"
