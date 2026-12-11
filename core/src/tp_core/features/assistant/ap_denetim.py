@@ -299,3 +299,56 @@ def birlestir(
         check_id=sonuc.karar.check_id,
         ap_engel=karar == "engelle" and skor.karar != "engelle",
     )
+
+
+# ------------------------------------------------------------------ asenkron T2 bulguları
+
+BULGU_KARARLARI: Final = ("block", "warn", "redact")
+BULGU_TAVANI: Final = 20
+
+
+def ap_bulgulari(conn: Any, mesaj_idleri: list[uuid.UUID]) -> dict[uuid.UUID, list[dict[str, Any]]]:
+    """Asistan mesajlarına ait AP bulguları (asenkron T2; canlı duman). AP T2'yi asenkron yapınca
+    `block`/`warn` sonucu feed'den `finding.created` olarak gelir (`guard.mirror` → `guard_bulgu`)
+    ve asistanın `check_id`'sini taşır. Eşleme: mesajın `asistan_denetim.ap_check_id`'leri (koruma
+    çağrısının kimliği) ya da `korelasyon.interaction_id = mesaj_id` (gözlemde etkileşim kaydı).
+    Bilgi amaçlıdır: cevap zaten gösterilmiştir, burada engel uygulanmaz. Tek sorgu; mesaj başına
+    en çok `BULGU_TAVANI` öğe."""
+    from sqlalchemy import text
+
+    from tp_core.proje import pid_param
+
+    if not mesaj_idleri:
+        return {}
+    rows = conn.execute(
+        text(
+            "WITH m AS (SELECT CAST(x AS uuid) AS id FROM unnest(CAST(:ms AS text[])) AS x), "
+            "e AS (SELECT a.mesaj_id, a.ap_check_id AS c FROM asistan_denetim a JOIN m "
+            "ON m.id = a.mesaj_id WHERE a.project_id = :pid AND a.ap_check_id IS NOT NULL) "
+            "SELECT DISTINCT ON (m.id, b.id) m.id, b.check_id, b.channel, b.decision, b.mode, "
+            "b.severity, b.bulgu, b.olusturma FROM m JOIN guard_bulgu b ON b.project_id = :pid "
+            "AND b.system = :s AND b.decision = ANY(:d) AND (b.korelasyon->>'interaction_id' = "
+            "CAST(m.id AS text) OR b.check_id IN (SELECT e.c FROM e WHERE e.mesaj_id = m.id)) "
+            "ORDER BY m.id, b.id"
+        ),
+        pid_param(s=SISTEM, d=list(BULGU_KARARLARI), ms=[str(x) for x in mesaj_idleri]),
+    ).all()
+    out: dict[uuid.UUID, list[dict[str, Any]]] = {}
+    for mid, check_id, kanal, karar, mod, siddet, bulgu, zaman in rows:
+        liste = out.setdefault(mid, [])
+        if len(liste) >= BULGU_TAVANI:
+            continue
+        liste.append(
+            {
+                "check_id": check_id,
+                "yon": "soru" if kanal == "input" else "cevap",
+                "karar": karar,
+                "mod": mod,
+                "siddet": siddet,
+                "bulgu": bulgu,
+                "zaman": zaman.isoformat() if zaman else None,
+            }
+        )
+    for liste in out.values():
+        liste.sort(key=lambda b: (b["zaman"] or "", b["bulgu"]))
+    return out

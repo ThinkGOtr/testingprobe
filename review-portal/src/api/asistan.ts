@@ -79,6 +79,17 @@ export interface EtkilesimSkoru {
   karar: "pass" | "warn" | "fail" | "blocked" | null;
 }
 
+/** Agent Probe asenkron T2 bulgusu (feed `finding.created`; mesaja `check_id` ile eşlenir). Bilgi amaçlı. */
+export interface ApBulgusu {
+  check_id: string | null;
+  yon: "soru" | "cevap";
+  karar: "block" | "warn" | "redact" | string;
+  mod: "shadow" | "enforce" | string;
+  siddet: string;
+  bulgu: string;
+  zaman: string | null;
+}
+
 export type AsistanAmaci = "assistant" | "assistant_deep";
 
 export type BlokTuru = "baslik" | "paragraf" | "liste" | "kod";
@@ -177,6 +188,8 @@ export interface AsistanMesaji {
   tamamlanma: string | null;
   /** Kanonik etkileşim skoru (AP'de hesaplanır, TP aynen gösterir; v4.1 §4A.5). AP yoksa null/yok. */
   etkilesim_skoru?: EtkilesimSkoru | null;
+  /** Agent Probe'un asenkron T2 bulguları (yalnız varsa; "Kontrol ayrıntısı"nda gösterilir). */
+  ap_bulgulari?: ApBulgusu[];
   // Core `mesaj_ozeti` adım kodu ve "başladı" bilgisi yazmaz: adım yalnız `assistant.step`
   // olayıyla gelir, başlama `durum === "running"` ile anlaşılır.
 }

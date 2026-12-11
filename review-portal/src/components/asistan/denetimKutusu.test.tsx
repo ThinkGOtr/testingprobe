@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import type { AsistanMesaji, CevapDenetimi } from "../../api/asistan";
 import { BildirimProvider } from "../Bildirim";
 import { CevapKarti } from "./CevapKarti";
-import { denetimNotuMu, denetimPuani } from "./DenetimKutusu";
+import { apBulguMetni, denetimNotuMu, denetimPuani } from "./DenetimKutusu";
 
 function mesaj(denetim: CevapDenetimi, ek: Partial<AsistanMesaji> = {}, notlar: string[] = []): AsistanMesaji {
   return {
@@ -204,5 +204,42 @@ describe("DenetimKutusu", () => {
     expect(denetimNotuMu("İçerik kontrolü uyarısı: x")).toBe(true);
     expect(denetimNotuMu("Denetim uyarısı: x")).toBe(true);
     expect(denetimNotuMu("Başka not")).toBe(false);
+  });
+
+  it("asenkron T2: AP bulgusu geçen cevapta yalnız 'Kontrol ayrıntısı'nda, gözlemde bilgi amaçlı", async () => {
+    const k = userEvent.setup();
+    const gecen: CevapDenetimi = {
+      karar: "gec",
+      engellenen: null,
+      soru: { puan: 95, karar: "gec", kategoriler: ["temiz"], kaynak: "tp-gecit" },
+      cevap: null,
+    } as CevapDenetimi;
+    kart(
+      mesaj(gecen, {
+        ap_bulgulari: [
+          { check_id: "APG-1", yon: "soru", karar: "block", mod: "shadow", siddet: "high", bulgu: "prompt_injection", zaman: null },
+        ],
+      }),
+    );
+    // Kutu/rozet yok (engel uygulanmadı); yalnız katlanmış ayrıntı.
+    expect(screen.queryByTestId("denetim-kutusu")).toBeNull();
+    const ayrinti = screen.getByTestId("denetim-ayrinti");
+    await k.click(within(ayrinti).getByText("Kontrol ayrıntısı"));
+    const liste = within(ayrinti).getByTestId("ap-bulgulari");
+    expect(liste).toBeVisible();
+    expect(liste).toHaveTextContent("Agent Probe kontrolü: Engel · Soru");
+    expect(liste).toHaveTextContent("gözlem modu, bilgi amaçlı (engellenmedi)");
+  });
+
+  it("AP bulgu metni: korumada bilgi notu yok, bilinmeyen karar aynen", () => {
+    const b = { check_id: null, yon: "cevap" as const, karar: "warn", mod: "enforce", siddet: "medium", bulgu: "x_kural", zaman: null };
+    expect(apBulguMetni(b)).toBe("Agent Probe kontrolü: Uyarı · Cevap · x_kural");
+    expect(apBulguMetni({ ...b, karar: "zzz" })).toContain("zzz");
+  });
+
+  it("bulgu yoksa geçen cevapta ayrıntı çizilmez", () => {
+    const gecen = { karar: "gec", engellenen: null, soru: null, cevap: null } as unknown as CevapDenetimi;
+    kart(mesaj(gecen, { ap_bulgulari: [] }));
+    expect(screen.queryByTestId("denetim-ayrinti")).toBeNull();
   });
 });

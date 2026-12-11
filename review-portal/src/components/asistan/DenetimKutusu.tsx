@@ -6,7 +6,7 @@
 // AP ürünleştirme v4.1 §4A.5: TP'nin kendi puanının adı "İçerik kontrolü (TP)"dir ve hiçbir yerde "skor"
 // diye anılmaz. Kanonik "Etkileşim skoru" yalnız Agent Probe'dan gelir (TP hesaplamaz) ve yalnız
 // "Kontrol ayrıntısı" bölümünde görünür; cevabın yanında rozet yoktur (§11.2-2).
-import type { CevapDenetimi, DenetimOzeti, EtkilesimSkoru } from "../../api/asistan";
+import type { ApBulgusu, CevapDenetimi, DenetimOzeti, EtkilesimSkoru } from "../../api/asistan";
 import { DENETIM_KAYNAGI, kategoriEtiketi } from "../../lib/ajanProbe";
 import { Cip } from "../ui";
 
@@ -86,12 +86,25 @@ export function etkilesimSkoruMetni(s: EtkilesimSkoru | null | undefined): strin
   }
 }
 
-function Ayrinti({ denetim, skor }: { denetim: CevapDenetimi | null; skor?: EtkilesimSkoru | null }) {
+const AP_KARAR_METNI: Record<string, string> = { block: "Engel", warn: "Uyarı", redact: "Maskeleme" };
+
+/**
+ * Asenkron T2 bulgu satırı (canlı duman): AP sonucu cevap gösterildikten sonra feed'den gelir.
+ * Gözlem modunda engel uygulanmaz; satır bunu açıkça söyler.
+ */
+export function apBulguMetni(b: ApBulgusu): string {
+  const karar = AP_KARAR_METNI[b.karar] ?? b.karar;
+  const yon = b.yon === "soru" ? "Soru" : "Cevap";
+  const not = b.mod === "enforce" ? "" : " · gözlem modu, bilgi amaçlı (engellenmedi)";
+  return `Agent Probe kontrolü: ${karar} · ${yon} · ${kategoriEtiketi(b.bulgu)}${not}`;
+}
+
+function Ayrinti({ denetim, skor, bulgular = [] }: { denetim: CevapDenetimi | null; skor?: EtkilesimSkoru | null; bulgular?: ApBulgusu[] }) {
   const yonler: [string, DenetimOzeti][] = [];
   if (denetim?.soru) yonler.push(["Soru", denetim.soru]);
   if (denetim?.cevap) yonler.push(["Cevap", denetim.cevap]);
   const skorMetni = etkilesimSkoruMetni(skor);
-  if (yonler.length === 0 && !skorMetni) return null;
+  if (yonler.length === 0 && !skorMetni && bulgular.length === 0) return null;
   return (
     <details className="asistan-denetim-ayrinti" data-testid="denetim-ayrinti">
       <summary>Kontrol ayrıntısı</summary>
@@ -99,6 +112,13 @@ function Ayrinti({ denetim, skor }: { denetim: CevapDenetimi | null; skor?: Etki
         <p className="asistan-etkilesim-skoru" data-testid="etkilesim-skoru">
           {skorMetni}
         </p>
+      )}
+      {bulgular.length > 0 && (
+        <ul className="asistan-ap-bulgulari" data-testid="ap-bulgulari">
+          {bulgular.map((b, i) => (
+            <li key={`${b.check_id ?? ""}-${b.bulgu}-${i}`}>{apBulguMetni(b)}</li>
+          ))}
+        </ul>
       )}
       <dl>
         {yonler.map(([yon, o]) => {
@@ -141,6 +161,7 @@ export function DenetimKutusu({
   notlar = [],
   bloklardaAciklama = false,
   etkilesimSkoru,
+  apBulgulari,
   hataBildir,
 }: {
   denetim: CevapDenetimi | null | undefined;
@@ -149,12 +170,16 @@ export function DenetimKutusu({
   bloklardaAciklama?: boolean;
   /** Agent Probe etkileşim skoru (mesaj alanı); yalnız ayrıntıda gösterilir. */
   etkilesimSkoru?: EtkilesimSkoru | null;
+  /** Agent Probe asenkron T2 bulguları (bilgi amaçlı); yalnız ayrıntıda gösterilir. */
+  apBulgulari?: ApBulgusu[];
   /** Engelde "Bunun bir hata olduğunu düşünüyorum" → mevcut geri bildirim akışı (Faydasız, -1). */
   hataBildir?: () => void;
 }) {
+  const bulgular = apBulgulari ?? [];
+  const yalnizAyrinti = !!etkilesimSkoruMetni(etkilesimSkoru) || bulgular.length > 0;
   if (!denetim) {
-    // İçerik kontrolü kapalı ama AP skoru var: yalnız ayrıntı.
-    return etkilesimSkoruMetni(etkilesimSkoru) ? <Ayrinti denetim={null} skor={etkilesimSkoru} /> : null;
+    // İçerik kontrolü kapalı ama AP skoru/bulgusu var: yalnız ayrıntı.
+    return yalnizAyrinti ? <Ayrinti denetim={null} skor={etkilesimSkoru} bulgular={bulgular} /> : null;
   }
   if (denetim.karar === "calismiyor") {
     return (
@@ -179,7 +204,7 @@ export function DenetimKutusu({
             </button>
           </div>
         )}
-        <Ayrinti denetim={denetim} skor={etkilesimSkoru} />
+        <Ayrinti denetim={denetim} skor={etkilesimSkoru} bulgular={bulgular} />
       </div>
     );
   }
@@ -197,10 +222,10 @@ export function DenetimKutusu({
             <Kategoriler etiketler={kat} />
           </>
         )}
-        <Ayrinti denetim={denetim} skor={etkilesimSkoru} />
+        <Ayrinti denetim={denetim} skor={etkilesimSkoru} bulgular={bulgular} />
       </div>
     );
   }
-  // Geçen cevapta kutu ve işaret yok; AP skoru varsa yalnız katlanmış ayrıntı.
-  return etkilesimSkoruMetni(etkilesimSkoru) ? <Ayrinti denetim={denetim} skor={etkilesimSkoru} /> : null;
+  // Geçen cevapta kutu ve işaret yok; AP skoru/bulgusu varsa yalnız katlanmış ayrıntı.
+  return yalnizAyrinti ? <Ayrinti denetim={denetim} skor={etkilesimSkoru} bulgular={bulgular} /> : null;
 }
