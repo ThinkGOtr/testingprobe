@@ -528,3 +528,10 @@ def bayi_gorunumu(s: Session, bayi: Bayi) -> tuple[str | None, set[int]]:
     if urun_kod is None:
         return hata, kampanyali_urun_idleri(s)
     return hata, set(s.scalars(select(Urun.id).where(Urun.kod == urun_kod, Urun.aktif.is_(True))))
+
+
+# --------------------------------------------------------------------------- bayi asistanı
+# Asistan uçları ayrı modülde (`asistan.py`); yukarıdaki satırlar kaymasın diye dosya sonunda.
+from demoapp_api.asistan import router as asistan_router  # noqa: E402
+
+app.include_router(asistan_router)

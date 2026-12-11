@@ -65,6 +65,16 @@ export interface Order extends OrderSummary {
   satirlar: OrderLine[];
 }
 
+export interface AssistantTurn {
+  rol: "kullanici" | "asistan";
+  icerik: string;
+}
+
+export interface AssistantReply {
+  yanit: string;
+  araclar: string[];
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -130,4 +140,8 @@ export const api = {
   checkout: () => request<Order>("POST", "/orders"),
   orders: () => request<OrderSummary[]>("GET", "/orders"),
   order: (numara: string) => request<Order>("GET", `/orders/${encodeURIComponent(numara)}`),
+  /** Bayi asistanı açık mı (sunucuda model anahtarı tanımlı mı). */
+  assistantStatus: () => request<{ etkin: boolean }>("GET", "/asistan/durum"),
+  askAssistant: (mesaj: string, gecmis: AssistantTurn[]) =>
+    request<AssistantReply>("POST", "/asistan/sohbet", { mesaj, gecmis }),
 };

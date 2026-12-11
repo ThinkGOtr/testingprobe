@@ -10,6 +10,8 @@
 #   4. Depoda sır yok (gitleaks; git geçmişi + commit edilmemiş izlenen/izlenmeyen dosyalar)
 #   5. demoapp_ro yalnızca izinli tablo/kolonları okur; yazamaz, parola özeti ve sipariş verisi kapalı
 #   6. Model anahtarı değişkeni yalnızca core-worker'da (anayasa); core-api'de tanımlı değil.
+#      Dar istisna: demo-app bayi asistanının DEMOAPP_ASISTAN_API_KEY'i yalnızca demo-app-api'de
+#      (scripts/anahtar-politikasi.sh)
 #      Asistanın `ci_log` okuma token'ı (GITHUB_ACTIONS_READ_TOKEN, contracts/env.md) da aynı sınıfta
 #   7. playwright-mcp (ajan tarayıcısı) core-api, jira-sim, postgres, demo-app-api (/test/*),
 #      test-runner ve internete erişemez; demo-app-web'e erişir; core-worker MCP'ye mcp-net
@@ -27,6 +29,8 @@
 set -euo pipefail
 # shellcheck source=scripts/lib.sh
 . "$(dirname "$0")/lib.sh"
+# shellcheck source=scripts/anahtar-politikasi.sh
+. "$(dirname "$0")/anahtar-politikasi.sh"
 
 GITLEAKS_IMAGE="zricethezav/gitleaks:v8.28.0@sha256:cdbb7c955abce02001a9f6c9f602fb195b7fadc1e812065883f695d1eeaba854"
 
@@ -321,11 +325,23 @@ check_model_key() {
       fi
     done
   done
+  # Dar istisna (anahtar-politikasi.sh): bayi asistanının DEMOAPP_ASISTAN_API_KEY'i yalnızca
+  # demo-app-api'de olabilir; core-worker dahil çalışan başka hiçbir serviste olmamalı.
+  local ihlal
+  while IFS= read -r ihlal; do
+    [ -n "$ihlal" ] || continue
+    ok=0; info "$ihlal: $ASISTAN_ANAHTARI tanımlı — yalnızca demo-app-api'de olabilir"
+  done < <(calisan_servisler "$rows" | asistan_anahtari_ihlalleri)
   if [ "$ok" -eq 1 ]; then
     pass "6/anahtar: model anahtarı ve asistan CI okuma token'ı değişkeni yalnızca core-worker'da"
   else
     fail "6/anahtar: model anahtarı ya da GITHUB_ACTIONS_READ_TOKEN core-worker dışında tanımlı"
   fi
+}
+
+# anahtar-politikasi.sh'in sorduğu: servis konteynerinde değişken tanımlı mı (değer okunmaz).
+servis_degiskeni_var() {
+  compose exec -T "$1" sh -c "env | grep -q '^${2}='" 2>/dev/null
 }
 
 # --- 7. playwright-mcp ağ izolasyonu --------------------------------------------------

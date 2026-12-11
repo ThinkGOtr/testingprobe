@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, setUnauthorizedHandler, type Cart, type User } from "./api";
+import { AssistantPanel, useAssistant } from "./components/AssistantPanel";
 import { Layout } from "./components/Layout";
 import { Link } from "./components/Link";
 import { CartPage } from "./pages/CartPage";
@@ -50,6 +51,7 @@ export function App() {
   }, [path]);
 
   const onCartChange = useCallback((c: Cart) => setCart(c), []);
+  const assistant = useAssistant(Boolean(user));
 
   async function logout() {
     try {
@@ -88,8 +90,15 @@ export function App() {
     );
 
   return (
-    <Layout user={user} cartCount={cart?.adet_toplam ?? 0} path={path} onLogout={logout}>
+    <Layout
+      user={user}
+      cartCount={cart?.adet_toplam ?? 0}
+      path={path}
+      onLogout={logout}
+      headerExtra={assistant.toggle}
+    >
       {page}
+      <AssistantPanel state={assistant} />
     </Layout>
   );
 }

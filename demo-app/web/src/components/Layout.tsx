@@ -9,10 +9,12 @@ interface Props {
   cartCount: number;
   path: string;
   onLogout: () => void;
+  /** Başlıktaki isteğe bağlı ek denetim (bayi asistanı düğmesi). */
+  headerExtra?: ReactNode;
   children: ReactNode;
 }
 
-export function Layout({ user, cartCount, path, onLogout, children }: Props) {
+export function Layout({ user, cartCount, path, onLogout, headerExtra, children }: Props) {
   const current = (p: string) => (path.startsWith(p) ? "page" : undefined);
   return (
     <div className="shell">
@@ -48,6 +50,7 @@ export function Layout({ user, cartCount, path, onLogout, children }: Props) {
             <span className="account-name" data-testid="current-dealer">
               {user.ad}
             </span>
+            {headerExtra}
             <button type="button" className="btn btn-ghost" data-testid="nav-logout" onClick={onLogout}>
               Çıkış yap
             </button>
