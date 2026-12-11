@@ -5,7 +5,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEffect, useState } from "react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import { PROJE_BASLIGI, projeBasliklari, sekmeninProjesi } from "../api/http";
@@ -14,7 +14,7 @@ import { mockProjeRolunuKaldir, mockProjeSec, mockSeciliProje } from "../api/moc
 import type { AiprobeHesabi, Kullanici, ProjeListesi } from "../api/types";
 import { OturumProvider, projeRolleri } from "../auth";
 import { gezinti, kimlikKipiniAyarla } from "../lib/kimlikKipi";
-import { degistiriciProjeVerisi, PROJE_OLAYI, projeDili, projeGecisiniSifirla, projeHedefYolu, projeMetni, projeRolEtiketi } from "../lib/proje";
+import { degistiriciProjeVerisi, pidIstegi, PROJE_OLAYI, projeDili, projeGecisiniSifirla, projeHedefYolu, projeMetni, projeRolEtiketi } from "../lib/proje";
 import { oturumAc } from "../test/yardimci";
 import { BildirimProvider } from "./Bildirim";
 import { Kabuk } from "./Kabuk";
@@ -47,6 +47,11 @@ function CaseSayfasi() {
   return <p>case sayısı: {n ?? "…"}</p>;
 }
 
+function Konum() {
+  const k = useLocation();
+  return <p data-testid="konum">{`${k.pathname}${k.search}`}</p>;
+}
+
 function kabuk(yol = "/gereksinimler") {
   return render(
     <MemoryRouter initialEntries={[yol]}>
@@ -57,6 +62,7 @@ function kabuk(yol = "/gereksinimler") {
               <Route path="/gereksinimler" element={<p>liste</p>} />
               <Route path="/gereksinimler/:id" element={<p>ayrıntı</p>} />
               <Route path="/caseler" element={<CaseSayfasi />} />
+              <Route path="/ayarlar" element={<Konum />} />
             </Route>
           </Routes>
         </BildirimProvider>
@@ -187,6 +193,59 @@ describe("ProjeSecici (kendi seçicisi; ortak değiştirici yok)", () => {
     await u.click(screen.getByRole("button", { name: "Menü" }));
     const menu = await screen.findByTestId("proje-secici-menu");
     expect(within(menu).getByRole("button")).toHaveAccessibleName(/Web Portalı/);
+  });
+});
+
+describe("?pid= bağlantısı (AI Probe 'Testing Probe'da düzenle'; duman)", () => {
+  it("erişilen proje: etkin proje olur, aynı sayfa (kalan sorguyla) yeni projede açılır", async () => {
+    await oturumAc("analist");
+    kabuk("/ayarlar?pid=prj-mobil&grup=ai");
+    await waitFor(() => expect(gidilen).toEqual(["/ayarlar?grup=ai"]));
+    expect(mockSeciliProje()).toBe("prj-mobil");
+  });
+
+  it("zaten seçili proje: istek yok, parametre adresten atılır", async () => {
+    await oturumAc("analist");
+    const put = vi.spyOn(api, "projeDegistir");
+    kabuk("/ayarlar?pid=prj-web");
+    await waitFor(() => expect(screen.getByTestId("konum")).toHaveTextContent(/^\/ayarlar$/));
+    expect(put).not.toHaveBeenCalled();
+    expect(gidilen).toEqual([]);
+  });
+
+  it("erişimi olmayan proje: uyarı gösterilir, geçerli projede kalınır", async () => {
+    await oturumAc("analist");
+    const put = vi.spyOn(api, "projeDegistir");
+    kabuk("/ayarlar?pid=prj-baskasi");
+    expect(await screen.findByText(projeMetni("pidErisimYok", "tr"))).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("konum")).toHaveTextContent(/^\/ayarlar$/));
+    expect(put).not.toHaveBeenCalled();
+    expect(gidilen).toEqual([]);
+    expect(mockSeciliProje()).toBe("prj-web");
+  });
+
+  it("tek projeli kullanıcı: başka pid için liste istenmeden uyarı", async () => {
+    const tek: Kullanici = {
+      id: "u1",
+      kullanici_adi: "a",
+      rol: "analyst",
+      organizasyon: { id: "o", ad: "Org" },
+      proje: { pid: "p1", ad: "Tek Proje" },
+      roller: ["analyst"],
+      projeler_sayisi: 1,
+    };
+    vi.spyOn(api, "me").mockResolvedValue(tek);
+    const liste = vi.spyOn(api, "projeler");
+    kabuk("/ayarlar?pid=p2");
+    expect(await screen.findByText(projeMetni("pidErisimYok", "tr"))).toBeInTheDocument();
+    expect(liste).not.toHaveBeenCalled();
+  });
+
+  it("pidIstegi: geçersiz biçim reddedilir, kalan sorgu ve parça korunur", () => {
+    expect(pidIstegi("/a", "?x=1")).toBeNull();
+    expect(pidIstegi("/a", "?pid=prj-1&x=1", "#h")).toEqual({ pid: "prj-1", temizYol: "/a?x=1#h" });
+    expect(pidIstegi("/a", "?pid=../evil")).toEqual({ pid: null, temizYol: "/a" });
+    expect(projeMetni("pidErisimYok", "en")).toMatch(/do not have access/);
   });
 });
 

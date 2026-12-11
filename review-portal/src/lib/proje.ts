@@ -47,6 +47,7 @@ const METINLER = {
     rolYokMetin: "Seçili projede Testing Probe rolünüz bulunmuyor. Devam etmek için rolünüz olan bir proje seçin.",
     projeDegistir: "Proje değiştir",
     grup: "Organizasyon ve proje",
+    pidErisimYok: "Bağlantıdaki projeye erişiminiz yok; geçerli projede kaldınız.",
   },
   en: {
     proje: "Project",
@@ -65,6 +66,7 @@ const METINLER = {
     rolYokMetin: "You have no Testing Probe role in the selected project. Choose a project where you have a role.",
     projeDegistir: "Switch project",
     grup: "Organization and project",
+    pidErisimYok: "You do not have access to the project in the link; you stay in the current project.",
   },
 } as const;
 
@@ -145,6 +147,23 @@ export function projeHedefYolu(pathname: string): string {
 
 /** Kendi listesi olmayan ayrıntı bölümleri. */
 const LISTESIZ = new Set<string>(); // TP UX IA-16: /hatalar artık liste ekranı
+
+/** Bağlantı parametresi: `?pid=<proje>` (AI Probe "Testing Probe'da düzenle" vb.; duman). */
+export const PID_PARAMETRESI = "pid";
+const PID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * `?pid=` isteği: sorgudaki proje kimliği (geçersiz biçimde `gecersiz: true`) ve parametresi atılmış
+ * yerel adres (yol + kalan sorgu + parça). Parametre yoksa null.
+ */
+export function pidIstegi(pathname: string, search: string, hash = ""): { pid: string | null; temizYol: string } | null {
+  const q = new URLSearchParams(search);
+  if (!q.has(PID_PARAMETRESI)) return null;
+  const ham = (q.get(PID_PARAMETRESI) ?? "").trim();
+  q.delete(PID_PARAMETRESI);
+  const kalan = q.toString();
+  return { pid: PID_RE.test(ham) ? ham : null, temizYol: `${pathname}${kalan ? `?${kalan}` : ""}${hash}` };
+}
 
 let geciyor = false;
 /** Geçiş sürüyor mu (çift tıklama / olay + düğme yarışı tek istek göndersin). */
