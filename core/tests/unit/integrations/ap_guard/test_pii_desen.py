@@ -365,3 +365,21 @@ def test_tek_degisken_tekrar_kabul_ve_hizli() -> None:
         for g in girdiler:
             re.compile(d).search(g)
     assert time.monotonic() - t < 0.5
+
+
+@pytest.mark.parametrize(
+    "desen",
+    [
+        r"\d{0,47}" + r"(?:\d{1}|\d{2})" * 8 + "Q",
+        r"(?:\w|\w\w)" * 8 + r"\w{0,47}#",
+        r"(?:\d{1}|\d{2})" * 8 + r"\d{0,47}Q",
+        r"(?:\d|\d\d)" * 8 + "Q",
+    ],
+)
+def test_farkli_uzunluklu_alternasyon_zinciri_reddedilir(desen):
+    """Güvenlik yeniden review E1-b: konum başına yol sayısı tavanı (64)."""
+    assert pd.desen_reddi(desen, "OZEL") == "cok_yol"
+
+
+def test_yol_tavani_icindeki_desen_kabul():
+    assert pd.desen_reddi(r"(?:\d|\d\d)(?:\d|\d\d)SP-\d{6}", "OZEL") is None

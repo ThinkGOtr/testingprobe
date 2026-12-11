@@ -122,6 +122,7 @@ def _agac_reddi(ogeler: Any) -> str | None:
 
 DEGISKEN_TEKRAR_TAVANI: Final = 1
 ALTERNATIF_TAVANI: Final = 16
+YOL_TAVANI: Final = 64  # konum başına geri izleme yolu (50 KB düşmanca girdide ~0,1 sn)
 
 
 def _belirsizlik(ogeler: Any) -> tuple[int, int]:
@@ -145,6 +146,25 @@ def _belirsizlik(ogeler: Any) -> tuple[int, int]:
                 d, a = _belirsizlik(dal)
                 degisken, alternatif = degisken + d, alternatif + a
     return degisken, alternatif
+
+
+def _yol_sayisi(ogeler: Any) -> int:
+    """Konum başına geri izleme yolu üst sınırı — AP `_paths` birebir (review E1-b).
+
+    Sıra çarpılır; alternasyon dallarının yolları toplanır; tek karakter gövdeli tekrar
+    (max − min + 1) yol açar. `(?:\\d|\\d\\d)` ×8 gibi farklı uzunluklu alternasyon zinciri 2^8
+    yol üretir ve tek değişken tekrar sayacına takılmaz; bu sayaç onu yakalar."""
+    yol = 1
+    for op, av in ogeler:
+        ad = str(op)
+        if ad in _TEKRARLAR:
+            yol *= min(int(av[1]) - int(av[0]) + 1, YOL_TAVANI + 1)
+        elif ad == "SUBPATTERN":
+            yol *= _yol_sayisi(av[-1])
+        elif ad == "BRANCH":
+            yol *= sum(_yol_sayisi(dal) for dal in av[1])
+        yol = min(yol, YOL_TAVANI + 1)
+    return yol
 
 
 def desen_reddi(desen: str, tur: str | None = None) -> str | None:
@@ -180,6 +200,8 @@ def desen_reddi(desen: str, tur: str | None = None) -> str | None:
     en_dar, en_genis = (int(w) for w in agac.getwidth())
     if en_genis > GENISLIK_TAVANI:
         return "genis"
+    if _yol_sayisi(agac) > YOL_TAVANI:
+        return "cok_yol"
     if en_dar == 0:  # sıfır genişlikli eşleşme (ör. `\b`): her yerde boş yer tutucu üretir
         return "fazla_genel"
     if derli.search("") is not None or derli.search("a") is not None:
