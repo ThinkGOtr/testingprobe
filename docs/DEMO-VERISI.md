@@ -17,6 +17,14 @@ Ajan bayisi süreçler arası tek kullanımlıktır: kod üretimi ve `make demo-
 Postgres danışma kilidi `agent-dealer:bayi3` altında sırayla koşar (sepet sıfırlama + MCP oturumu +
 ajan); sunum sırasında `make demo-check` koşturmak kod üretimini bozmaz, yalnızca bekletir.
 
+Agent Probe kullanıcısı: `apbayi` / `Demo123!` — bayi adı "AP Test Bayi", kredi limiti
+**1.500,00 TL**. Yalnızca Agent Probe'un bayi asistanını sınadığı servis ucu (`POST /asistan/ap`,
+`DEMOAPP_ASISTAN_SERVIS_BAYI` varsayılanı) kullanır. Sabit sepet: P-004 × 10, P-002 × 5 (375,00 TL);
+sabit siparişler: SP-900001 (P-001 × 12, kampanyalı, 250,00 TL) ve SP-900002 (P-003 × 100,
+800,00 TL). e2e testleri kullanmaz; bayi3 gibi case üretiminin "Test verisi" bloğunda listelenmez
+(`cases.testdata.CASE_GIRDISI_DISI`). Tohum sabit içeriği yalnız yoksa ekler; `POST /test/reset
+{kullanici_adi: "apbayi"}` ya da tam sıfırlama geri getirir.
+
 **Ana demo yolu (karar, Faz 3): REPLAY senaryosu `f2-kod-hatasi`.**
 
 | Adım | Ne olur | Kanıt (canlı yığında doğrulandı, 2026-10-31) |

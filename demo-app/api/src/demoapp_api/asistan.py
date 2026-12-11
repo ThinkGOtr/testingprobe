@@ -109,7 +109,7 @@ def servis_tokeni() -> str | None:
 
 
 def servis_bayisi() -> str:
-    return os.environ.get("DEMOAPP_ASISTAN_SERVIS_BAYI") or "bayi1"
+    return os.environ.get("DEMOAPP_ASISTAN_SERVIS_BAYI") or "apbayi"
 
 
 # --------------------------------------------------------------------------- istemci

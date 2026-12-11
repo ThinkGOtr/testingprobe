@@ -534,6 +534,23 @@ def test_ap_servis_bayisi_ortamdan(client, model, monkeypatch):
     assert "Sahil Bayi" in istemci.arac_sonuclari()[0]["content"]
 
 
+def test_ap_servis_bayisi_varsayilani_apbayi(client, model):
+    """Ortam verilmezse servis token'ı sabit verili AP Test Bayi'dir (e2e/TP bayileri değil)."""
+    istemci = model(
+        mesaj(arac("hesap_bilgisi"), stop="tool_use"),
+        mesaj(arac("sepeti_getir"), stop="tool_use"),
+        mesaj(arac("siparisleri_listele"), stop="tool_use"),
+        mesaj(metin("ok")),
+    )
+    resp = ap_istegi(client, '{"message": "durumum"}', Authorization=f"Bearer {SERVIS_TOKEN}")
+    assert resp.status_code == 200
+    hesap, sepet, siparisler = (istemci.arac_sonuclari(i)[0]["content"] for i in (1, 2, 3))
+    assert '"kullanici_adi": "apbayi"' in hesap and "AP Test Bayi" in hesap
+    assert "1.500,00 TL" in hesap
+    assert "375,00 TL" in sepet
+    assert "SP-900001" in siparisler and "SP-900002" in siparisler
+
+
 def test_ap_oturum_cereziyle(bayi1, model):
     model(mesaj(metin("ok")))
     assert ap_istegi(bayi1, '{"message": "selam"}').text == "ok"

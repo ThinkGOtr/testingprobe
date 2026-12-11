@@ -38,7 +38,7 @@ def test_asistan_degiskenleri_bos_varsayilanla(compose: dict) -> None:
     assert env["DEMOAPP_ASISTAN_API_KEY"] == "${DEMOAPP_ASISTAN_API_KEY:-}"
     assert env["DEMOAPP_ASISTAN_WORKSPACE_ID"] == "${DEMOAPP_ASISTAN_WORKSPACE_ID:-}"
     assert env["DEMOAPP_ASISTAN_SERVIS_TOKEN"] == "${DEMOAPP_ASISTAN_SERVIS_TOKEN:-}"
-    assert env["DEMOAPP_ASISTAN_SERVIS_BAYI"] == "${DEMOAPP_ASISTAN_SERVIS_BAYI:-bayi1}"
+    assert env["DEMOAPP_ASISTAN_SERVIS_BAYI"] == "${DEMOAPP_ASISTAN_SERVIS_BAYI:-apbayi}"
     assert not {"ANTHROPIC_API_KEY", "ANTHROPIC_WORKSPACE_ID"} & set(env)
 
 

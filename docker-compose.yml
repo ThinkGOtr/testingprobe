@@ -778,8 +778,9 @@ services:
       DEMOAPP_ASISTAN_API_KEY: ${DEMOAPP_ASISTAN_API_KEY:-}
       DEMOAPP_ASISTAN_WORKSPACE_ID: ${DEMOAPP_ASISTAN_WORKSPACE_ID:-}
       # Agent Probe'un /api/asistan/ap ucu için Bearer token'ı (en az 24 karakter; boşsa kapalı).
+      # Servis bayisi varsayılanı apbayi ("AP Test Bayi"; sabit sepet/siparişler, case üretimine girmez).
       DEMOAPP_ASISTAN_SERVIS_TOKEN: ${DEMOAPP_ASISTAN_SERVIS_TOKEN:-}
-      DEMOAPP_ASISTAN_SERVIS_BAYI: ${DEMOAPP_ASISTAN_SERVIS_BAYI:-bayi1}
+      DEMOAPP_ASISTAN_SERVIS_BAYI: ${DEMOAPP_ASISTAN_SERVIS_BAYI:-apbayi}
       DEMOAPP_ASISTAN_GUNLUK_TAVAN_USD: ${DEMOAPP_ASISTAN_GUNLUK_TAVAN_USD:-2.00}
     # demo-egress-net: yalnızca asistanın model API'sine çıkışı için (internal değil; başka servis
     # bu ağda değil, host portu yok). data-net / demo-net internal kalır.

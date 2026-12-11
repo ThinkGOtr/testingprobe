@@ -127,7 +127,7 @@ const ORNEK_DB: Record<string, { kolonlar: string[]; satirlar: (string | null)[]
 };
 
 const ON_TANIMLI_SORGULAR: Record<string, string> = {
-  bayi: "SELECT kullanici_adi, ad, kredi_limiti FROM bayi WHERE kullanici_adi <> 'bayi3' ORDER BY kullanici_adi",
+  bayi: "SELECT kullanici_adi, ad, kredi_limiti FROM bayi WHERE kullanici_adi NOT IN ('apbayi', 'bayi3') ORDER BY kullanici_adi",
   urun: "SELECT kod, ad, fiyat FROM urun WHERE aktif ORDER BY sira, kod",
   kampanya: "SELECT kampanya.kod, kampanya.ad, urun.kod AS urun_kodu FROM kampanya JOIN urun ON urun.id = kampanya.urun_id WHERE kampanya.aktif ORDER BY kampanya.kod",
   ayar: "SELECT anahtar, deger FROM ayar ORDER BY anahtar",

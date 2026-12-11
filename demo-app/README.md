@@ -20,13 +20,14 @@ katalog, sepet, "6 al 1 bedava" kampanyası, minimum sipariş tutarı, sipariş 
 ## Demo bayileri
 
 Demo parolası bu belgede yer almaz: yöneticiden alın ya da tohum betiğine bakın
-(`api/src/demoapp_api/seed.py`, `DEMO_PAROLA`). Üç bayi aynı parolayı kullanır.
+(`api/src/demoapp_api/seed.py`, `DEMO_PAROLA`). Tüm bayiler aynı parolayı kullanır.
 
 | Kullanıcı | Bayi adı | Kredi limiti | Kim kullanır |
 |---|---|---|---|
 | `bayi1` | Merkez Bayi | 2.000,00 TL | e2e işçisi 0 (ve `dealerUsername: "bayi1"` ile sabitlenen testler) |
 | `bayi2` | Sahil Bayi | 500,00 TL | e2e işçisi 1 (ve `dealerUsername: "bayi2"` ile sabitlenen testler) |
 | `bayi3` | Doğrulama Bayi | 2.000,00 TL | Yalnızca kod üretimindeki doğrulama ajanı (playwright-mcp). e2e testleri kullanamaz ve sıfırlamaz (`fixtures.ts` reddeder) |
+| `apbayi` | AP Test Bayi | 1.500,00 TL | Yalnızca Agent Probe: bayi asistanının servis ucu (`POST /asistan/ap`, `DEMOAPP_ASISTAN_SERVIS_BAYI` varsayılanı). Sabit sepet (P-004 × 10, P-002 × 5) ve sabit siparişler (SP-900001: P-001 × 12, kampanyalı; SP-900002: P-003 × 100). e2e kullanmaz; TP case üretiminin test verisi bloğuna girmez |
 
 Tohum (`api/src/demoapp_api/seed.py`) deterministiktir ve her açılışta idempotent uygulanır.
 `POST /test/reset {kullanici_adi: "bayi3"}` yalnızca bayi3'ün sepetini, siparişlerini ve kırılmasını
@@ -34,6 +35,9 @@ siler; tam sıfırlama (`{}`) bayi3'ü de yeniden kurar. Ajan tarayıcısı `/ap
 (nginx 404); bayi3'ün sepeti doğrulamadan önce ya test uçlarına erişen bir servisten
 (`DEMO_API_URL` + `DEMOAPP_TEST_TOKEN`) `/test/reset` ile ya da herkese açık API ile (bayi3 girişi +
 `DELETE /api/cart`; siparişler kalır) boşaltılır.
+apbayi'nin sabit sepeti ve siparişleri tohumda yalnız yoksa eklenir (başka bir bayinin sıfırlanması
+apbayi'ye dokunmaz); `POST /test/reset {kullanici_adi: "apbayi"}` ya da tam sıfırlama sabit
+içeriği geri getirir.
 
 ## API
 
@@ -101,7 +105,7 @@ istek başına en çok 5 model turu ve 1024 çıktı token'ı.
 | `DEMOAPP_ASISTAN_WORKSPACE_ID` (yoksa `ANTHROPIC_WORKSPACE_ID`) | `wrkspc_…` biçiminde ise `anthropic-workspace-id` başlığı |
 | `DEMOAPP_ASISTAN_MODEL` | Model (varsayılan `claude-haiku-5-5`) |
 | `DEMOAPP_ASISTAN_SERVIS_TOKEN` | `/asistan/ap` servis token'ı (en az 24 karakter; yoksa yalnız oturumla) |
-| `DEMOAPP_ASISTAN_SERVIS_BAYI` | Servis token'ının bayisi (varsayılan `bayi1`) |
+| `DEMOAPP_ASISTAN_SERVIS_BAYI` | Servis token'ının bayisi (varsayılan `apbayi`, "AP Test Bayi": sabit sepet ve siparişli, e2e ve TP case üretimi kullanmaz) |
 
 Birim ve entegrasyon testleri `api/tests/test_asistan.py` (model sahte istemciyle; ağ yok).
 
