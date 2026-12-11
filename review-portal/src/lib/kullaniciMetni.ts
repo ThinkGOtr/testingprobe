@@ -183,6 +183,8 @@ const OLAY_ETIKETI: Record<string, string> = {
   "asistan.ap_cagrisi": "Agent Probe asistanı test rolüyle çağırdı",
   "agent_probe.guard_dusus": "Agent Probe bağlantısı yapılandırma hatası",
   "agent_probe.pid_uyusmazligi": "Agent Probe proje kimliği uyuşmazlığı (çağrı yapılmadı)",
+  "agent_probe.pii_desen_yayini": "Agent Probe proje kişisel veri desenleri alındı",
+  "agent_probe.pii_desen_reddi": "Agent Probe kişisel veri desen yayını reddedildi (doğrulanamadı)",
   "guard.karar": "İçerik güvenlik kontrolü kararı",
   "guard.kapi_acildi": "Dış yazım kapısı yönetici tarafından açıldı",
   "guard.kapi_tuketildi": "Dış yazım kapısı açılışı kullanıldı (tek iş)",

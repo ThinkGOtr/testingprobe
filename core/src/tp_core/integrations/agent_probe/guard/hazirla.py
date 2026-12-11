@@ -7,7 +7,8 @@ Sıra (bağlayıcı):
 2. **Yerel T0a (1a) HAM metinde** — sonuçlar yalnız `signals` olarak gider (değer yok).
 3. **Ayrı ve her zaman açık maskeleme oturumu** (araç sonuçları dahil). Geçidin `TP_PII_MASKING`
    ayarı ve LLM'e giden mesajlar DEĞİŞMEZ (replay anahtarları korunur). Tanıyıcılar AP'nin o proje
-   için yayımladığı ek desenlerle beslenebilir (`ek_tanimayicilar`; §5.4-2).
+   için yayımladığı ek desenlerle beslenir (`ek_desenler` ← `guard_pii_desen`, feed
+   `policy.published`; §5.4-2) — yalnız bu oturumda, LLM yolunda değil.
 4. **Sınırlı sır temizliği:** bilinen sır değerleri + tam biçimli eşleşmeler; desen başına ≤512
    karakter, END satırı olmayan özel anahtar bloğu ≤4 KB (bugünkü `masking.py` deseni END yoksa
    metnin sonuna kadar siler — AP yükünde bu sınır uygulanır).
@@ -22,7 +23,10 @@ oturumun eşlemesi AP'ye gitmez ve atılır.
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
+import threading
+import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
@@ -40,6 +44,8 @@ SIR_MASKESI: Final = "***"
 _SINYAL_ID: Final = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _SEGMENT_ID: Final = re.compile(r"[^\S]+")
 _KAYNAK: Final = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+
+log = logging.getLogger(__name__)
 
 
 class PidUyusmazligi(RuntimeError):
@@ -93,31 +99,102 @@ def _genis_taniyicilar() -> tuple[Recognizer, ...]:
 
 
 EK_DESEN_TAVANI: Final = 16
-_EK_TUR: Final = re.compile(r"^[A-Z][A-Z0-9_]{0,31}$")
+EK_DESEN_TTL_S: Final = 30.0
+_EK_KILIT = threading.Lock()
+# (veritabanı adresi, pid) → (yükleme anı, tanıyıcılar). Adres anahtarı, aynı süreçte başka
+# veritabanına geçen motorun (test) eski projenin kümesini görmesini önler.
+_EK_ONBELLEK: dict[tuple[str, str], tuple[float, tuple[Recognizer, ...]]] = {}
+_EK_UYARI: dict[str, float] = {}
+# Geçersiz kılma sayacı: okuma sürerken temizlenen kümenin eski hâli önbelleğe yazılmaz.
+_EK_NESIL: list[int] = [0]
 
 
-def ek_desenler(pid: str | None = None) -> tuple[Recognizer, ...]:
-    """AP'nin bu proje için onayladığı ek PII desenleri (§5.4-2; `pii_patterns@policy_version`).
+def ek_desen_onbellegini_temizle(pid: str | None = None) -> None:
+    """Süreç içi önbelleği boşaltır (`pid` verilirse yalnız o proje; feed yeni sürüm yazınca)."""
+    with _EK_KILIT:
+        _EK_NESIL[0] += 1
+        if pid is None:
+            _EK_ONBELLEK.clear()
+        else:
+            for anahtar in [a for a in _EK_ONBELLEK if a[1] == pid]:
+                del _EK_ONBELLEK[anahtar]
 
-    Kaynak kurulum görünümündeki `pii_patterns` alanıdır (`[{kind, pattern}]`); alan yoksa ya da
-    okunamazsa boş. Geçersiz/uzun desen atlanır (çağrı düşmez)."""
-    try:
-        from tp_core.integrations.agent_probe.ap_kurulum import kurulum
 
-        ham = getattr(kurulum(pid), "pii_patterns", None) or ()
-    except Exception:
-        return ()
+def _ek_taniyicilar(ham: Iterable[Any]) -> tuple[Recognizer, ...]:
+    """Satırdaki desenler maskeleyiciye girmeden YENİDEN doğrulanır (`pii_desen.oge_reddi`)."""
+    from tp_core.integrations.agent_probe.guard.pii_desen import oge_reddi
+
     out: list[Recognizer] = []
-    for d in list(ham)[:EK_DESEN_TAVANI]:
+    for d in ham:
+        if len(out) >= EK_DESEN_TAVANI:
+            break
         try:
-            tur = str(d["kind"]).strip().upper()
-            desen = str(d["pattern"])
-            if not _EK_TUR.match(tur) or not desen or len(desen) > 256:
+            tur, desen = d["kind"], d["pattern"]
+            if oge_reddi(tur, desen) is not None:
                 continue
             out.append(Recognizer(tur, re.compile(desen)))
         except (KeyError, TypeError, re.error):
             continue
     return tuple(out)
+
+
+def ek_desenler(pid: str | None = None) -> tuple[Recognizer, ...]:
+    """AP'nin bu proje için onayladığı ek PII desenleri (§5.4-2; `pii_patterns@policy_version`).
+
+    Kaynak `guard_pii_desen`'deki projenin en son satırıdır (feed `policy.published`, 0060).
+    Sonuç süreç içinde `EK_DESEN_TTL_S` saniye önbelleklenir. Veritabanı okunamazsa boş döner ve
+    uyarı loglanır (çağrı düşmez; hata önbelleklenmez). `pid` yoksa boş."""
+    if not pid:
+        return ()
+    from tp_core.db import get_engine
+    from tp_core.integrations.agent_probe.guard import depo
+
+    try:
+        motor = get_engine()
+        anahtar = (motor.url.render_as_string(hide_password=True), pid)
+    except Exception:
+        _ek_uyari(pid, "veritabanı yapılandırması yok")
+        return ()
+    simdi = time.monotonic()
+    with _EK_KILIT:
+        kayit = _EK_ONBELLEK.get(anahtar)
+        if kayit is not None and simdi - kayit[0] < EK_DESEN_TTL_S:
+            return kayit[1]
+        nesil = _EK_NESIL[0]
+    try:
+        with motor.connect() as conn:
+            ham = depo.son_pii_desen(conn, pid)
+    except Exception as exc:
+        _ek_uyari(pid, type(exc).__name__)
+        return ()
+    taniyicilar = _ek_taniyicilar(ham)
+    with _EK_KILIT:
+        if _EK_NESIL[0] == nesil:
+            _EK_ONBELLEK[anahtar] = (simdi, taniyicilar)
+    return taniyicilar
+
+
+def _ek_uyari(pid: str, neden: str) -> None:
+    """Okuma hatası proje başına TTL'de bir kez uyarı, diğerleri debug (log seli olmasın)."""
+    simdi = time.monotonic()
+    with _EK_KILIT:
+        son = _EK_UYARI.get(pid)
+        uyar = son is None or simdi - son >= EK_DESEN_TTL_S
+        if uyar:
+            _EK_UYARI[pid] = simdi
+    (log.warning if uyar else log.debug)(
+        "AP ek PII desenleri okunamadı (pid=%s, %s); yalnız yerleşik tanıyıcılar", pid, neden
+    )
+
+
+def _baglam_pid() -> str | None:
+    try:
+        from tp_core.proje.baglam import varsa
+
+        b = varsa()
+    except Exception:
+        return None
+    return b.pid if b is not None else None
 
 
 def pid_dogrula(kayit_pid: str) -> str:
@@ -203,7 +280,10 @@ class GuardClient:
 
     def _oturum(self, pid: str | None = None) -> _ApOturumu:
         o = _ApOturumu(enabled=True)
-        o.ek = self.ek_tanimayicilar if self.ek_tanimayicilar is not None else ek_desenler(pid)
+        if self.ek_tanimayicilar is not None:
+            o.ek = self.ek_tanimayicilar
+        else:
+            o.ek = ek_desenler(pid or _baglam_pid())
         return o
 
     def _segmentler(

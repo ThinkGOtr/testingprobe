@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 
 from tp_core.gateway.masking import Recognizer
-from tp_core.integrations.agent_probe import ap_kurulum as k
 from tp_core.integrations.agent_probe.guard.hazirla import GuardClient, ek_desenler
 from tp_core.ports import GuardRequest, GuardSegment
 from tp_core.proje import proje_icinde
@@ -40,30 +39,16 @@ def test_ek_tanimayici_verilebilir() -> None:
     assert "<<PII_BAYI_1>>" in _maskeli("Bayi BY-123456", ek_tanimayicilar=[bayi])
 
 
-def test_ek_desenler_kurulum_gorunumunden(monkeypatch) -> None:
-    monkeypatch.setattr(
-        k,
-        "kurulum",
-        lambda pid=None: type(
-            "G",
-            (),
-            {
-                "pii_patterns": [
-                    {"kind": "bayi", "pattern": r"\bBY-\d{6}\b"},
-                    {"kind": "kotu", "pattern": "("},
-                    {"kind": "x y", "pattern": "a"},
-                ]
-            },
-        )(),
-    )
-    desenler = ek_desenler(PID)
-    assert [d.kind for d in desenler] == ["BAYI"]
-    assert "<<PII_BAYI_1>>" in _maskeli("Bayi BY-123456")
+def test_ek_desen_kaynagi_yoksa_bos(monkeypatch) -> None:
+    """Kaynak artık kurulum görünümü değil `guard_pii_desen` (0060); veritabanı yoksa boş.
+    Kapsamlı testler: `test_pii_desen.py`."""
+    import tp_core.db as tp_db
+    from tp_core.integrations.agent_probe.guard import hazirla
 
+    def _yok():
+        raise RuntimeError("veritabanı yok")
 
-def test_ek_desen_kaynagi_yoksa_bos() -> None:
-    k.kaynak_ayarla(k.SabitApKurulumKaynagi({}))
-    try:
-        assert ek_desenler(PID) == ()
-    finally:
-        k.kaynak_ayarla(None)
+    monkeypatch.setattr(tp_db, "get_engine", _yok)
+    hazirla.ek_desen_onbellegini_temizle()
+    assert ek_desenler(PID) == ()
+    assert _maskeli("Bayi BY-123456") == "Bayi BY-123456"

@@ -32,9 +32,11 @@ Tur (proje başına, bağlamdaki projede):
    sayfa). `finding.created` → `guard_bulgu`; `exception.granted|revoked` → `guard_istisna`;
    `exception.granted` ayrıca `guard.istisna_inceleme` işini `(project_id, kaynak_hash, check_id)`
    idempotency anahtarıyla kuyruğa koyar (yalnız `guard_karar.check_id` bu projede doğrulanırsa);
-   `review.resolved` → denetim zinciri; `interaction.scored` yok sayılır (skor `GET
-   /v1/interactions/{id}/score` ile okunur); bilinmeyen tür atlanır. Her sayfadan sonra imleç
-   `guard_feed_imlec`'e yazılır.
+   `review.resolved` → denetim zinciri; `policy.published` (vendored sözleşmede yok; yerel model
+   `pii_desen.PiiDesenYayini`) → doğrulanan ek PII desenleri `guard_pii_desen`'e (§5.4-2; pid ya da
+   özet uyuşmazlığında, şemaya uymayan veride yazılmaz, denetim olayı yazılır, imleç ilerler);
+   `interaction.scored` yok sayılır (skor `GET /v1/interactions/{id}/score` ile okunur);
+   bilinmeyen tür atlanır. Her sayfadan sonra imleç `guard_feed_imlec`'e yazılır.
 """
 
 from __future__ import annotations
@@ -48,12 +50,17 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final, Literal
 
+from pydantic import ValidationError
 from sqlalchemy import Connection, Engine, text
 
 from tp_core.audit.chain import append_audit
 from tp_core.integrations.agent_probe.ap_kurulum import ApKurulum, kurulum
-from tp_core.integrations.agent_probe.guard import depo, gonderim
-from tp_core.integrations.agent_probe.guard.hazirla import GuardClient, PidUyusmazligi
+from tp_core.integrations.agent_probe.guard import depo, gonderim, pii_desen
+from tp_core.integrations.agent_probe.guard.hazirla import (
+    GuardClient,
+    PidUyusmazligi,
+    ek_desen_onbellegini_temizle,
+)
 from tp_core.integrations.agent_probe.guard.istemci import (
     ApErisilemez,
     ApKaliciIstekHatasi,
@@ -589,6 +596,9 @@ def _feed_olayi(conn: Connection, pid: str, olay: wire.FeedEvent) -> None:
             project_id=pid,
         )
         return
+    if olay.type == pii_desen.OLAY_TURU:
+        _pii_desen_yayini(conn, pid, olay)
+        return
     veri = olay.parsed()
     if isinstance(veri, wire.FindingCreatedData):
         depo.bulgu_yaz(
@@ -652,6 +662,76 @@ def _feed_olayi(conn: Connection, pid: str, olay: wire.FeedEvent) -> None:
     # interaction.scored ve bilinmeyen türler: yok sayılır (imleç ilerler).
 
 
+def _pii_desen_yayini(conn: Connection, pid: str, olay: wire.FeedEvent) -> None:
+    """`policy.published` → `guard_pii_desen` (§5.4-2). Denetim özetine desen metni YAZILMAZ;
+    yalnız sürüm, neden ve sayılar. Hatalı veri feed'i kilitlemez (atlanır, imleç ilerler)."""
+    ham = olay.data if isinstance(olay.data, dict) else {}
+    surum = ham.get("policy_version")
+    if not (isinstance(surum, str) and pii_desen.SURUM_RE.match(surum)):
+        surum = None  # biçimsiz değer denetime taşınmaz
+    try:
+        yayin = pii_desen.PiiDesenYayini.model_validate(ham)
+    except ValidationError:
+        append_audit(
+            conn,
+            AKTOR,
+            "agent_probe.pii_desen_reddi",
+            None,
+            {"seq": olay.seq, "policy_version": surum, "neden": "sema"},
+            project_id=pid,
+        )
+        return
+    if yayin.pid != pid:
+        append_audit(
+            conn,
+            AKTOR,
+            "agent_probe.pid_uyusmazligi",
+            None,
+            {"kanal": "feed", "seq": olay.seq, "tur": pii_desen.OLAY_TURU},
+            project_id=pid,
+        )
+        return
+    if not yayin.ozet_gecerli():
+        append_audit(
+            conn,
+            AKTOR,
+            "agent_probe.pii_desen_reddi",
+            None,
+            {
+                "seq": olay.seq,
+                "policy_version": yayin.policy_version,
+                "neden": "ozet_uyusmazligi",
+                "desen": len(yayin.pii_patterns),
+            },
+            project_id=pid,
+        )
+        return
+    desenler, reddedilen = pii_desen.suz(yayin.pii_patterns)
+    yeni = depo.pii_desen_yaz(
+        conn,
+        pid,
+        policy_version=yayin.policy_version,
+        desenler=desenler,
+        reddedilen=reddedilen,
+        ozet=yayin.pii_patterns_digest,
+        feed_seq=olay.seq,
+    )
+    ek_desen_onbellegini_temizle(pid)
+    if yeni:
+        append_audit(
+            conn,
+            AKTOR,
+            "agent_probe.pii_desen_yayini",
+            None,
+            {
+                "policy_version": yayin.policy_version,
+                "desen": len(desenler),
+                "reddedilen": reddedilen,
+            },
+            project_id=pid,
+        )
+
+
 def feed_cek(engine: Engine, ap: ApKurulum, sonuc: TurSonucu) -> None:
     for _ in range(FEED_SAYFA):
         with engine.connect() as conn:
@@ -671,6 +751,10 @@ def feed_cek(engine: Engine, ap: ApKurulum, sonuc: TurSonucu) -> None:
                 sonuc.feed_olay += 1
             if yanit.next_cursor and yanit.next_cursor != imlec:
                 depo.imlec_yaz(conn, ap.pid, yanit.next_cursor)
+        if any(o.type == pii_desen.OLAY_TURU for o in yanit.events):
+            # İşlem içindeki temizlikle commit arasında başka iş parçacığı eski kümeyi
+            # önbelleğe almış olabilir: commit sonrası bir kez daha.
+            ek_desen_onbellegini_temizle(ap.pid)
         if not yanit.has_more:
             return
 

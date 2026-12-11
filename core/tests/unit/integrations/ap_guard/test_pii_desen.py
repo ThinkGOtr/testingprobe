@@ -1,0 +1,256 @@
+"""AP ek PII desenleri (§5.4-2; Kurulum Zekâsı `pii_patterns@policy_version`): güvenli desen
+doğrulayıcı, `policy.published` yerel modeli + özet, `ek_desenler` (`guard_pii_desen` en son satırı,
+önbellek, proje izolasyonu), AP yükünde maskeleme ve LLM yolunun değişmezliği."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+from pydantic import ValidationError
+from sqlalchemy import Engine
+
+from tp_core.features.assistant.maskeleme import mesaj_oturumu
+from tp_core.gateway.masking import PiiMasker
+from tp_core.integrations.agent_probe.guard import depo, hazirla
+from tp_core.integrations.agent_probe.guard import pii_desen as pd
+from tp_core.integrations.agent_probe.guard.hazirla import GuardClient, ek_desenler
+from tp_core.ports import GuardRequest, GuardSegment
+from tp_core.proje import proje_icinde
+
+A, B = "aaaaaaaaaaa1", "bbbbbbbbbbb2"
+BAYI = r"\bBY-[0-9]{5}\b"
+METIN = "Bayi BY-12345 siparişi"
+
+
+@pytest.fixture(autouse=True)
+def _onbellek() -> Iterator[None]:
+    hazirla.ek_desen_onbellegini_temizle()
+    yield
+    hazirla.ek_desen_onbellegini_temizle()
+
+
+# ------------------------------------------------------------------ doğrulayıcı
+
+
+@pytest.mark.parametrize(
+    ("desen", "neden"),
+    [
+        ("", "bos"),
+        ("x" * 257, "uzun"),
+        ("(a+)+", "ic_ice_niceleyici"),
+        ("(ab*)*c", "ic_ice_niceleyici"),
+        ("(x+){2}", "ic_ice_niceleyici"),
+        ("(?=x)BY", "bakis"),
+        ("(?!x)BY", "bakis"),
+        ("(?<=x)BY", "bakis"),
+        ("(?<!x)BY", "bakis"),
+        (r"(a)\1", "geri_basvuru"),
+        ("(?P<x>a)(?P=x)", "adli_geri_basvuru"),
+        ("(?(1)a|b)", "kosullu"),
+        ("(?>ab)", "atomik"),
+        (r"\p{L}x", "unicode_sinifi"),
+        (r"\P{L}x", "unicode_sinifi"),
+        ("ab*+", "sahiplenici"),
+        ("ab++", "sahiplenici"),
+        ("ab?+", "sahiplenici"),
+        ("a{2}+b", "sahiplenici"),
+        ("(ab", "derlenemez"),
+        ("BY-.*", "genis"),
+        ("BY-[0-9]+", "genis"),
+        ("[A-Z]{65}", "genis"),
+        ("a?", "fazla_genel"),
+        ("x*", "genis"),
+        ("x{0,3}", "fazla_genel"),
+        ("[a-z]", "fazla_genel"),
+        (r"\b", "fazla_genel"),
+    ],
+)
+def test_desen_reddi(desen: str, neden: str) -> None:
+    assert pd.desen_reddi(desen) == neden
+
+
+@pytest.mark.parametrize("desen", [BAYI, r"\bTR-[A-Z]{2}[0-9]{4}\b", "(?:BY|BZ)-[0-9]{5}"])
+def test_desen_kabul(desen: str) -> None:
+    assert pd.desen_reddi(desen) is None
+
+
+@pytest.mark.parametrize("tur", ["IBAN", "TCKN", "EMAIL", "PHONE"])
+def test_yerlesik_tur_cakismasi_reddedilir(tur: str) -> None:
+    assert pd.oge_reddi(tur, BAYI) == "yerlesik_tur"
+
+
+@pytest.mark.parametrize("tur", ["bayi", "1BAYI", "BAYI KODU", "B" * 33])
+def test_tur_bicimi(tur: str) -> None:
+    assert pd.tur_reddi(tur) == "tur_bicimi"
+
+
+# ------------------------------------------------------------------ yayın modeli + özet
+
+
+def _yayin(pid: str = A, desenler: list[dict[str, Any]] | None = None, **kw: Any) -> dict:
+    desenler = [{"kind": "BAYI_KODU", "pattern": BAYI}] if desenler is None else desenler
+    veri = {
+        "pid": pid,
+        "policy_version": "p-3",
+        "pii_patterns": desenler,
+        "pii_patterns_digest": pd.desen_ozeti(desenler),
+        "published_at": datetime.now(UTC).isoformat(),
+    }
+    veri.update(kw)
+    return veri
+
+
+def test_ozet_sozlesme_bicimi() -> None:
+    # sha256('[{"kind":"BAYI_KODU","pattern":"\\bBY-[0-9]{5}\\b"}]') — anahtar sıralı, boşluksuz.
+    import hashlib
+
+    beklenen = hashlib.sha256(
+        b'[{"kind":"BAYI_KODU","pattern":"\\\\bBY-[0-9]{5}\\\\b"}]'
+    ).hexdigest()
+    assert pd.desen_ozeti([{"kind": "BAYI_KODU", "pattern": BAYI}]) == "sha256:" + beklenen
+    assert pd.desen_ozeti([]) == "sha256:" + hashlib.sha256(b"[]").hexdigest()
+
+
+def test_yayin_modeli_ve_ozet() -> None:
+    desenler = [{"kind": "BAYI_KODU", "pattern": BAYI, "proposal_id": "prop-1"}]
+    y = pd.PiiDesenYayini.model_validate(_yayin(desenler=desenler))
+    assert y.ozet_gecerli()  # proposal_id özete girmez
+    bozuk = pd.PiiDesenYayini.model_validate(_yayin(pii_patterns_digest="sha256:" + "0" * 64))
+    assert not bozuk.ozet_gecerli()
+    assert pd.PiiDesenYayini.model_validate(_yayin(desenler=[])).ozet_gecerli()
+
+
+@pytest.mark.parametrize(
+    "bozuk",
+    [
+        {"policy_version": "3"},
+        {"pii_patterns_digest": "md5:abc"},
+        {"pii_patterns": [{"kind": "bayi", "pattern": BAYI}]},
+        {"pii_patterns": [{"kind": "BAYI", "pattern": "x" * 257}]},
+        {"pii_patterns": [{"kind": f"K{i}", "pattern": BAYI} for i in range(17)]},
+        {"published_at": "dün"},
+    ],
+)
+def test_yayin_modeli_semaya_uymayani_reddeder(bozuk: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        pd.PiiDesenYayini.model_validate(_yayin(**bozuk))
+
+
+def test_suz_gecersizleri_sayar() -> None:
+    y = pd.PiiDesenYayini.model_validate(
+        _yayin(
+            desenler=[
+                {"kind": "BAYI_KODU", "pattern": BAYI},
+                {"kind": "KOTU", "pattern": "(a+)+"},
+                {"kind": "IBAN", "pattern": BAYI},
+            ]
+        )
+    )
+    assert pd.suz(y.pii_patterns) == ([{"kind": "BAYI_KODU", "pattern": BAYI}], 1 + 1)
+
+
+# ------------------------------------------------------------------ ek_desenler
+
+
+def _yaz(engine: Engine, pid: str, seq: str, desenler: list[dict[str, str]], pv: str = "p-1"):
+    with engine.begin() as c:
+        depo.pii_desen_yaz(
+            c,
+            pid,
+            policy_version=pv,
+            desenler=desenler,
+            reddedilen=0,
+            ozet=pd.desen_ozeti(desenler),
+            feed_seq=seq,
+        )
+
+
+def test_ek_desenler_en_son_surumu_okur_ve_proje_izole(engine: Engine) -> None:
+    _yaz(engine, A, "s1", [{"kind": "ESKI", "pattern": r"\bES-[0-9]{3}\b"}])
+    _yaz(engine, A, "s2", [{"kind": "BAYI_KODU", "pattern": BAYI}], pv="p-2")
+    assert [r.kind for r in ek_desenler(A)] == ["BAYI_KODU"]
+    assert ek_desenler(B) == ()  # A projesinin deseni B'de yok
+    assert ek_desenler(None) == ()
+
+
+def test_ek_desenler_onbellek_ve_gecersiz_kilma(engine: Engine) -> None:
+    _yaz(engine, A, "s1", [{"kind": "BAYI_KODU", "pattern": BAYI}])
+    assert [r.kind for r in ek_desenler(A)] == ["BAYI_KODU"]
+    _yaz(engine, A, "s2", [])  # yeni sürüm desenleri kaldırdı
+    assert [r.kind for r in ek_desenler(A)] == ["BAYI_KODU"]  # TTL içinde önbellek
+    hazirla.ek_desen_onbellegini_temizle(A)
+    assert ek_desenler(A) == ()
+
+
+def test_ek_desenler_yuklerken_yeniden_dogrular(engine: Engine) -> None:
+    # Doğrulamayı atlatıp tabloya yazılmış (ör. eski sürüm kuralı) desen maskeleyiciye girmez.
+    _yaz(
+        engine,
+        A,
+        "s1",
+        [{"kind": "KOTU", "pattern": "(a+)+$"}, {"kind": "BAYI_KODU", "pattern": BAYI}]
+        + [{"kind": f"K{i}", "pattern": rf"\bK{i}-[0-9]{{4}}\b"} for i in range(20)],
+    )
+    kinds = [r.kind for r in ek_desenler(A)]
+    assert "KOTU" not in kinds and kinds[0] == "BAYI_KODU"
+    assert len(kinds) == hazirla.EK_DESEN_TAVANI
+
+
+def test_ek_desenler_veritabani_okunamazsa_bos(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import tp_core.db as tp_db
+
+    def _patla() -> Any:
+        raise RuntimeError("db yok")
+
+    monkeypatch.setattr(tp_db, "get_engine", _patla)
+    with caplog.at_level("WARNING"):
+        assert ek_desenler(A) == ()
+    assert any("okunamadı" in r.getMessage() for r in caplog.records)
+
+
+# ------------------------------------------------------------------ AP yükü / LLM yolu
+
+
+def _hazirla(pid: str, metin: str = METIN):
+    istek = GuardRequest(
+        project_id=pid,
+        system="tp.assistant",
+        channel="input",
+        segments=[GuardSegment(id="s", text=metin)],
+    )
+    with proje_icinde(pid):
+        return GuardClient(bilinen_sirlar=(), llm_maskeleme="off").prepare(istek)
+
+
+def test_prepare_ap_yukunde_ek_deseni_maskeler(engine: Engine) -> None:
+    _yaz(engine, A, "s1", [{"kind": "BAYI_KODU", "pattern": BAYI}])
+    h = _hazirla(A)
+    assert h.istek.segments[0].text == "Bayi <<PII_BAYI_KODU_1>> siparişi"
+    pii = next(s for s in h.istek.signals if s.id == "pii_masked")
+    assert pii.counts == {"BAYI_KODU": 1}
+    # Proje izolasyonu: B'nin AP yükünde A'nın deseni uygulanmaz.
+    assert _hazirla(B).istek.segments[0].text == METIN
+
+
+def test_baglamdaki_proje_ile_oturum(engine: Engine) -> None:
+    """`GuardClient()._oturum()` (pid'siz; asistan etkileşim kaydı) bağlamdaki projeyi kullanır."""
+    _yaz(engine, A, "s1", [{"kind": "BAYI_KODU", "pattern": BAYI}])
+    with proje_icinde(A):
+        maskeli, _ = GuardClient()._oturum().mask_text(METIN)
+    assert maskeli == "Bayi <<PII_BAYI_KODU_1>> siparişi"
+
+
+def test_llm_mesaj_oturumu_ek_deseni_maskelemez(engine: Engine) -> None:
+    """LLM'e giden asistan mesajı maskelemesi değişmedi (replay anahtarları korunur)."""
+    _yaz(engine, A, "s1", [{"kind": "BAYI_KODU", "pattern": BAYI}])
+    with proje_icinde(A):
+        assert ek_desenler(A)  # desen projede etkin
+        for acik in (True, False):
+            o = mesaj_oturumu(PiiMasker(enabled=acik))
+            maskeli, bulunan = o.mask_text(METIN)
+            assert maskeli == METIN and bulunan == []

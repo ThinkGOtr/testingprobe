@@ -595,3 +595,136 @@ def test_istisna_incelemesi_yeniden_inceleme_baslatir(
             )
         ).scalar_one()
     assert durum == "in_review" and kaldir == 1
+
+
+# ------------------------------------- policy.published (Kurulum Zekâsı ek PII desenleri)
+
+BAYI = r"\bBY-[0-9]{5}\b"
+
+
+def _politika(
+    seq: str,
+    pid: str = P1,
+    desenler: list[dict[str, Any]] | None = None,
+    *,
+    olay_pid: str | None = None,
+    ozet: str | None = None,
+    pv: str = "p-3",
+) -> dict[str, Any]:
+    from tp_core.integrations.agent_probe.guard.pii_desen import desen_ozeti
+
+    desenler = [{"kind": "BAYI_KODU", "pattern": BAYI}] if desenler is None else desenler
+    return {
+        "seq": seq,
+        "type": "policy.published",
+        "ts": datetime.now(UTC).isoformat(),
+        "project_id": olay_pid or pid,
+        "data": {
+            "pid": pid,
+            "policy_version": pv,
+            "pii_patterns": desenler,
+            "pii_patterns_digest": ozet or desen_ozeti(desenler),
+            "published_at": datetime.now(UTC).isoformat(),
+        },
+    }
+
+
+def _denetimler(engine: Engine, eylem: str) -> list[dict[str, Any]]:
+    with engine.connect() as c:
+        return list(
+            c.execute(
+                text("SELECT ozet FROM audit_event WHERE eylem = :e ORDER BY id"), {"e": eylem}
+            ).scalars()
+        )
+
+
+def test_feed_politika_yayini_desenleri_yazar_ve_maskeleyiciyi_besler(
+    engine: Engine, ap: SahteAp
+) -> None:
+    from tp_core.integrations.agent_probe.guard.hazirla import (
+        ek_desen_onbellegini_temizle,
+        ek_desenler,
+    )
+
+    ek_desen_onbellegini_temizle()
+    assert ek_desenler(P1) == ()  # önbelleğe boş küme girer
+    ap.feed = [
+        _politika(
+            "s1",
+            desenler=[
+                {"kind": "BAYI_KODU", "pattern": BAYI, "proposal_id": "prop-1"},
+                {"kind": "KOTU", "pattern": "(a+)+"},
+            ],
+        )
+    ]
+    with proje_icinde(P1):
+        s1 = mirror.tur(engine, P1, gateway_mode="live")
+        mirror.tur(engine, P1, gateway_mode="live")  # aynı feed tekrar: idempotent
+    assert s1.hata is None and s1.feed_olay == 1
+    with engine.connect() as c:
+        rows = c.execute(
+            text(
+                "SELECT project_id, policy_version, desenler, reddedilen, feed_seq "
+                "FROM guard_pii_desen"
+            )
+        ).all()
+        assert depo.imlec_oku(c, P1) == "c1"
+    assert rows == [(P1, "p-3", [{"kind": "BAYI_KODU", "pattern": BAYI}], 1, "s1")]
+    assert _denetimler(engine, "agent_probe.pii_desen_yayini") == [
+        {"policy_version": "p-3", "desen": 1, "reddedilen": 1}
+    ]
+    # Önbellek feed yazınca geçersiz kılındı; P2'de desen yok.
+    assert [r.kind for r in ek_desenler(P1)] == ["BAYI_KODU"]
+    assert ek_desenler(P2) == ()
+
+    # Yeni sürüm desenleri kaldırır → ek desen bırakılır.
+    ap.feed = [_politika("s2", desenler=[], pv="p-4")]
+    ap.feed_imlec = "c2"
+    with proje_icinde(P1):
+        mirror.tur(engine, P1, gateway_mode="live")
+    assert ek_desenler(P1) == ()
+
+
+def test_feed_politika_pid_uyusmazligi_yazilmaz(engine: Engine, ap: SahteAp) -> None:
+    ap.feed = [_politika("s1", pid=P2, olay_pid=P1)]
+    with proje_icinde(P1):
+        s = mirror.tur(engine, P1, gateway_mode="live")
+    assert s.hata is None
+    with engine.connect() as c:
+        assert c.execute(text("SELECT count(*) FROM guard_pii_desen")).scalar_one() == 0
+        assert depo.imlec_oku(c, P1) == "c1"
+    assert _denetimler(engine, "agent_probe.pid_uyusmazligi") == [
+        {"kanal": "feed", "seq": "s1", "tur": "policy.published"}
+    ]
+
+
+def test_feed_politika_ozet_uyusmazligi_yazilmaz(engine: Engine, ap: SahteAp) -> None:
+    ap.feed = [_politika("s1", ozet="sha256:" + "0" * 64)]
+    with proje_icinde(P1):
+        mirror.tur(engine, P1, gateway_mode="live")
+    with engine.connect() as c:
+        assert c.execute(text("SELECT count(*) FROM guard_pii_desen")).scalar_one() == 0
+        assert depo.imlec_oku(c, P1) == "c1"
+    reddi = _denetimler(engine, "agent_probe.pii_desen_reddi")
+    assert reddi == [
+        {"seq": "s1", "policy_version": "p-3", "neden": "ozet_uyusmazligi", "desen": 1}
+    ]
+    assert BAYI not in json.dumps(reddi)  # desen metni denetime yazılmaz
+
+
+def test_feed_politika_bozuk_veri_imleci_kilitlemez(engine: Engine, ap: SahteAp) -> None:
+    bozuk = _politika("s1")
+    bozuk["data"]["pii_patterns"] = "hepsi"
+    bozuk2 = _politika("s2")
+    bozuk2["data"] = {"policy_version": "p-9; DROP"}
+    ap.feed = [bozuk, bozuk2, _politika("s3")]
+    with proje_icinde(P1):
+        s = mirror.tur(engine, P1, gateway_mode="live")
+    assert s.hata is None and s.feed_olay == 3
+    with engine.connect() as c:
+        assert depo.imlec_oku(c, P1) == "c1"
+        assert c.execute(text("SELECT feed_seq FROM guard_pii_desen")).scalars().all() == ["s3"]
+    assert _denetimler(engine, "agent_probe.pii_desen_reddi") == [
+        {"seq": "s1", "policy_version": "p-3", "neden": "sema"},
+        {"seq": "s2", "policy_version": None, "neden": "sema"},
+    ]

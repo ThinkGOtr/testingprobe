@@ -19,6 +19,10 @@ Migrasyon 0058 (`0058_guard_icerik`): `guard_icerik` — asenkron aynanın maske
 (gözlemde araç sonucunun tam gövdesi, codegen çıktısı, gereksinim girdisi). Append-only DEĞİL:
 `tp_app` SELECT/INSERT/DELETE; satır gönderim sonucu yazılınca ya da 8 gün sonra silinir.
 
+Migrasyon 0060 (`0060_guard_pii_desen`): `guard_pii_desen` — AP'nin proje için onayladığı ek PII
+desenleri (feed `policy.published`; yalnız doğrulamayı geçen `{kind, pattern}` listesi). Append-only
+(`tp_app` SELECT/INSERT); geçerli küme projenin en son satırıdır.
+
 Migrasyon 0054 (`0054_ap_entegrasyon`):
 
 - `ai_sistemi_eslemesi`: `urun_kodu → ai_system_id` geri alınabilir eşleme (§5.4d veri göçü).
@@ -32,7 +36,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, Index, UniqueConstraint, text
+from sqlalchemy import Boolean, Index, Integer, String, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -199,6 +203,25 @@ class GuardFeedImlec(ProjeKapsamli, Base):
 
     id: Mapped[uuid.UUID] = uuid_pk()
     imlec: Mapped[str]
+    olusturma: Mapped[datetime] = olusturma_col()
+
+
+class GuardPiiDesen(ProjeKapsamli, Base):
+    __tablename__ = "guard_pii_desen"
+    __table_args__ = (
+        UniqueConstraint("project_id", "feed_seq", name="guard_pii_desen_feed_uq"),
+        Index("guard_pii_desen_proje_ix", "project_id", "olusturma"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    policy_version: Mapped[str] = mapped_column(String(32))
+    # [{kind, pattern}] — yalnız `pii_desen.desen_reddi`'ni geçenler.
+    desenler: Mapped[list[Any]] = mapped_column(
+        JSONB, server_default=text("'[]'::jsonb"), default=list
+    )
+    reddedilen: Mapped[int] = mapped_column(Integer, server_default=text("0"), default=0)
+    ozet: Mapped[str] = mapped_column(String(80))
+    feed_seq: Mapped[str] = mapped_column(String(64))
     olusturma: Mapped[datetime] = olusturma_col()
 
 
