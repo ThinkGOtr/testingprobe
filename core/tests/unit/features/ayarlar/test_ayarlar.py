@@ -393,3 +393,111 @@ def test_alan_coklu_secim_ve_etiketler() -> None:
     tek_k = {**k, "type": "enum", "enum": ["a"], "items_enum": None}
     tek = _alan(tek_k, {}, {}, duzenlenebilir=True)
     assert "coklu_secenekler" not in tek and tek["secenekler"] == ["a"]
+
+
+# ------------------------------------------------- ürün sahibi ilkesi: tek düzenleme yeri TP
+
+# Home 4a584a5 (2026-12-11): `surface: product` T sınıfı, Home'un artık YAZMADIĞI tp.* anahtarları
+# (Home proje sayfasında salt okunur + "Testing Probe'da düzenle ↗" → TP /ayarlar). Kaynak: Home
+# `settings/registry/tp.yaml` + `KeyDef.product_writes`. Biri TP'de düzenlenemezse ayar hiçbir
+# yerden düzenlenemez: liste Home ile birlikte güncellenmeli.
+# Sütunlar: anahtar, tür, örnek değer, seçenekler.
+URUN_SAHIBI: tuple[tuple[str, str, Any, list[str] | None], ...] = (
+    ("tp.jira.mention_analyst", "string", "712020:analist", None),
+    ("tp.jira.mention_po", "string", "712020:po", None),
+    ("tp.jira.mention_engineer", "string", "712020:muh", None),
+    ("tp.jira.mention_tester", "string", "712020:test", None),
+    ("tp.test_management.type", "enum", "xray", ["jira", "xray"]),
+    ("tp.jira.trigger_enabled", "bool", True, None),
+    ("tp.jira.trigger_status", "string", "QA To Do", None),
+    ("tp.jira.trigger_interval_s", "int", 120, None),
+    ("tp.jira.trigger_auto_case", "bool", False, None),
+    ("tp.repo.evidence_name", "string", "kanit", None),
+    ("tp.repo.e2e_root", "string", "e2e", None),
+    ("tp.repo.e2e_java_root", "string", "e2e-java", None),
+    ("tp.repo.e2e_app_root", "string", "e2e-app", None),
+    ("tp.repo.e2e_python_root", "string", "e2e-python", None),
+    ("tp.repo.e2e_csharp_root", "string", "e2e-csharp", None),
+    ("tp.repo.e2e_app_python_root", "string", "e2e-app-python", None),
+    ("tp.repo.e2e_app_csharp_root", "string", "e2e-app-csharp", None),
+    ("tp.repo.android_kotlin_root", "string", "android-kotlin", None),
+    ("tp.repo.ios_swift_root", "string", "ios-swift", None),
+    ("tp.repo.app_paths", "list", ["src/"], None),
+    ("tp.repos.android.test_root", "string", "android", None),
+    ("tp.repos.android.test_root_python", "string", "android-py", None),
+    ("tp.repos.android.test_root_kotlin", "string", "android-kt", None),
+    ("tp.repos.android.app_paths", "list", ["app/"], None),
+    ("tp.repos.android.required_checks", "list", ["build"], None),
+    ("tp.repos.ios.test_root", "string", "ios", None),
+    ("tp.repos.ios.test_root_python", "string", "ios-py", None),
+    ("tp.repos.ios.test_root_swift", "string", "ios-swift", None),
+    ("tp.repos.ios.app_paths", "list", ["ios/"], None),
+    ("tp.repos.ios.required_checks", "list", ["build"], None),
+    ("tp.repos.windows.test_root", "string", "windows", None),
+    ("tp.repos.windows.test_root_python", "string", "windows-py", None),
+    ("tp.repos.windows.test_root_csharp", "string", "windows-cs", None),
+    ("tp.repos.windows.app_paths", "list", ["win/"], None),
+    ("tp.repos.windows.required_checks", "list", ["build"], None),
+    ("tp.ci.required_checks", "list", ["ci"], None),
+    ("tp.web.languages", "list", ["ts", "java"], ["ts", "java", "python", "csharp"]),
+    ("tp.android.languages", "list", ["kotlin"], ["java", "python", "kotlin"]),
+    ("tp.ios.languages", "list", ["swift"], ["java", "python", "swift"]),
+    ("tp.windows.languages", "list", ["csharp"], ["java", "python", "csharp"]),
+    ("tp.ci.nightly_time", "enum", "02:00", ["kapali", "02:00"]),
+    ("tp.ci.sauce_triggers", "list", ["push"], ["pr", "push", "deploy", "nightly", "manual"]),
+    ("tp.demo.reset_enabled", "bool", True, None),
+)
+
+
+def _urun_sahibi_sema() -> dict[str, Any]:
+    keys: list[dict[str, Any]] = []
+    for tam, tur, _ornek, secenek in URUN_SAHIBI:
+        k: dict[str, Any] = {"full_key": tam, "type": tur, "class": "T", "surface": "product",
+                             "group": tam.split(".")[1], "label": {"tr": tam},
+                             "editable_in_product": True}  # fmt: skip
+        if secenek and tur == "enum":
+            k["enum"] = secenek
+        elif secenek:
+            k["items_enum"] = secenek
+        keys.append(k)
+    return {**SEMA, "keys": [*SEMA["keys"], *keys]}
+
+
+def test_urun_sahibi_listesi_43_tp_anahtari() -> None:
+    assert len({a for a, *_ in URUN_SAHIBI}) == len(URUN_SAHIBI) == 43
+
+
+def test_urun_sahibi_anahtarlarin_hepsi_yerelde_yazilabilir(ayar_home: AyarHome) -> None:
+    """Her anahtar Home'a gider (yerel süzgeç reddetmez) ve kullanıcı adına PATCH'lenir."""
+    ayar_home.sema = _urun_sahibi_sema()
+    s = urun_ayari.sema(PID)
+    assert {a for a, *_ in URUN_SAHIBI} <= set(urun_ayari.duzenlenebilir_anahtarlar(s))
+    degerler = {a: ornek for a, _t, ornek, _s in URUN_SAHIBI}
+    urun_ayari.yaz(PID, BAGLAM, degerler)
+    ((_m, _p, _b, govde),) = ayar_home.yollar("/v1/config")
+    assert govde == {"project": PID, "values": degerler}
+
+
+def test_urun_sahibi_anahtarlari_ayarlar_ekraninda_duzenlenebilir(
+    home_kipi: AyarHome, api: TestClient, make_user: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tp_core.features.ayarlar import api as ayarlar_api
+
+    monkeypatch.setattr(ayarlar_api, "_oturum_baglami", lambda o: BAGLAM)
+    home_kipi.sema = _urun_sahibi_sema()
+    _giris(api, make_user("engineer"))
+    v = api.get("/settings").json()
+    alanlar = {a["anahtar"]: a for g in v["gruplar"] for a in g["alanlar"]}
+    for tam, tur, _ornek, secenek in URUN_SAHIBI:
+        assert tam in alanlar, tam
+        assert alanlar[tam]["duzenlenebilir"] is True, tam
+        assert alanlar[tam]["tur"] == tur, tam
+        if secenek and tur == "list":
+            assert alanlar[tam]["coklu_secenekler"] == secenek, tam
+    assert not any(k["alanlar"] and k["bolum"] == "tp" for k in v["ortak"])
+    home_kipi.patch_govde = {"changed": [a for a, *_ in URUN_SAHIBI], "warnings": []}
+    degerler = {a: ornek for a, _t, ornek, _s in URUN_SAHIBI}
+    r = api.put("/settings", json={"values": degerler})
+    assert r.status_code == 200, r.text
+    ((_m, _p, _b, govde),) = home_kipi.yollar("/v1/config")
+    assert govde["values"] == degerler
