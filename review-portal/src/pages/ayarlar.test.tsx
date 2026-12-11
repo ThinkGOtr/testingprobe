@@ -175,4 +175,48 @@ describe("Ayarlar", () => {
     expect(okunurDeger({ name: "Postgres" })).toBe("Postgres");
     expect(okunurDeger(["a", 2])).toBe("a, 2");
   });
+
+  it("tek düzenleme yeri: items_enum listesi onay kutularıyla düzenlenir, hepsi kaldırılınca boş liste yazılır", async () => {
+    const cagrilar = izle((c) => {
+      if (c.method === "PUT") return { ayarlar: null, degisen: ["tp.ci.sauce_triggers"] };
+      if (c.method !== "GET" || c.path !== "/settings") return undefined;
+      return {
+        kaynak: "home",
+        proje: { pid: "p1", ad: "Bayi Portalı" },
+        duzenlenebilir: true,
+        yeniden_giris_gerekli: false,
+        gruplar: [
+          {
+            grup: "ci",
+            etiket: "CI",
+            alanlar: [
+              {
+                anahtar: "tp.ci.sauce_triggers",
+                etiket: "Cihaz bulutu tetikleri",
+                tur: "list",
+                duzenlenebilir: true,
+                coklu_secenekler: ["pr", "push"],
+                secenek_etiketleri: { pr: "Çekme isteği (PR)", push: "Dala gönderim (push)" },
+                deger: ["push"],
+              },
+            ],
+          },
+        ],
+        ortak: [],
+        home_links: {},
+        bekleyen: [],
+        bakim: null,
+      };
+    });
+    await oturumAc("muhendis");
+    uygulama();
+    const kutular = await screen.findByTestId("coklu-tp.ci.sauce_triggers");
+    expect(within(kutular).getByLabelText("Dala gönderim (push)")).toBeChecked();
+    await userEvent.click(within(kutular).getByLabelText("Çekme isteği (PR)"));
+    await userEvent.click(within(kutular).getByLabelText("Dala gönderim (push)"));
+    await userEvent.click(within(screen.getByTestId("grup-ci")).getByRole("button", { name: "Kaydet" }));
+    await waitFor(() => expect(cagrilar.some((c) => c.method === "PUT")).toBe(true));
+    expect(cagrilar.find((c) => c.method === "PUT")!.govde).toEqual({ values: { "tp.ci.sauce_triggers": ["pr"] }, secrets: {} });
+    expect(gonderilecekDeger({ anahtar: "a", etiket: "a", tur: "list", duzenlenebilir: true, coklu_secenekler: ["x"] }, "")).toEqual({ deger: [] });
+  });
 });

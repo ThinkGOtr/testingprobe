@@ -17,7 +17,8 @@ istek GÖNDERİLMEZ: `GET` boş ve `kullanilabilir: false` döner (zil sayısı 
 işaretleme `409 bildirim_yok`. Token hiçbir log satırına yazılmaz.
 
 `GET` yanıtı: `{kullanilabilir, okunmamis, ogeler: [{id, template_key, params, deep_link, severity,
-mandatory, created_at, read_at}]}`. Yerel kip, AI Probe kimliği olmayan oturum ya da Home'a
+mandatory, created_at, read_at, resolved_at}]}` (`resolved_at`: sağlık bildirimi düzeldi; Home
+şeridi duman Ö-6). Yerel kip, AI Probe kimliği olmayan oturum ya da Home'a
 ulaşılamaması `kullanilabilir: false` ve boş liste döner (portal sayıyı gizler; hata vermez).
 """  # noqa: E501
 
@@ -46,6 +47,7 @@ ITEM_ID_RE = re.compile(r"^[0-9a-f]{24}$")
 SEVERITIES = frozenset({"info", "warning", "critical"})
 _ALANLAR = (
     "id", "template_key", "params", "deep_link", "severity", "mandatory", "created_at", "read_at",
+    "resolved_at",
 )  # fmt: skip
 
 

@@ -20,6 +20,8 @@ export interface Bildirim {
   /** Unix saniye. */
   created_at: number | null;
   read_at: number | null;
+  /** Unix saniye; sağlık bildirimi düzeldiyse (Home duman Ö-6). Eski Home göndermez → null. */
+  resolved_at: number | null;
 }
 
 export interface BildirimKutusu {
@@ -44,6 +46,7 @@ function bildirimUyarla(ham: unknown): Bildirim | null {
     mandatory: ham.mandatory === true,
     created_at: sayi(ham.created_at),
     read_at: sayi(ham.read_at),
+    resolved_at: sayi(ham.resolved_at),
   };
 }
 

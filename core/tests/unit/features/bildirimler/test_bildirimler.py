@@ -30,6 +30,7 @@ from tp_core.home_config import urun_ayari
 IID = "0123456789abcdef01234567"
 ALANLAR = (
     "id", "template_key", "params", "deep_link", "severity", "mandatory", "created_at", "read_at",
+    "resolved_at",
 )  # fmt: skip
 
 
@@ -44,6 +45,7 @@ def _oge(**ek: Any) -> dict[str, Any]:
         "mandatory": True,
         "created_at": 1_764_500_000,
         "read_at": None,
+        "resolved_at": None,
         **ek,
     }
 

@@ -370,3 +370,26 @@ def test_home_invalid_values_alanlarla_iletilir(
     home_kipi.kapali = True
     r = api.put("/settings", json={"values": {"tp.ci.nightly_hour": 3}})
     assert r.status_code == 503 and r.json()["kod"] == "home_unavailable"
+
+
+def test_alan_coklu_secim_ve_etiketler() -> None:
+    """Tek düzenleme yeri (koordinatör, 2026-12-11): `surface: product` T anahtarları TP'de
+    düzenlenir; `items_enum` listeleri onay kutusu olarak çizilsin diye seçenekler ve
+    `enum_labels` Türkçe etiketleri portala geçer."""
+    from tp_core.features.ayarlar.api import _alan
+
+    k = {
+        "full_key": "tp.ci.sauce_triggers",
+        "type": "list",
+        "label": {"tr": "Cihaz bulutu tetikleri"},
+        "items_enum": ["pr", "push", "deploy"],
+        "enum_labels": {"pr": {"tr": "Çekme isteği (PR)", "en": "Pull request"}, "push": "Push"},
+        "default": ["push"],
+    }
+    a = _alan(k, {}, {}, duzenlenebilir=True)
+    assert a["coklu_secenekler"] == ["pr", "push", "deploy"]
+    assert a["secenek_etiketleri"] == {"pr": "Çekme isteği (PR)", "push": "Push"}
+    assert a["deger"] == ["push"] and a["duzenlenebilir"] is True
+    tek_k = {**k, "type": "enum", "enum": ["a"], "items_enum": None}
+    tek = _alan(tek_k, {}, {}, duzenlenebilir=True)
+    assert "coklu_secenekler" not in tek and tek["secenekler"] == ["a"]

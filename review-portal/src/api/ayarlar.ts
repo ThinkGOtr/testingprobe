@@ -13,6 +13,10 @@ export interface AyarAlani {
   gelismis?: boolean;
   yardim?: string;
   secenekler?: string[];
+  /** Çoklu seçim listesi (Home `items_enum`): onay kutuları; değer dizi. */
+  coklu_secenekler?: string[];
+  /** Seçenek değeri → Türkçe etiket (Home `enum_labels`). */
+  secenek_etiketleri?: Record<string, string>;
   deger?: unknown;
   sir?: boolean;
   sir_tanimli?: boolean;

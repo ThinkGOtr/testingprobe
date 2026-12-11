@@ -33,6 +33,8 @@ function formDegeri(a: AyarAlani): string | boolean {
 export function gonderilecekDeger(a: AyarAlani, v: string | boolean): { deger?: unknown; hata?: string } {
   if (a.tur === "bool") return { deger: v === true };
   const metin = String(v).trim();
+  // Çoklu seçimde hiçbir kutu işaretli değilse boş liste yazılır (varsayılana dönüş değil).
+  if (a.tur === "list" && a.coklu_secenekler?.length) return { deger: metin ? metin.split(",").map((x) => x.trim()).filter(Boolean) : [] };
   if (metin === "") return { deger: null };
   if (a.tur === "int") return /^-?\d+$/.test(metin) ? { deger: Number(metin) } : { hata: "Tam sayı olmalı." };
   if (a.tur === "float") return Number.isFinite(Number(metin)) ? { deger: Number(metin) } : { hata: "Sayı olmalı." };
@@ -137,6 +139,35 @@ function OrtakKart({ kartlar }: { kartlar: OrtakAyarKarti[] }) {
   );
 }
 
+/** `items_enum` listesi: onay kutuları; form değeri virgülle ayrılmış metindir (seçenek sırasıyla). */
+function CokluSecim({ a, deger, degistir, pasif }: { a: AyarAlani; deger: string; degistir: (v: string) => void; pasif: boolean }) {
+  const secili = new Set(deger.split(",").map((x) => x.trim()).filter(Boolean));
+  const secenekler = a.coklu_secenekler ?? [];
+  return (
+    <fieldset className="alan-coklu" data-testid={`coklu-${a.anahtar}`}>
+      <legend className="etiket">{a.etiket}</legend>
+      {secenekler.map((s) => (
+        <label key={s} className="alan-satir">
+          <input
+            type="checkbox"
+            checked={secili.has(s)}
+            disabled={pasif}
+            onChange={(e) => {
+              const yeni = new Set(secili);
+              if (e.target.checked) yeni.add(s);
+              else yeni.delete(s);
+              // Seçenek dışı eski değerler korunur (Home doğrular).
+              const sirali = [...secenekler.filter((x) => yeni.has(x)), ...[...yeni].filter((x) => !secenekler.includes(x))];
+              degistir(sirali.join(", "));
+            }}
+          />{" "}
+          {a.secenek_etiketleri?.[s] ?? s}
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
 function AyarAlaniGirdisi({ a, deger, degistir, kapali, hata }: { a: AyarAlani; deger: string | boolean; degistir: (v: string | boolean) => void; kapali: boolean; hata?: string }) {
   const id = useId();
   const pasif = kapali || !a.duzenlenebilir;
@@ -157,13 +188,17 @@ function AyarAlaniGirdisi({ a, deger, degistir, kapali, hata }: { a: AyarAlani; 
         </>
       ) : (
         <>
-          <label htmlFor={id}>{a.etiket}</label>
-          {a.secenekler ? (
+          {a.coklu_secenekler?.length ? (
+            <CokluSecim a={a} deger={String(deger)} degistir={degistir} pasif={pasif} />
+          ) : (
+            <label htmlFor={id}>{a.etiket}</label>
+          )}
+          {a.coklu_secenekler?.length ? null : a.secenekler ? (
             <select id={id} value={String(deger)} disabled={pasif} onChange={(e) => degistir(e.target.value)}>
               <option value="">(varsayılan)</option>
               {a.secenekler.map((s) => (
                 <option key={s} value={s}>
-                  {s}
+                  {a.secenek_etiketleri?.[s] ?? s}
                 </option>
               ))}
             </select>

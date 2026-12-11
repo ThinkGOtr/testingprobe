@@ -149,12 +149,17 @@ export function BildirimZili() {
           <ul className="bildirim-zili-liste">
             {kutu.ogeler.map((b) => {
               const href = bildirimHedefi(b.deep_link, home);
-              const sinif = `bildirim-zili-oge onem-${b.severity}${b.read_at == null ? " okunmamis" : ""}`;
+              const cozuldu = b.resolved_at != null;
+              const sinif = `bildirim-zili-oge onem-${cozuldu ? "info" : b.severity}${b.read_at == null ? " okunmamis" : ""}${cozuldu ? " cozuldu" : ""}`;
               const govde = (
                 <>
                   <span className="bildirim-zili-metin">{bildirimMetni(b)}</span>
                   <span className="bildirim-zili-meta soluk kucuk">
-                    {ONEM_ETIKETI[b.severity]}
+                    {cozuldu ? (
+                      <span data-testid="bildirim-cozuldu">Çözüldü{b.resolved_at != null && <> ({zaman(b.resolved_at)})</>}</span>
+                    ) : (
+                      ONEM_ETIKETI[b.severity]
+                    )}
                     {b.created_at != null && <> · {zaman(b.created_at)}</>}
                     {b.mandatory && <> · Zorunlu</>}
                     {b.read_at == null && <span className="gorunmez"> · okunmadı</span>}

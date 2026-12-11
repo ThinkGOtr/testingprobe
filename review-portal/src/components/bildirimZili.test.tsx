@@ -136,7 +136,7 @@ describe("bildirim yardımcıları", () => {
     expect(k).toEqual({
       kullanilabilir: true,
       okunmamis: 0,
-      ogeler: [{ id: "a", template_key: "", params: {}, deep_link: null, severity: "info", mandatory: false, created_at: null, read_at: null }],
+      ogeler: [{ id: "a", template_key: "", params: {}, deep_link: null, severity: "info", mandatory: false, created_at: null, read_at: null, resolved_at: null }],
     });
   });
 
@@ -190,5 +190,14 @@ describe("bildirim yardımcıları", () => {
     );
     const a = await screen.findByTestId("home-yonlendirme");
     expect(a).toHaveAttribute("href", "https://home.test/projects?oid=o1&pid=p1");
+  });
+
+  it("Home duman Ö-6: çözülmüş sağlık bildirimi 'Çözüldü' olarak gösterilir", async () => {
+    const kutu = { ...KUTU, okunmamis: 0, ogeler: [{ ...KUTU.ogeler[0], template_key: "ap.health.unreachable", read_at: 1_764_600_000, resolved_at: 1_764_600_000 }] };
+    kabuk({ "GET /notifications": { govde: kutu } });
+    await userEvent.click(await screen.findByRole("button", { name: "Bildirimler" }));
+    const panel = screen.getByRole("region", { name: "Bildirimler" });
+    expect(within(panel).getByTestId("bildirim-cozuldu")).toHaveTextContent(/^Çözüldü/);
+    expect(within(panel).queryByText(/Kritik/)).toBeNull();
   });
 });
