@@ -161,6 +161,19 @@ def test_ai_systems_k_alanindan_values_bicimi_ve_legacy_yalniz_yedek() -> None:
         "p", _cfg(None, values={"project.ai_systems": [{"id": "tp-assistant", "linked": False}]})
     )
     assert i is not None and not i.tp_assistant_bagli
+    # AP owner bağlantıyı kapattı → asistan kanalı off, diğer kanallar etkilenmez.
+    ayrik = k.installs_ayristir(
+        "p",
+        _cfg(
+            {"state": "shadow", "consent": True, "guard_endpoint": "https://ap/v1/guard"},
+            values={"project.ai_systems": [{"id": "tp-assistant", "linked": False}]},
+        ),
+    )
+    assert ayrik is not None and ayrik.tp_assistant_ayrik and ayrik.guard_acik
+    assert ayrik.kanal_modu("tp.assistant") == "off"
+    assert ayrik.kanal_modu("tp.requirement_review") == "shadow"
+    # İşaret yoksa (varsayılan) ayrık değil.
+    assert not g.tp_assistant_ayrik and g.kanal_modu("tp.assistant") == "shadow"
     # Home alanı yok → legacy yedek.
     j = k.installs_ayristir("p", _cfg(None, installs={}), yedek)
     assert j is not None and [s.id for s in j.ai_systems] == ["legacy-bot"] and j.tp_assistant_bagli

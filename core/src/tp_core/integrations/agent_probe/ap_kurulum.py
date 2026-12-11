@@ -22,6 +22,7 @@ TP'nin tüm AP kip kararları **yalnız** `ApKurulumKaynagi` arayüzünden okunu
 | `ai_systems` | `TP_AP_AI_SYSTEMS` (JSON; geri dönüş) | `values["project.ai_systems"]` (K) |
 | `org_id` | `AIPROBE_ORG_ID` | `org.oid` |
 | `tp_assistant_bagli` | `TP_AP_TP_ASSISTANT_BAGLI` (geri dönüş) | tp-assistant kaydı (K) |
+| `tp_assistant_ayrik` | `TP_AP_TP_ASSISTANT_BAGLI` açıkça yanlış | kayıtta `linked: false` |
 
 Kurallar:
 - `state` onaysız projede **her zaman** `off`; Home `state`'i zaten
@@ -36,6 +37,11 @@ Kurallar:
 - **G3 göç sırası** (Ö14): `home` kipinde Home AI sistemi listesi (tp-assistant hariç) boş ya da
   alan yokken legacy `TP_AP_AI_SYSTEMS` doluysa legacy ürünler korunur (ezilmez) ve
   `agent_probe.g3_gocu_eksik` denetim olayı + uyarı logu yazılır.
+- **"AP'ye bağlı" anahtarı** (`ap.tp_assistant_link`, canlı duman): AP owner'ı bağlantıyı
+  kapatınca Home tp-assistant kaydını `linked: false` yazar. Bu açık işaret (`tp_assistant_ayrik`)
+  asistan kanalını (`tp.assistant`) `off` yapar: TP asistan içeriğini AP'ye göndermez (koruma
+  çağrısı, etkileşim outbox'ı, kuyruktaki etkileşim kurucusu). İşaret yoksa (varsayılan) bağlı
+  sayılır.
 - **Okuma hatası** (Ö12): görünüm okunamazsa projenin son başarılı görünümü (LKG) kullanılır;
   Guard sessizce kapanmaz. Hata `agent_probe.guard_dusus` (kanal `kurulum`) olarak denetime yazılır.
 """
@@ -59,6 +65,7 @@ ApDurumu = Literal["yok", "onay_bekleniyor", "acik", "kapali"]
 STATES: Final[frozenset[str]] = frozenset({"off", "shadow", "enforce_partial", "enforce"})
 MODLAR: Final[frozenset[str]] = frozenset({"off", "shadow", "enforce"})
 TP_ASSISTANT_ID: Final = "tp-assistant"
+ASISTAN_SISTEMI: Final = "tp.assistant"
 
 # Legacy anahtar adları (proje görünümü). K/H sonrası Home `installs`/`project.*` okunur.
 ANAHTAR_STATE: Final = "TP_AP_GUARD_STATE"
@@ -97,6 +104,8 @@ class ApKurulum:
     org_id: str | None = None
     ai_systems: tuple[AiSistemi, ...] = ()
     tp_assistant_bagli: bool = False
+    # Home tp-assistant kaydı açıkça `linked: false` (AP owner bağlantıyı kapattı): kanal off.
+    tp_assistant_ayrik: bool = False
     observed_state: str | None = None
     eval_url: str | None = None
     # CONTRACT v1.10 (1): Home `installs.tp.service_account` — bu projeye erişebilen tek TP
@@ -134,6 +143,8 @@ class ApKurulum:
         """
         if not self.guard_acik:
             return "off"
+        if system == ASISTAN_SISTEMI and self.tp_assistant_ayrik:
+            return "off"
         mod = self.modes.get(system)
         if mod in MODLAR:
             return mod  # type: ignore[return-value]
@@ -157,6 +168,10 @@ class ApKurulumKaynagi(Protocol):
 
 def _bool(deger: str | None) -> bool:
     return (deger or "").strip().lower() in {"1", "true", "yes", "on", "evet"}
+
+
+def _acikca_yanlis(deger: str | None) -> bool:
+    return (deger or "").strip().lower() in {"0", "false", "no", "off", "hayir", "hayır"}
 
 
 def _json(deger: str | None, ad: str, pid: str) -> Any:
@@ -209,6 +224,7 @@ def ayristir(pid: str, degerler: Mapping[str, str | None], org_id: str | None = 
         org_id=(org_id or (degerler.get(ANAHTAR_ORG) or "").strip() or None),
         ai_systems=tuple(sistemler),
         tp_assistant_bagli=_bool(degerler.get(ANAHTAR_TP_ASISTAN_BAGLI)),
+        tp_assistant_ayrik=_acikca_yanlis(degerler.get(ANAHTAR_TP_ASISTAN_BAGLI)),
     )
 
 
@@ -291,6 +307,19 @@ def ai_sistemleri(ham: list[Mapping[str, Any]]) -> tuple[tuple[AiSistemi, ...], 
     return tuple(sistemler), bagli
 
 
+def tp_asistan_ayrik(ham: list[Mapping[str, Any]]) -> bool:
+    """tp-assistant kaydı var ve açıkça `linked: false` mı (AP owner bağlantıyı kapattı)."""
+    return any(
+        isinstance(s, Mapping)
+        and (
+            str(s.get("id") or "").strip() == TP_ASSISTANT_ID
+            or str(s.get("kind") or s.get("tur") or s.get("type") or "") == "tp_assistant"
+        )
+        and s.get("linked") is False
+        for s in ham
+    )
+
+
 def installs_ayristir(
     pid: str, cfg_ham: Mapping[str, Any], yedek: ApKurulum | None = None
 ) -> ApKurulum | None:
@@ -310,16 +339,25 @@ def installs_ayristir(
     oid = org.get("oid") if isinstance(org.get("oid"), str) else None
     if k_listesi is not None:
         sistemler, tp_bagli = ai_sistemleri(k_listesi)
+        tp_ayrik = tp_asistan_ayrik(k_listesi)
     else:
         sistemler = yedek.ai_systems if yedek else ()
         tp_bagli = yedek.tp_assistant_bagli if yedek else False
+        tp_ayrik = yedek.tp_assistant_ayrik if yedek else False
     if not isinstance(installs, Mapping):  # eski Home: installs yok, yalnız AI sistemleri
         taban = yedek or ApKurulum(pid=pid)
-        return replace(taban, ai_systems=sistemler, tp_assistant_bagli=tp_bagli)
+        return replace(
+            taban, ai_systems=sistemler, tp_assistant_bagli=tp_bagli, tp_assistant_ayrik=tp_ayrik
+        )
     ap_ham = installs.get("ap")
     if not isinstance(ap_ham, Mapping):  # L5: AP projede kurulu değil → off
         return ApKurulum(
-            pid=pid, org_id=oid, ai_systems=sistemler, tp_assistant_bagli=tp_bagli, tp_sa=tp_sa
+            pid=pid,
+            org_id=oid,
+            ai_systems=sistemler,
+            tp_assistant_bagli=tp_bagli,
+            tp_assistant_ayrik=tp_ayrik,
+            tp_sa=tp_sa,
         )
     v = ap_blogu(ap_ham)
     onay = v["consent"]
@@ -344,6 +382,7 @@ def installs_ayristir(
         org_id=oid or (yedek.org_id if yedek else None),
         ai_systems=sistemler,
         tp_assistant_bagli=tp_bagli,
+        tp_assistant_ayrik=tp_ayrik,
         observed_state=v["observed_state"],
         tp_sa=tp_sa,
         ap_kayitli=True,

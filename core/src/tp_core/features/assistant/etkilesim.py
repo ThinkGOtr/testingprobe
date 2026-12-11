@@ -3,7 +3,8 @@
 **Gönderim (outbox, referans):** Her asistan turu `done` yazıldığında, mesajı yazan işlemle aynı
 bağlantıda `guard_outbox`'a `tur='interaction', kaynak_tablo='asistan_mesaj', kaynak_id=<mesaj>`
 REFERANSI eklenir (içerik değil). Koşul: projede `modes["tp.assistant"] != off` (gözlem ya da
-koruma) ve mesaj `tetik='ap'` değil (AP çağrıları synthetic; AP zaten biliyor). Tek gönderim
+koruma; AP owner "AP'ye bağlı"yı kapattıysa kanal `off` sayılır — `ApKurulum.tp_assistant_ayrik`)
+ve mesaj `tetik='ap'` değil (AP çağrıları synthetic; AP zaten biliyor). Tek gönderim
 kuralı: asistan için ayrıca `guard_mirror` yapılmaz; AP güvenlik değerlendirmesini etkileşimden
 türetir.
 
@@ -427,9 +428,24 @@ def etkilesim_kaydi(conn: Connection, mesaj_id: uuid.UUID) -> Any | None:
         raise ValueError(f"etkileşim kaydı sözleşmeye uymuyor ({type(exc).__name__})") from None
 
 
+def _ap_baglantisi_kesik(pid: str) -> bool:
+    """AP owner'ı "AP'ye bağlı"yı kapattı mı (Home tp-assistant kaydı `linked: false`). Okunamazsa
+    False (mevcut kanal kuralları geçerli)."""
+    try:
+        from tp_core.integrations.agent_probe.ap_kurulum import kurulum
+
+        return kurulum(pid).tp_assistant_ayrik
+    except Exception:
+        return False
+
+
 @kurucu_kaydet(TUR_ETKILESIM)
 def _etkilesim_kurucusu(conn: Connection, satir: OutboxSatiri) -> Any | None:
-    """Outbox `interaction` → `InteractionRecord` | None (gönderim: `istemci.interactions`)."""
+    """Outbox `interaction` → `InteractionRecord` | None (gönderim: `istemci.interactions`).
+
+    Bağlantı kesildiyse (kuyruğa önceden girmiş satırlar dahil) içerik gönderilmez → `skipped`."""
+    if _ap_baglantisi_kesik(mevcut_pid()):
+        return None
     return etkilesim_kaydi(conn, satir.kaynak_id)
 
 
