@@ -374,10 +374,13 @@ def test_tek_degisken_tekrar_kabul_ve_hizli() -> None:
         r"(?:\w|\w\w)" * 8 + r"\w{0,47}#",
         r"(?:\d{1}|\d{2})" * 8 + r"\d{0,47}Q",
         r"(?:\d|\d\d)" * 8 + "Q",
+        r"(?:\d{1}|\d{2}|\d{3}|\d{4})" * 3 + r"\d{50}Q",
+        r"(?:\d{1}|\d{2})" * 6 + r"\d{50}Q",
+        r"\d{0,7}" + r"(?:\d{1}|\d{2})" * 3 + r"\d{40}Q",
     ],
 )
 def test_farkli_uzunluklu_alternasyon_zinciri_reddedilir(desen):
-    """Güvenlik yeniden review E1-b: konum başına yol sayısı tavanı (64)."""
+    """Güvenlik yeniden review E1-b: konum başına yol sayısı tavanı (16)."""
     assert pd.desen_reddi(desen, "OZEL") == "cok_yol"
 
 

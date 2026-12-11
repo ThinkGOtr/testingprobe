@@ -122,7 +122,7 @@ def _agac_reddi(ogeler: Any) -> str | None:
 
 DEGISKEN_TEKRAR_TAVANI: Final = 1
 ALTERNATIF_TAVANI: Final = 16
-YOL_TAVANI: Final = 64  # konum başına geri izleme yolu (50 KB düşmanca girdide ~0,1 sn)
+YOL_TAVANI: Final = 16  # konum başına geri izleme yolu (50 KB düşmanca girdide en kötü ~0,23 sn)
 
 
 def _belirsizlik(ogeler: Any) -> tuple[int, int]:
