@@ -47,8 +47,62 @@ export function gonderilecekDeger(a: AyarAlani, v: string | boolean): { deger?: 
   return { deger: metin };
 }
 
+const AD_ALANLARI = ["name", "ad", "display_name", "label", "title", "baslik", "key", "id"] as const;
+
+/** Tek öğenin okunur adı: dizgi/sayı olduğu gibi; nesnede ad alanı (çok dilli etiket `tr` önce); yoksa `null`. */
+function ogeAdi(x: unknown): string | null {
+  if (x === null || x === undefined) return null;
+  if (typeof x === "string") return x.trim() || null;
+  if (typeof x === "number" || typeof x === "boolean") return String(x);
+  if (typeof x !== "object" || Array.isArray(x)) return null;
+  const o = x as Record<string, unknown>;
+  for (const k of AD_ALANLARI) {
+    const v = o[k];
+    if (typeof v === "string" && v.trim()) return v.trim();
+    if (typeof v === "number") return String(v);
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      const d = v as Record<string, unknown>;
+      const t = d.tr ?? d.en;
+      if (typeof t === "string" && t.trim()) return t.trim();
+    }
+  }
+  return null;
+}
+
+/**
+ * Salt okunur gösterim için nesne/dizi değerini okunur metne çevirir (E-4: "[object Object]" sızmaz).
+ * Dizi → öğe adlarının listesi ("A, B"); adsız öğeler sayılır ("+2 kayıt"). Nesne → adı ya da
+ * "anahtar: değer" özeti (iç içe değerler sayıyla özetlenir). Ham JSON gösterilmez.
+ */
+export function okunurDeger(v: unknown): string {
+  if (v === null || v === undefined || v === "") return "—";
+  if (typeof v === "boolean") return v ? "Açık" : "Kapalı";
+  if (Array.isArray(v)) {
+    if (v.length === 0) return "—";
+    const adlar = v.map(ogeAdi).filter((x): x is string => !!x);
+    const adsiz = v.length - adlar.length;
+    if (adlar.length === 0) return `${v.length} kayıt`;
+    return adsiz > 0 ? `${adlar.join(", ")} (+${adsiz} kayıt)` : adlar.join(", ");
+  }
+  if (typeof v === "object") {
+    const ad = ogeAdi(v);
+    if (ad) return ad;
+    const parcalar = Object.entries(v as Record<string, unknown>)
+      .filter(([, d]) => d !== null && d !== undefined && d !== "")
+      .map(([k, d]) => {
+        if (Array.isArray(d)) return `${k}: ${d.length ? (d.map(ogeAdi).filter(Boolean).join(", ") || `${d.length} kayıt`) : "—"}`;
+        if (typeof d === "object") return `${k}: ${ogeAdi(d) ?? "…"}`;
+        if (typeof d === "boolean") return `${k}: ${d ? "Açık" : "Kapalı"}`;
+        return `${k}: ${String(d)}`;
+      });
+    return parcalar.length ? parcalar.join(" · ") : "—";
+  }
+  return String(v);
+}
+
 function degerMetni(a: AyarAlani): string {
   if (a.sir) return a.sir_tanimli ? "Tanımlı (değer gösterilmez)" : "Tanımlı değil";
+  if (a.deger !== null && typeof a.deger === "object") return okunurDeger(a.deger);
   const v = formDegeri(a);
   if (typeof v === "boolean") return v ? "Açık" : "Kapalı";
   return v === "" ? "—" : v;

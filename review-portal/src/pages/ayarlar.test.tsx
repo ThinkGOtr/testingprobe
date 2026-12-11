@@ -10,7 +10,7 @@ import { mockIstek } from "../api/mock/handlers";
 import { OturumProvider } from "../auth";
 import { BildirimProvider } from "../components/Bildirim";
 import { oturumAc } from "../test/yardimci";
-import { BEKLEYEN_METNI, ORTAK_BASLIK, gonderilecekDeger } from "./Ayarlar";
+import { BEKLEYEN_METNI, ORTAK_BASLIK, gonderilecekDeger, okunurDeger } from "./Ayarlar";
 
 function uygulama() {
   return render(
@@ -127,5 +127,52 @@ describe("Ayarlar", () => {
     expect(gonderilecekDeger({ anahtar: "a", etiket: "a", tur: "list", duzenlenebilir: true }, "a, b")).toEqual({ deger: ["a", "b"] });
     expect(gonderilecekDeger({ anahtar: "a", etiket: "a", tur: "string", duzenlenebilir: true }, " ")).toEqual({ deger: null });
     expect(gonderilecekDeger({ anahtar: "a", etiket: "a", tur: "bool", duzenlenebilir: true }, true)).toEqual({ deger: true });
+  });
+
+  it("E-4: ortak alanın nesne/dizi değeri okunur ad listesi olarak gösterilir ([object Object] yok)", async () => {
+    izle((c) => {
+      if (c.method !== "GET" || c.path !== "/settings") return undefined;
+      return {
+        kaynak: "home",
+        proje: { pid: "p1", ad: "Bayi Portalı" },
+        duzenlenebilir: true,
+        yeniden_giris_gerekli: false,
+        gruplar: [],
+        ortak: [
+          {
+            bolum: "ai_systems",
+            etiket: "AI sistemleri",
+            baglanti: null,
+            alanlar: [
+              {
+                anahtar: "project.ai_systems",
+                etiket: "AI sistemleri",
+                tur: "json",
+                duzenlenebilir: false,
+                deger: [{ id: "tp-asistan", name: "Testing Probe Asistanı" }, { id: "hr", ad: "My HR Agent" }],
+              },
+            ],
+          },
+        ],
+        home_links: {},
+        bekleyen: [],
+        bakim: null,
+      };
+    });
+    await oturumAc("muhendis");
+    uygulama();
+    const grup = await screen.findByTestId("ortak-ai_systems");
+    expect(grup).toHaveTextContent("Testing Probe Asistanı, My HR Agent");
+    expect(grup).not.toHaveTextContent("[object Object]");
+  });
+
+  it("okunurDeger: dizi, nesne ve çok dilli etiketler", () => {
+    expect(okunurDeger([{ id: "a" }, { name: { tr: "Bot", en: "Bot EN" } }])).toBe("a, Bot");
+    expect(okunurDeger([{ x: 1 }, { name: "N" }])).toBe("N (+1 kayıt)");
+    expect(okunurDeger([{ x: 1 }])).toBe("1 kayıt");
+    expect(okunurDeger([])).toBe("—");
+    expect(okunurDeger({ url: "https://x", tablolar: ["t1", "t2"], acik: true })).toBe("url: https://x · tablolar: t1, t2 · acik: Açık");
+    expect(okunurDeger({ name: "Postgres" })).toBe("Postgres");
+    expect(okunurDeger(["a", 2])).toBe("a, 2");
   });
 });
