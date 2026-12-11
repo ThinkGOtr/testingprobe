@@ -22,7 +22,10 @@ function rotaRolleri(kalip: string): string[] {
 describe("rol kısıtlı rotalar", () => {
   it.skipIf(!existsSync(ROTALAR_JSON))("rotalar.json `roller` alanı ROTA_IZINLERI'nin rolleriyle aynı", () => {
     const veri = JSON.parse(readFileSync(ROTALAR_JSON, "utf8")) as { rotalar: Kayit[] };
-    const kisitli = veri.rotalar.filter((r) => r.roller !== null);
+    // /claude-code (2026-12-10): ekran portaldan kaldırıldı; rotalar.json asistan değerlendirme hash'ine girdiği
+    // için bilerek değiştirilmedi (rotalar.test.ts ile aynı istisna). Portal bu rotaya "Git" çizmez.
+    const KALDIRILAN = new Set(["/claude-code"]);
+    const kisitli = veri.rotalar.filter((r) => r.roller !== null && !KALDIRILAN.has(r.kalip));
     expect(kisitli.length).toBeGreaterThan(0);
     for (const r of kisitli) expect([...(r.roller ?? [])].sort(), r.kalip).toEqual(rotaRolleri(r.kalip));
   });
