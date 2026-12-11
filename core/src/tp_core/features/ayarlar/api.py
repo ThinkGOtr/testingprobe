@@ -195,6 +195,10 @@ def ayarlar_govdesi(user: Principal, o: Oturum | None) -> dict[str, Any]:
             continue
         tam = k["full_key"]
         bolum = k.get("home_section")
+        if k.get("hidden") is True and not urun_ayari.duzenlenebilir_mi(k):
+            # Kayıtta gizli (ör. Home'un türettiği `tp.jira.mentions.*` accountId listeleri):
+            # ekranda gösterilmez (canlı duman 2 K-10: ham Jira accountId görünüyordu).
+            continue
         if urun_ayari.duzenlenebilir_mi(k):
             tp_gruplar.setdefault(str(k.get("group") or "diger"), []).append(
                 _alan(k, values, secrets, duzenlenebilir=True)

@@ -44,6 +44,10 @@ SEMA: dict[str, Any] = {
         {"full_key": "project.env.db.password", "type": "secret", "group": "env",
          "label": {"tr": "DB parolası"}, "editable_in_product": False,
          "home_section": "environments"},
+        # Canlı duman 2 K-10: kayıtta gizli, Home'un türettiği accountId listesi ekranda görünmez.
+        {"full_key": "tp.jira.mentions.admin", "type": "list", "group": "jira", "hidden": True,
+         "readonly": True, "label": {"tr": "Jira'da anılacak kişiler: Yönetici"},
+         "editable_in_product": False},
     ],
     "aliases": {"tp.jira.project_key": "project.jira.project_key"},
     "home_links": {
@@ -287,6 +291,7 @@ def test_ayarlar_tp_gruplari_ve_ortak_salt_okunur_kart(
     db_parola = ortak["environments"]["alanlar"][0]
     assert db_parola["sir_tanimli"] is True and "deger" not in db_parola  # sır değeri dönmez
     assert "aiprobe-o1" not in r.text
+    assert "tp.jira.mentions.admin" not in r.text  # gizli anahtar (K-10)
     assert isinstance(v["bekleyen"], list)
 
 
