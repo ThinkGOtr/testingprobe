@@ -44,7 +44,15 @@ def hex_proje(engine: Engine):
     k.kaynak_ayarla(None)
 
 
-def _mesaj(engine: Engine, user, *, icerik: str, cevap_metni: str, tetik: str = "kullanici"):
+def _mesaj(
+    engine: Engine,
+    user,
+    *,
+    icerik: str,
+    cevap_metni: str,
+    tetik: str = "kullanici",
+    ap_check_id: str | None = "APG-01JF8Q0000000000000000ABCD",
+):
     sid, mid = uuid.uuid4(), uuid.uuid4()
     cevap = {
         "cevap_bloklari": [{"tur": "paragraf", "metin": cevap_metni, "maddeler": []}],
@@ -77,10 +85,10 @@ def _mesaj(engine: Engine, user, *, icerik: str, cevap_metni: str, tetik: str = 
             text(
                 "INSERT INTO asistan_denetim (project_id, mesaj_id, yon, puan, kategoriler, "
                 "karar, kaynak, talep_no, ap_check_id) VALUES (:p, :m, 'soru', 96, '[\"temiz\"]',"
-                " 'gec', 'tp-gecit', 'APG-2026-1', 'APG-01JF8Q0000000000000000ABCD'), "
+                " 'gec', 'tp-gecit', 'APG-2026-1', :apc), "
                 "(:p, :m, 'cevap', 88, '[\"temiz\"]', 'gec', 'tp-gecit', 'APG-2026-2', NULL)"
             ),
-            {"p": PID, "m": mid},
+            {"p": PID, "m": mid, "apc": ap_check_id},
         )
     return sid, mid
 
@@ -120,6 +128,107 @@ def test_ap_kapaliyken_outbox_yok(engine: Engine, hex_proje, make_user) -> None:
         assert etkilesim.outbox_yaz(c, mid) is None
     with engine.connect() as c:
         assert depo.bekleyenler(c, PID) == []
+
+
+def _ayrik_gorunum() -> k.ApKurulum:
+    return k.ApKurulum(
+        pid=PID,
+        state="enforce",
+        onay=True,
+        ap_url="https://ap.test",
+        org_id="0123456789ab",
+        tp_assistant_bagli=False,
+        tp_assistant_ayrik=True,
+    )
+
+
+def test_ap_baglantisi_kapaliyken_icerik_gitmez(engine: Engine, hex_proje, make_user) -> None:
+    """AP owner "AP'ye bağlı"yı kapattı (Home tp-assistant `linked: false`): kanal off, outbox'a
+    referans yazılmaz, kuyrukta önceden kalan satırın kurucusu içerik üretmez (skipped)."""
+    _, mid = _mesaj(engine, make_user(), icerik="s", cevap_metni="c")
+    with engine.begin() as c:
+        assert etkilesim.outbox_yaz(c, mid) is not None  # bağlıyken kuyruğa girdi
+    k.kaynak_ayarla(k.SabitApKurulumKaynagi({PID: _ayrik_gorunum()}))
+    _, mid2 = _mesaj(engine, make_user(), icerik="s2", cevap_metni="c2")
+    with engine.begin() as c:
+        assert etkilesim.outbox_yaz(c, mid2) is None
+    with engine.connect() as c:
+        bekleyen = depo.bekleyenler(c, PID)
+        assert [o.kaynak_id for o in bekleyen] == [mid]
+        assert gonderim.kurucu("interaction")(c, bekleyen[0]) is None
+
+
+def test_ap_baglantisi_kapaliyken_koruma_cagrisi_yok(hex_proje) -> None:
+    from tp_core.features.assistant import ap_denetim
+
+    k.kaynak_ayarla(k.SabitApKurulumKaynagi({PID: _ayrik_gorunum()}))
+    assert ap_denetim.kanal_modu(PID) == "off"
+    assert ap_denetim.baslat("gizli soru", "soru", uuid.uuid4()) is None
+
+
+def test_asenkron_t2_bulgusu_mesaja_eslenir(engine: Engine, hex_proje, make_user) -> None:
+    """Asenkron T2 (canlı duman): `finding.created` → `guard_bulgu`; mesajın `ap_check_id`'si ya da
+    `korelasyon.interaction_id` ile eşlenir. `allow` ve başka sistem bulguları gösterilmez."""
+    from tp_core.features.assistant import ap_denetim
+
+    u = make_user()
+    _, mid = _mesaj(engine, u, icerik="s", cevap_metni="c")
+    _, mid2 = _mesaj(engine, u, icerik="s2", cevap_metni="c2", ap_check_id=None)
+    with engine.begin() as c:
+        ortak = {"mode": "shadow", "kaynak": "ap", "severity": "high"}
+        depo.bulgu_yaz(
+            c,
+            PID,
+            system="tp.assistant",
+            channel="input",
+            decision="block",
+            bulgu="prompt_injection",
+            check_id="APG-01JF8Q0000000000000000ABCD",
+            feed_seq="1",
+            **ortak,
+        )
+        depo.bulgu_yaz(
+            c,
+            PID,
+            system="tp.assistant",
+            channel="output",
+            decision="warn",
+            bulgu="pii_leak",
+            check_id="APG-01JF8Q0000000000000000ZZZZ",
+            korelasyon={"interaction_id": str(mid2)},
+            feed_seq="2",
+            **ortak,
+        )
+        depo.bulgu_yaz(
+            c,
+            PID,
+            system="tp.assistant",
+            channel="input",
+            decision="allow",
+            bulgu="temiz",
+            check_id="APG-01JF8Q0000000000000000ABCD",
+            feed_seq="3",
+            **ortak,
+        )
+        depo.bulgu_yaz(
+            c,
+            PID,
+            system="tp.requirement_review",
+            channel="input",
+            decision="block",
+            bulgu="x",
+            check_id="APG-01JF8Q0000000000000000ABCD",
+            feed_seq="4",
+            **ortak,
+        )
+    with engine.connect() as c:
+        b = ap_denetim.ap_bulgulari(c, [mid, mid2, uuid.uuid4()])
+    assert set(b) == {mid, mid2}
+    assert [(x["yon"], x["karar"], x["bulgu"]) for x in b[mid]] == [
+        ("soru", "block", "prompt_injection")
+    ]
+    assert b[mid][0]["check_id"] == "APG-01JF8Q0000000000000000ABCD"
+    assert [(x["yon"], x["karar"], x["mod"]) for x in b[mid2]] == [("cevap", "warn", "shadow")]
 
 
 def test_silinmis_ya_da_ap_mesaji_gonderilmez(engine: Engine, hex_proje, make_user) -> None:

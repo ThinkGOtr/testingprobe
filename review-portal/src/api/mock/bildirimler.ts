@@ -16,6 +16,7 @@ function ornekler(): Bildirim[] {
       mandatory: false,
       created_at: Math.floor(Date.now() / 1000) - 3600,
       read_at: null,
+      resolved_at: null,
     },
   ];
 }

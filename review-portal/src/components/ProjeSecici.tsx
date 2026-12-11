@@ -11,7 +11,7 @@
 // - Başka sekmede proje değişirse (409 `proje_degisti`) kullanıcıya söylenir ve sekme yeni projede
 //   yenilenir; seçili projede rol yoksa (403 `proje_rolu_yok`) ekran yerine proje seçtiren bilgi gösterilir.
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import { hataMesaji, projeOlayinaAbone } from "../api/http";
 import type { Kullanici, ProjeListesi, ProjeOzeti } from "../api/types";
@@ -22,9 +22,11 @@ import {
   degistiriciProjeDestegi,
   degistiriciyeProjeleriVer,
   PROJE_OLAYI,
+  pidIstegi,
   projeBasligi,
   projeMetni,
   projeRolEtiketi,
+  projeyeGecVeAc,
   projeyiDegistir,
   yeniProjedeYenile,
 } from "../lib/proje";
@@ -69,6 +71,7 @@ export function ProjeSaglayici({ children }: { children: ReactNode }) {
   const kip = useKimlikKipi();
   const bildir = useBildirim();
   const konum = useLocation();
+  const git = useNavigate();
   const konumRef = useRef(konum.pathname);
   konumRef.current = konum.pathname;
   const [sunucuListesi, setSunucuListesi] = useState<ProjeListesi | null>(null);
@@ -76,12 +79,14 @@ export function ProjeSaglayici({ children }: { children: ReactNode }) {
   const [gecilen, setGecilen] = useState<string | null>(null);
   const [hata, setHata] = useState<string | null>(null);
   const [rolYok, setRolYok] = useState(false);
+  const [listeHatasi, setListeHatasi] = useState(false);
 
   const pid = oturumProjesi(kullanici);
   // Tek projeli kullanıcıda (`projeler_sayisi: 1`) liste istenmez; proje alanı yoksa (eski core) hiç.
   const listeGerekli = !!pid && kullanici?.projeler_sayisi !== 1;
   useEffect(() => {
     setSunucuListesi(null);
+    setListeHatasi(false);
     if (!listeGerekli) return;
     let iptal = false;
     api
@@ -89,6 +94,7 @@ export function ProjeSaglayici({ children }: { children: ReactNode }) {
       .then((l) => !iptal && setSunucuListesi(l))
       .catch(() => {
         /* uç yok / hata: oturumdaki proje adı gösterilir (seçim yapılamaz) */
+        if (!iptal) setListeHatasi(true);
       });
     return () => {
       iptal = true;
@@ -137,6 +143,36 @@ export function ProjeSaglayici({ children }: { children: ReactNode }) {
   );
   const secRef = useRef(sec);
   secRef.current = sec;
+
+  // `?pid=` (AI Probe bağlantısı; duman): kullanıcının listesindeki projeyse o proje etkin olur ve aynı
+  // sayfa yeni projede açılır; değilse uyarı gösterilir, geçerli projede kalınır. Parametre her durumda
+  // adresten atılır (yenilemede tekrar denenmez). Liste gerekiyorsa sunucu listesi beklenir.
+  const pidIstek = pidIstegi(konum.pathname, konum.search, konum.hash);
+  const pidKarari = useRef(false);
+  useEffect(() => {
+    if (!pidIstek) {
+      pidKarari.current = false; // sonraki bir `?pid=` gezintisi yeniden değerlendirilir
+      return;
+    }
+    if (pidKarari.current || !liste) return;
+    if (listeGerekli && !tam && !listeHatasi) return; // sunucu listesi bekleniyor
+    pidKarari.current = true;
+    const { pid: hedef, temizYol } = pidIstek;
+    const p = hedef ? liste.projeler.find((x) => x.pid === hedef) : undefined;
+    if (hedef && hedef === liste.secili) {
+      git(temizYol, { replace: true });
+    } else if (p && tam) {
+      setGecilen(p.pid);
+      projeyeGecVeAc(p.pid, temizYol).catch((e) => {
+        setGecilen(null);
+        git(temizYol, { replace: true });
+        bildir(`${projeMetni("degistirilemedi")} ${hataMesaji(e)}`, "hata");
+      });
+    } else {
+      git(temizYol, { replace: true });
+      bildir(projeMetni("pidErisimYok"), "hata");
+    }
+  }, [pidIstek?.pid, pidIstek?.temizYol, liste, tam, listeGerekli, listeHatasi, git, bildir]);
 
   // Ortak değiştiricinin seçimi: olay iptal edilir (değiştirici kendi PUT/yenilemesini yapmaz), geçiş bizde.
   useEffect(() => {

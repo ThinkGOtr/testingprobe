@@ -9,6 +9,10 @@ export const GUARD_METNI = {
     "Agent Probe, story açıklamasında yapay zekâya yönelik talimat gibi görünen bir bölüm buldu. Bu bölüm çoğu zaman başka bir kaynaktan kopyalanan metinle ya da görünmez karakterlerle gelir. Bu, sizin bir hatanız olduğu anlamına gelmez.",
   denetlenmedi: "Denetlenmedi: Agent Probe'a ulaşılamadı, otomatik yeniden denenecek",
   bekleniyor: "AP bekleniyor",
+  // Duman E-1: AP projeye eklenmiş ama veri işleme onayı verilmemiş. TP AP'ye hiç veri göndermez (KVKK).
+  onayBekleniyor: "Agent Probe onayı bekleniyor",
+  onayBekleniyorAciklama:
+    "Projede Agent Probe veri işleme onayı verilmediği için Testing Probe, Agent Probe'a veri göndermiyor. Gözlem ve skorlama, onay AI Probe'da verilince başlar.",
   duzelt: "Metni Jira'da düzeltin. Değişiklik algılanınca otomatik yeniden kontrol edilir; isterseniz",
   incele: "Metin doğru ve zararsızsa",
   inceleSonrasi: "Politika onaylayıcıya iletilir, sonuç size bildirilir.",

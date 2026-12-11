@@ -101,6 +101,15 @@ def _alan(k: dict[str, Any], values: dict[str, Any], secrets: dict[str, Any], *,
         out["yardim"] = yardim
     if isinstance(k.get("enum"), list):
         out["secenekler"] = [str(x) for x in k["enum"]]
+    # Çoklu seçim listesi (Home `items_enum`, ör. diller, Sauce tetikleri): onay kutuları.
+    if out["tur"] == "list" and isinstance(k.get("items_enum"), list) and k["items_enum"]:
+        out["coklu_secenekler"] = [str(x) for x in k["items_enum"]]
+    etiketler = k.get("enum_labels")
+    if isinstance(etiketler, dict) and etiketler:
+        out["secenek_etiketleri"] = {
+            str(d): str(e.get("tr") or e.get("en") or d) if isinstance(e, dict) else str(e)
+            for d, e in etiketler.items()
+        }
     if _sir_mi(k):
         out["sir"] = True
         out["sir_tanimli"] = tam in secrets  # değer ASLA dönmez

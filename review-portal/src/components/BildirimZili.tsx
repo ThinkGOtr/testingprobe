@@ -5,7 +5,8 @@
 // ya da istek hatası) sayı gizlenir, panel "alınamadı" der; portal kırılmaz. Yalnız AI Probe kipinde
 // (Kabuk) çizilir: yerel kipte bildirim merkezi yoktur. Metin her zaman React metni (kaçışlı).
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { BOS_KUTU, bildirimApi, bildirimMetni, guvenliBaglanti, type Bildirim, type BildirimKutusu } from "../api/bildirimler";
+import { BOS_KUTU, bildirimApi, bildirimHedefi, bildirimMetni, type Bildirim, type BildirimKutusu } from "../api/bildirimler";
+import { useKimlikKipi } from "../lib/kimlikKipi";
 import { tarih } from "../lib/format";
 import { Ikon } from "./Ikon";
 
@@ -27,6 +28,7 @@ function zaman(s: number | null): string {
 }
 
 export function BildirimZili() {
+  const { home } = useKimlikKipi();
   const [kutu, setKutu] = useState<BildirimKutusu>(BOS_KUTU);
   const [hata, setHata] = useState(false);
   const [acik, setAcik] = useState(false);
@@ -146,13 +148,18 @@ export function BildirimZili() {
         ) : (
           <ul className="bildirim-zili-liste">
             {kutu.ogeler.map((b) => {
-              const href = guvenliBaglanti(b.deep_link);
-              const sinif = `bildirim-zili-oge onem-${b.severity}${b.read_at == null ? " okunmamis" : ""}`;
+              const href = bildirimHedefi(b.deep_link, home);
+              const cozuldu = b.resolved_at != null;
+              const sinif = `bildirim-zili-oge onem-${cozuldu ? "info" : b.severity}${b.read_at == null ? " okunmamis" : ""}${cozuldu ? " cozuldu" : ""}`;
               const govde = (
                 <>
                   <span className="bildirim-zili-metin">{bildirimMetni(b)}</span>
                   <span className="bildirim-zili-meta soluk kucuk">
-                    {ONEM_ETIKETI[b.severity]}
+                    {cozuldu ? (
+                      <span data-testid="bildirim-cozuldu">Çözüldü{b.resolved_at != null && <> ({zaman(b.resolved_at)})</>}</span>
+                    ) : (
+                      ONEM_ETIKETI[b.severity]
+                    )}
                     {b.created_at != null && <> · {zaman(b.created_at)}</>}
                     {b.mandatory && <> · Zorunlu</>}
                     {b.read_at == null && <span className="gorunmez"> · okunmadı</span>}

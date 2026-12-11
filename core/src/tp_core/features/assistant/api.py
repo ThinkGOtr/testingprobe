@@ -329,7 +329,11 @@ def mesajlar(
         .order_by(AsistanMesaj.sira)
         .all()
     )
-    return [mesaj_ozeti(m) for m in satirlar]
+    bulgular = _ap_bulgulari(session, [m for m in satirlar if m.rol == "assistant"])
+    return [
+        {**mesaj_ozeti(m), **({"ap_bulgulari": bulgular[m.id]} if m.id in bulgular else {})}
+        for m in satirlar
+    ]
 
 
 # ------------------------------------------------------------------ soru gönderme
@@ -674,7 +678,27 @@ def mesaj(mesaj_id: uuid.UUID, session: DbSession, user: AsistanKullanicisi) -> 
     out = mesaj_ozeti(m)
     # AP skoru senkron çekilmez (kod-tur1 Ö11): önbellek döner, yenileme arka planda.
     out["etkilesim_skoru"] = _etkilesim_skoru(m, ag=True, arka_plan=True)
+    bulgular = _ap_bulgulari(session, [m] if m.rol == "assistant" else [])
+    if m.id in bulgular:
+        out["ap_bulgulari"] = bulgular[m.id]
     return out
+
+
+def _ap_bulgulari(
+    session: Session, mesajlar: list[AsistanMesaj]
+) -> dict[uuid.UUID, list[dict[str, Any]]]:
+    """Asenkron T2 bulguları ("Kontrol ayrıntısı"; bilgi amaçlı, canlı duman). Alan yalnız bulgu
+    varsa yazılır. Okuma hatası mesajı düşürmez."""
+    if not mesajlar:
+        return {}
+    from tp_core.features.assistant import ap_denetim
+
+    try:
+        with session.begin_nested():
+            return ap_denetim.ap_bulgulari(session.connection(), [m.id for m in mesajlar])
+    except Exception as exc:
+        log.info("AP bulguları okunamadı (%s)", type(exc).__name__)
+        return {}
 
 
 def _etkilesim_skoru(
@@ -686,6 +710,10 @@ def _etkilesim_skoru(
         return None
     from tp_core.features.assistant import etkilesim
 
+    yok = etkilesim.skor_yok_durumu()
+    if yok is not None:
+        # Duman (asistan): AP gözlemlemiyorsa skor hiç gelmeyecek; "Skorlanıyor…" yerine nedeni.
+        return {"durum": yok, "overall": None, "karar": None}
     try:
         skor = etkilesim.etkilesim_skoru(m.id, ag=ag, arka_plan=arka_plan)
     except Exception as exc:

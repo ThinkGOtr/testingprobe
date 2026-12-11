@@ -33,6 +33,8 @@ function formDegeri(a: AyarAlani): string | boolean {
 export function gonderilecekDeger(a: AyarAlani, v: string | boolean): { deger?: unknown; hata?: string } {
   if (a.tur === "bool") return { deger: v === true };
   const metin = String(v).trim();
+  // Çoklu seçimde hiçbir kutu işaretli değilse boş liste yazılır (varsayılana dönüş değil).
+  if (a.tur === "list" && a.coklu_secenekler?.length) return { deger: metin ? metin.split(",").map((x) => x.trim()).filter(Boolean) : [] };
   if (metin === "") return { deger: null };
   if (a.tur === "int") return /^-?\d+$/.test(metin) ? { deger: Number(metin) } : { hata: "Tam sayı olmalı." };
   if (a.tur === "float") return Number.isFinite(Number(metin)) ? { deger: Number(metin) } : { hata: "Sayı olmalı." };
@@ -47,8 +49,62 @@ export function gonderilecekDeger(a: AyarAlani, v: string | boolean): { deger?: 
   return { deger: metin };
 }
 
+const AD_ALANLARI = ["name", "ad", "display_name", "label", "title", "baslik", "key", "id"] as const;
+
+/** Tek öğenin okunur adı: dizgi/sayı olduğu gibi; nesnede ad alanı (çok dilli etiket `tr` önce); yoksa `null`. */
+function ogeAdi(x: unknown): string | null {
+  if (x === null || x === undefined) return null;
+  if (typeof x === "string") return x.trim() || null;
+  if (typeof x === "number" || typeof x === "boolean") return String(x);
+  if (typeof x !== "object" || Array.isArray(x)) return null;
+  const o = x as Record<string, unknown>;
+  for (const k of AD_ALANLARI) {
+    const v = o[k];
+    if (typeof v === "string" && v.trim()) return v.trim();
+    if (typeof v === "number") return String(v);
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      const d = v as Record<string, unknown>;
+      const t = d.tr ?? d.en;
+      if (typeof t === "string" && t.trim()) return t.trim();
+    }
+  }
+  return null;
+}
+
+/**
+ * Salt okunur gösterim için nesne/dizi değerini okunur metne çevirir (E-4: "[object Object]" sızmaz).
+ * Dizi → öğe adlarının listesi ("A, B"); adsız öğeler sayılır ("+2 kayıt"). Nesne → adı ya da
+ * "anahtar: değer" özeti (iç içe değerler sayıyla özetlenir). Ham JSON gösterilmez.
+ */
+export function okunurDeger(v: unknown): string {
+  if (v === null || v === undefined || v === "") return "—";
+  if (typeof v === "boolean") return v ? "Açık" : "Kapalı";
+  if (Array.isArray(v)) {
+    if (v.length === 0) return "—";
+    const adlar = v.map(ogeAdi).filter((x): x is string => !!x);
+    const adsiz = v.length - adlar.length;
+    if (adlar.length === 0) return `${v.length} kayıt`;
+    return adsiz > 0 ? `${adlar.join(", ")} (+${adsiz} kayıt)` : adlar.join(", ");
+  }
+  if (typeof v === "object") {
+    const ad = ogeAdi(v);
+    if (ad) return ad;
+    const parcalar = Object.entries(v as Record<string, unknown>)
+      .filter(([, d]) => d !== null && d !== undefined && d !== "")
+      .map(([k, d]) => {
+        if (Array.isArray(d)) return `${k}: ${d.length ? (d.map(ogeAdi).filter(Boolean).join(", ") || `${d.length} kayıt`) : "—"}`;
+        if (typeof d === "object") return `${k}: ${ogeAdi(d) ?? "…"}`;
+        if (typeof d === "boolean") return `${k}: ${d ? "Açık" : "Kapalı"}`;
+        return `${k}: ${String(d)}`;
+      });
+    return parcalar.length ? parcalar.join(" · ") : "—";
+  }
+  return String(v);
+}
+
 function degerMetni(a: AyarAlani): string {
   if (a.sir) return a.sir_tanimli ? "Tanımlı (değer gösterilmez)" : "Tanımlı değil";
+  if (a.deger !== null && typeof a.deger === "object") return okunurDeger(a.deger);
   const v = formDegeri(a);
   if (typeof v === "boolean") return v ? "Açık" : "Kapalı";
   return v === "" ? "—" : v;
@@ -83,6 +139,35 @@ function OrtakKart({ kartlar }: { kartlar: OrtakAyarKarti[] }) {
   );
 }
 
+/** `items_enum` listesi: onay kutuları; form değeri virgülle ayrılmış metindir (seçenek sırasıyla). */
+function CokluSecim({ a, deger, degistir, pasif }: { a: AyarAlani; deger: string; degistir: (v: string) => void; pasif: boolean }) {
+  const secili = new Set(deger.split(",").map((x) => x.trim()).filter(Boolean));
+  const secenekler = a.coklu_secenekler ?? [];
+  return (
+    <fieldset className="alan-coklu" data-testid={`coklu-${a.anahtar}`}>
+      <legend className="etiket">{a.etiket}</legend>
+      {secenekler.map((s) => (
+        <label key={s} className="alan-satir">
+          <input
+            type="checkbox"
+            checked={secili.has(s)}
+            disabled={pasif}
+            onChange={(e) => {
+              const yeni = new Set(secili);
+              if (e.target.checked) yeni.add(s);
+              else yeni.delete(s);
+              // Seçenek dışı eski değerler korunur (Home doğrular).
+              const sirali = [...secenekler.filter((x) => yeni.has(x)), ...[...yeni].filter((x) => !secenekler.includes(x))];
+              degistir(sirali.join(", "));
+            }}
+          />{" "}
+          {a.secenek_etiketleri?.[s] ?? s}
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
 function AyarAlaniGirdisi({ a, deger, degistir, kapali, hata }: { a: AyarAlani; deger: string | boolean; degistir: (v: string | boolean) => void; kapali: boolean; hata?: string }) {
   const id = useId();
   const pasif = kapali || !a.duzenlenebilir;
@@ -103,13 +188,17 @@ function AyarAlaniGirdisi({ a, deger, degistir, kapali, hata }: { a: AyarAlani; 
         </>
       ) : (
         <>
-          <label htmlFor={id}>{a.etiket}</label>
-          {a.secenekler ? (
+          {a.coklu_secenekler?.length ? (
+            <CokluSecim a={a} deger={String(deger)} degistir={degistir} pasif={pasif} />
+          ) : (
+            <label htmlFor={id}>{a.etiket}</label>
+          )}
+          {a.coklu_secenekler?.length ? null : a.secenekler ? (
             <select id={id} value={String(deger)} disabled={pasif} onChange={(e) => degistir(e.target.value)}>
               <option value="">(varsayılan)</option>
               {a.secenekler.map((s) => (
                 <option key={s} value={s}>
-                  {s}
+                  {a.secenek_etiketleri?.[s] ?? s}
                 </option>
               ))}
             </select>

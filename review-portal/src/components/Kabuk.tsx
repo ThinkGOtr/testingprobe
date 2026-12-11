@@ -399,9 +399,10 @@ function KabukIcerik() {
               </span>
             )
           )}
-          {/* UX Ö16: AP ve Home üst çubuğu gibi zil + ürün değiştirici; bildirim merkezi Home'dadır (yalnız AI Probe kipi). */}
-          {kip.kip !== "local" && kullanici && <BildirimZili />}
+          {/* UX Ö16 + duman Ö-4: AP ve Home üst çubuğuyla aynı sıra — proje seçici → ürün değiştirici → zil;
+              bildirim merkezi Home'dadır (yalnız AI Probe kipi). */}
           {kip.kip !== "local" && <AiprobeDegistirici />}
+          {kip.kip !== "local" && kullanici && <BildirimZili />}
           <button type="button" className="dugme dugme-hayalet dugme-kucuk" onClick={temaDegistir} aria-label={`${TEMA_ETIKETI[tema]} (değiştir)`}>
             <Ikon ad={tema === "koyu" ? "ay" : tema === "acik" ? "gunes" : "sistem"} />
           </button>

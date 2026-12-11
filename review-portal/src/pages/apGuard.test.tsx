@@ -7,7 +7,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it } from "vitest";
 import { Rotalar } from "../App";
 import { mockSifirla } from "../api/mock/handlers";
-import { GUARD_ORNEKLERI, guardCagrilari, guardMockAyarla } from "../api/mock/guard";
+import { GUARD_ORNEKLERI, apDurumuMockAyarla, guardCagrilari, guardMockAyarla } from "../api/mock/guard";
 import { OturumProvider } from "../auth";
 import { BildirimProvider } from "../components/Bildirim";
 import { GUARD_METNI, bulguKonumu, gorunmezleriGoster, kisaOlayNo, segmentAdi } from "../lib/guard";
@@ -37,6 +37,33 @@ describe("lib/guard", () => {
     expect(kisaOlayNo({ olay_no: "APG-01JF8QZ7K3M9X2V5T8W4R68Q2K", check_id: null })).toBe("4R68Q2K".padStart(8, "W"));
     expect(segmentAdi("jira:TPD-12:ac[2]")).toBe("Kabul kriteri 3");
     expect(bulguKonumu({ check: "x", segment: "jira:TPD-12:description", span: [120, 188], hidden: true })).toBe("Açıklama, karakter 120–188");
+  });
+});
+
+describe("Gereksinim ayrıntısı · AP onayı bekleniyor (duman E-1)", { timeout: 60000 }, () => {
+  it("guard verisi yokken yönetici 'Agent Probe onayı bekleniyor' açıklamasını görür", async () => {
+    apDurumuMockAyarla("onay_bekleniyor");
+    await oturumAc("sunucu");
+    uygulama(`/gereksinimler/${RID}`);
+    const satir = await screen.findByTestId("guard-onay-bekleniyor", undefined, T);
+    expect(satir).toHaveTextContent(GUARD_METNI.onayBekleniyor);
+    expect(satir).toHaveTextContent("Agent Probe'a veri göndermiyor");
+    expect(screen.queryByTestId("guard-gozlem")).toBeNull();
+  });
+
+  it("analist onay satırını görmez; AP açıkken satır yok", async () => {
+    apDurumuMockAyarla("onay_bekleniyor");
+    await oturumAc("analist");
+    uygulama(`/gereksinimler/${RID}`);
+    await screen.findByRole("heading", { level: 1 }, T);
+    expect(screen.queryByTestId("guard-onay-bekleniyor")).toBeNull();
+  });
+
+  it("denetçi salt okunur görünümde de onay durumunu görür", async () => {
+    apDurumuMockAyarla("onay_bekleniyor");
+    await oturumAc("denetci");
+    uygulama(`/gereksinimler/${RID}`);
+    expect(await screen.findByTestId("guard-onay-bekleniyor", undefined, T)).toBeInTheDocument();
   });
 });
 

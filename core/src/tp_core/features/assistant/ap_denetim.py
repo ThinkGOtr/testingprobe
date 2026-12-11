@@ -20,6 +20,13 @@ Bağlayıcı kural:
 - **Zaman aşımı** (kod-tur2 Ö3): AP'ye `budget_ms=1200` gider; istemci ve sonuç bekleme penceresi
   `istemci.zaman_asimi(1200)` ≈ 1,5 sn'dir (ağ + TLS + token payı). Böylece AP'nin bütçe sonunda
   yazdığı `degraded` yanıtı da istemciye yetişir.
+- **Bütçe uyumu** (canlı duman, AP şeridi asistan gecikmesi): bütçe sabit değildir —
+  `asistan_butcesi_ms()` sırasıyla `TP_AP_ASISTAN_BUTCE_MS` (işletim ayarı), AP'nin son yanıtta
+  duyurduğu `budget_ms` (`istemci.duyurulan_butce`) ve 1200 ms varsayılanını kullanır; değer
+  [300, 3000] ms'e sıkıştırılır. İstemci/bekleme süresi her çağrıda bu bütçeden türer
+  (`zaman_asimi`; 2500 ms → ≈3,1 sn). AP T2'yi asenkron yaparsa yanıt T0 kararıdır (bağlayıcı,
+  `degraded` değil) ve kesin T2 sonucu `guard.mirror` feed'inden (`finding.created`) gelir; burada
+  ek bekleme yapılmaz.
 - `403 consent_missing|not_installed` (yarış): AP yokmuş gibi — tp-gecit kararı aynen geçerli.
 - **Havuz** (kod-tur1 Ö6): iş parçacığı sayısı asistan şeridinin paralelliğine göre
   (`budget.paralel()`; eşzamanlı her cevap soru+cevap için en çok 2 kontrol). Bütçe kontrolün
@@ -43,7 +50,10 @@ from tp_core.ports import MessageScore
 log = logging.getLogger(__name__)
 
 SISTEM: Final = "tp.assistant"
-AP_BUTCE_S: Final = 1.2  # AP'ye giden kanal bütçesi (spec §5.3)
+AP_BUTCE_S: Final = 1.2  # AP'ye giden varsayılan kanal bütçesi (spec §5.3)
+BUTCE_ALT_MS: Final = 300
+BUTCE_UST_MS: Final = 3000  # asistan etkileşimli kanal: AP daha büyük bütçe duyursa da üst sınır
+BUTCE_ENV: Final = "TP_AP_ASISTAN_BUTCE_MS"
 
 
 def _istemci_suresi() -> float:
@@ -52,7 +62,39 @@ def _istemci_suresi() -> float:
     return zaman_asimi(int(AP_BUTCE_S * 1000))
 
 
-ISTEMCI_S: Final = _istemci_suresi()  # ≈1,5 sn: bütçe + ağ payı (Ö3)
+ISTEMCI_S: Final = _istemci_suresi()  # ≈1,5 sn: varsayılan bütçe + ağ payı (Ö3)
+
+
+def asistan_butcesi_ms(pid: str) -> int:
+    """Asistan kanalının AP bütçesi: işletim ayarı > AP duyurusu > varsayılan; [300, 3000] ms."""
+    import os
+
+    from tp_core.integrations.agent_probe.guard.istemci import duyurulan_butce
+
+    deger: int | None = None
+    ham = (os.environ.get(BUTCE_ENV) or "").strip()
+    if ham.isdigit():
+        deger = int(ham)
+    if deger is None:
+        try:
+            deger = duyurulan_butce(pid, SISTEM)
+        except Exception:
+            deger = None
+    if deger is None:
+        deger = int(AP_BUTCE_S * 1000)
+    return max(BUTCE_ALT_MS, min(BUTCE_UST_MS, deger))
+
+
+def istemci_suresi(butce_ms: int) -> float:
+    """Bütçeye göre istemci/bekleme süresi; varsayılan bütçede `ISTEMCI_S` (testler
+    daraltabilir)."""
+    if butce_ms == int(AP_BUTCE_S * 1000):
+        return ISTEMCI_S
+    from tp_core.integrations.agent_probe.guard.istemci import zaman_asimi
+
+    return zaman_asimi(butce_ms)
+
+
 _SIRA: Final = {"gec": 0, "uyar": 1, "engelle": 2}
 # Yerel T0a'da koruma modunda AP yokken tek başına engelleyen kesin bulgular.
 KESIN_T0: Final = frozenset({"prompt_injection", "hidden_text", "encoded_instruction"})
@@ -90,6 +132,8 @@ class ApKontrolu:
     istek: Any = None
     basladi: threading.Event | None = None
     baslama: list[float] = field(default_factory=list)
+    # Bu kontrolün istemci/bekleme süresi (bütçeden türer); None → `ISTEMCI_S`.
+    sure_s: float | None = None
 
 
 def _zamanli(kontrol_baslama: list[float], olay: threading.Event, fn: Any) -> Any:
@@ -137,6 +181,8 @@ def baslat(metin: str, yon: Literal["soru", "cevap"], mesaj_id: uuid.UUID) -> Ap
     kip = guard_kipi(pid, ap=ap)
     if kip in ("off", "tp"):
         return None
+    butce_ms = asistan_butcesi_ms(pid)
+    sure = istemci_suresi(butce_ms)
     istek = GuardRequest(
         project_id=pid,
         system=SISTEM,
@@ -148,26 +194,29 @@ def baslat(metin: str, yon: Literal["soru", "cevap"], mesaj_id: uuid.UUID) -> Ap
         ],
         context={"workflow": "assistant"},
         correlation={"interaction_id": str(mesaj_id)},
-        budget_ms=int(AP_BUTCE_S * 1000),
+        budget_ms=butce_ms,
     )
     olay = threading.Event()
     baslama: list[float] = []
     gelecek = _havuz().submit(
-        _zamanli(baslama, olay, baglamla(motor.guard_check)), istek, zaman_asimi_s=ISTEMCI_S, ap=ap
+        _zamanli(baslama, olay, baglamla(motor.guard_check)), istek, zaman_asimi_s=sure, ap=ap
     )
-    return ApKontrolu(gelecek, time.monotonic(), istek=istek, basladi=olay, baslama=baslama)
+    return ApKontrolu(
+        gelecek, time.monotonic(), istek=istek, basladi=olay, baslama=baslama, sure_s=sure
+    )
 
 
 def _sonuc_bekle(kontrol: ApKontrolu) -> Any:
     """Bütçe başlama anından; kuyrukta en çok bir bütçe beklenir. Zaman aşımında iptal."""
+    sure = kontrol.sure_s if kontrol.sure_s is not None else ISTEMCI_S
     if kontrol.basladi is not None and not kontrol.gelecek.done():
-        kuyruk_kalan = max(0.0, ISTEMCI_S - (time.monotonic() - kontrol.basla))
+        kuyruk_kalan = max(0.0, sure - (time.monotonic() - kontrol.basla))
         if not kontrol.basladi.wait(timeout=kuyruk_kalan):
             kontrol.gelecek.cancel()
             log.info("asistan AP kontrolü havuz kuyruğunda bütçeyi aştı")
             return None
     bas = kontrol.baslama[0] if kontrol.baslama else kontrol.basla
-    kalan = max(0.05, ISTEMCI_S - (time.monotonic() - bas))
+    kalan = max(0.05, sure - (time.monotonic() - bas))
     try:
         return kontrol.gelecek.result(timeout=kalan)
     except Exception as exc:  # zaman aşımı / beklenmeyen hata → erişilemez
@@ -250,3 +299,56 @@ def birlestir(
         check_id=sonuc.karar.check_id,
         ap_engel=karar == "engelle" and skor.karar != "engelle",
     )
+
+
+# ------------------------------------------------------------------ asenkron T2 bulguları
+
+BULGU_KARARLARI: Final = ("block", "warn", "redact")
+BULGU_TAVANI: Final = 20
+
+
+def ap_bulgulari(conn: Any, mesaj_idleri: list[uuid.UUID]) -> dict[uuid.UUID, list[dict[str, Any]]]:
+    """Asistan mesajlarına ait AP bulguları (asenkron T2; canlı duman). AP T2'yi asenkron yapınca
+    `block`/`warn` sonucu feed'den `finding.created` olarak gelir (`guard.mirror` → `guard_bulgu`)
+    ve asistanın `check_id`'sini taşır. Eşleme: mesajın `asistan_denetim.ap_check_id`'leri (koruma
+    çağrısının kimliği) ya da `korelasyon.interaction_id = mesaj_id` (gözlemde etkileşim kaydı).
+    Bilgi amaçlıdır: cevap zaten gösterilmiştir, burada engel uygulanmaz. Tek sorgu; mesaj başına
+    en çok `BULGU_TAVANI` öğe."""
+    from sqlalchemy import text
+
+    from tp_core.proje import pid_param
+
+    if not mesaj_idleri:
+        return {}
+    rows = conn.execute(
+        text(
+            "WITH m AS (SELECT CAST(x AS uuid) AS id FROM unnest(CAST(:ms AS text[])) AS x), "
+            "e AS (SELECT a.mesaj_id, a.ap_check_id AS c FROM asistan_denetim a JOIN m "
+            "ON m.id = a.mesaj_id WHERE a.project_id = :pid AND a.ap_check_id IS NOT NULL) "
+            "SELECT DISTINCT ON (m.id, b.id) m.id, b.check_id, b.channel, b.decision, b.mode, "
+            "b.severity, b.bulgu, b.olusturma FROM m JOIN guard_bulgu b ON b.project_id = :pid "
+            "AND b.system = :s AND b.decision = ANY(:d) AND (b.korelasyon->>'interaction_id' = "
+            "CAST(m.id AS text) OR b.check_id IN (SELECT e.c FROM e WHERE e.mesaj_id = m.id)) "
+            "ORDER BY m.id, b.id"
+        ),
+        pid_param(s=SISTEM, d=list(BULGU_KARARLARI), ms=[str(x) for x in mesaj_idleri]),
+    ).all()
+    out: dict[uuid.UUID, list[dict[str, Any]]] = {}
+    for mid, check_id, kanal, karar, mod, siddet, bulgu, zaman in rows:
+        liste = out.setdefault(mid, [])
+        if len(liste) >= BULGU_TAVANI:
+            continue
+        liste.append(
+            {
+                "check_id": check_id,
+                "yon": "soru" if kanal == "input" else "cevap",
+                "karar": karar,
+                "mod": mod,
+                "siddet": siddet,
+                "bulgu": bulgu,
+                "zaman": zaman.isoformat() if zaman else None,
+            }
+        )
+    for liste in out.values():
+        liste.sort(key=lambda b: (b["zaman"] or "", b["bulgu"]))
+    return out
