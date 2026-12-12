@@ -519,7 +519,9 @@ export function AsistanPaneli() {
           aria-labelledby={baslikId}
           onKeyDown={panelTus}
         >
-          <header className="asistan-panel-ust">
+          {/* div (header değil): bölümleme öğesi olmayan panelin içindeki header öğesi üst düzey "banner" sayılır
+              (axe landmark-banner-is-top-level, duman 4 T-19); başlık ve kapatma düğmesi aynı kalır. */}
+          <div className="asistan-panel-ust">
             <div className="asistan-panel-baslik">
               {/* AI kimliği (mor yalnız AI): dekoratif; başlığın adı "Asistan" kalır. */}
               <span className="asistan-kimlik" aria-hidden="true">
@@ -543,7 +545,7 @@ export function AsistanPaneli() {
             <button type="button" className="dugme dugme-hayalet dugme-kucuk asistan-kapat" onClick={paneliKapat} aria-label="Asistanı kapat">
               <Ikon ad="kapat" />
             </button>
-          </header>
+          </div>
           {/* 013 §7 (K12): kalıcı, kapatılamaz yapay zekâ bildirimi; her sekmede görünür. */}
           <p className="asistan-yz-bildirimi" role="note" data-testid="asistan-yz-bildirimi">
             {YZ_BILDIRIMI}

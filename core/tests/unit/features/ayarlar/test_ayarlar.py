@@ -563,6 +563,7 @@ def test_kisi_adlari_jira_hatasinda_kalanlari_denemez(monkeypatch: pytest.Monkey
         cagrilar.append(i)
         raise RuntimeError("Jira kapalı")
 
+    monkeypatch.setattr(ayar_api, "kayitli_ad_okuyucu", lambda pid, ids, s: {})
     monkeypatch.setattr(ayar_api, "ad_cozucu_fabrikasi", lambda pid: coz)
     ayar_api.kisi_onbellegini_temizle()
     assert ayar_api.kisi_adlari("p", ["a", "b", "c"]) == {"a": None, "b": None, "c": None}
@@ -581,6 +582,7 @@ def test_gereksinim_po_onaylayani_jira_adiyla(monkeypatch: pytest.MonkeyPatch) -
     from tp_core.features.ayarlar import api as ayar_api
     from tp_core.features.requirements.serialize import po_onaylayan_adi
 
+    monkeypatch.setattr(ayar_api, "kayitli_ad_okuyucu", lambda pid, ids, s: {})
     monkeypatch.setattr(ayar_api, "ad_cozucu_fabrikasi", lambda pid: {"712020:abc": "Ayşe PO"}.get)
     ayar_api.kisi_onbellegini_temizle()
     assert po_onaylayan_adi("p", "712020:abc") == "Ayşe PO"
@@ -592,6 +594,103 @@ def test_gereksinim_po_onaylayani_jira_adiyla(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(ayar_api, "ad_cozucu_fabrikasi", bozuk)
     ayar_api.kisi_onbellegini_temizle()
     assert po_onaylayan_adi(None, "712020:xyz") is None
+    ayar_api.kisi_onbellegini_temizle()
+
+
+def test_kisi_adlari_once_kayitli_tablodan_sonra_canli(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Canlı duman 4 T-2/T-3: OAuth kipinde core-api Jira'ya çıkamaz (canlı çözücü kurulamaz);
+    worker'ın yazdığı ad tablodan gelir. Tablo her istekte okunur: canlı çözücünün 5 dk'lık
+    "bulunamadı" hatırası worker'ın sonradan yazdığı adı gizlemez."""
+    from tp_core.features.ayarlar import api as ayar_api
+
+    tablo: dict[str, str] = {}
+    monkeypatch.setattr(ayar_api, "kayitli_ad_okuyucu", lambda pid, ids, s: dict(tablo))
+
+    def oauth_api_sureci(pid: str) -> Any:
+        raise RuntimeError("bağlantı token'ı yalnız core-worker'da")
+
+    monkeypatch.setattr(ayar_api, "ad_cozucu_fabrikasi", oauth_api_sureci)
+    ayar_api.kisi_onbellegini_temizle()
+    assert ayar_api.kisi_adlari("p", ["712020:a"]) == {"712020:a": None}
+    tablo["712020:a"] = "Ayşe PO"  # worker PO turunda yazdı
+    assert ayar_api.kisi_adlari("p", ["712020:a"]) == {"712020:a": "Ayşe PO"}
+
+    def okunamaz(pid: str, ids: list[str], s: Any) -> dict[str, str]:
+        raise RuntimeError("db yok")
+
+    monkeypatch.setattr(ayar_api, "kayitli_ad_okuyucu", okunamaz)
+    assert ayar_api.kisi_adlari("p", ["712020:a"]) == {"712020:a": "Ayşe PO"}  # bellek önbelleği
+    assert ayar_api.kisi_adlari("p", ["712020:b"]) == {"712020:b": None}
+    ayar_api.kisi_onbellegini_temizle()
+
+
+def test_jira_kisi_adi_worker_tazeler_api_okur(
+    home_kipi: AyarHome, api: TestClient, make_user: Any, monkeypatch: pytest.MonkeyPatch,
+    engine: Engine,
+) -> None:
+    """Worker (`jira_kisi.tazele`) yapılandırılmış PO onaycılarını ve Jira etiketiyle onaylayanı
+    çözer; Ayarlar (core-api, Jira'ya çıkamıyor) adı tablodan gösterir. Bulunamayan hesap silinir,
+    Jira hatasında tur kesilir, taze ad yeniden sorulmaz."""
+    from tp_core.features.ayarlar import api as ayar_api
+    from tp_core.features.ayarlar import jira_kisi
+    from tp_core.models import session_scope
+
+    ekle = text(
+        "INSERT INTO requirement (id, project_id, kaynak, baslik, kaynak_hash, po_onaylayan) "
+        "VALUES (gen_random_uuid(), :pid, 'free_text', 'b', 'h', :k)"
+    )
+    with engine.begin() as c:
+        c.execute(ekle, {"pid": PID, "k": "712020:cccc3333"})
+        c.execute(ekle, {"pid": PID, "k": "po@firma.com"})
+        c.execute(ekle, {"pid": "baska", "k": "712020:dddd4444"})
+
+    class SahteJira:
+        def __init__(self, adlar: dict[str, str | None], bozuk: str | None = None) -> None:
+            self.adlar, self.bozuk, self.sorulan = adlar, bozuk, []  # type: ignore[var-annotated]
+
+        def kullanici_adi(self, k: str) -> str | None:
+            self.sorulan.append(k)
+            if k == self.bozuk:
+                raise RuntimeError("Jira kapalı")
+            return self.adlar.get(k)
+
+    j = SahteJira({"712020:aaaa1111": "Ayşe Yılmaz", "712020:cccc3333": "Cem PO"})
+    yapilandirilan = ["712020:aaaa1111", " 712020:bbbb2222", ""]
+    sonuc = jira_kisi.tazele(session_scope, PID, lambda: j, yapilandirilan)
+    # Başka projenin onaylayanı ve e-posta kimliği sorulmaz.
+    assert j.sorulan == ["712020:aaaa1111", "712020:bbbb2222", "712020:cccc3333"]
+    assert sonuc == {"cozulen": 2, "bulunamayan": 1, "hata": 0}
+    # Taze adlar yeniden sorulmaz; bulunamayan yeniden denenir.
+    j2 = SahteJira({}, bozuk="712020:bbbb2222")
+    sonuc = jira_kisi.tazele(session_scope, PID, lambda: j2, yapilandirilan)
+    assert sonuc == {"cozulen": 0, "bulunamayan": 0, "hata": 1}
+    assert j2.sorulan == ["712020:bbbb2222"]
+
+    home_kipi.sema["keys"].append(
+        {"full_key": "project.jira.po_account_ids", "type": "list", "group": "project_jira",
+         "label": {"tr": "PO onaycıları"}, "editable_in_product": False,
+         "home_section": "resources",
+         "ui": {"control": "person_multi", "options": {"source": "jira_users"}}}
+    )  # fmt: skip
+    degerler = home_kipi.taban.yanit["values"]
+    degerler["project.jira.po_account_ids"] = ["712020:aaaa1111", "712020:bbbb2222"]
+
+    def oauth_api_sureci(pid: str) -> Any:
+        raise RuntimeError("bağlantı token'ı yalnız core-worker'da")
+
+    monkeypatch.setattr(ayar_api, "ad_cozucu_fabrikasi", oauth_api_sureci)
+    ayar_api.kisi_onbellegini_temizle()
+    home_kipi.taban.yanit["etag"] = "v2"
+    durum.yenile()
+    _giris(api, make_user("engineer"))
+    r = api.get("/settings")
+    assert r.status_code == 200, r.text
+    ortak = {k["bolum"]: k for k in r.json()["ortak"]}
+    po = next(
+        a for a in ortak["resources"]["alanlar"] if a["anahtar"] == "project.jira.po_account_ids"
+    )
+    assert po["kisiler"] == [{"id": "712020:aaaa1111", "ad": "Ayşe Yılmaz"},
+                             {"id": "712020:bbbb2222", "ad": None}]  # fmt: skip
     ayar_api.kisi_onbellegini_temizle()
 
 

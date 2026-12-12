@@ -42,6 +42,7 @@ from tp_core.models.delivery import (
 )
 from tp_core.models.guard import StateWriteForbidden
 from tp_core.models.identity import ApiToken, AppUser, KimlikBagi, KisiSilmeMezar, Oturum
+from tp_core.models.jira_kisi import JiraKisiAdi as JiraKisiAdi
 from tp_core.models.kalite_feature import (
     CaseOracleKontrol,
     HataKosusu,

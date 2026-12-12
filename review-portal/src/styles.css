@@ -7659,8 +7659,10 @@ aiprobe-switcher::part(org-trigger) {
     white-space: nowrap;
     border: 0;
   }
+  /* T2-2: sağ dolgu sol ile eşit (16 px; 32 px'lik oluk sayfayı sola kaydırıyordu). Kenar sekmesi yalnız alt
+     köşede durur; alt dolgu son satırı onun üstüne kaydırmaya yeter. */
   body:has(.asistan-baslatici-kap) .icerik {
-    padding-right: calc(var(--space-4) + 16px);
+    padding-right: var(--space-4);
     padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
   }
 }
@@ -7711,4 +7713,61 @@ aiprobe-switcher::part(org-trigger) {
     flex-direction: column;
     gap: var(--space-1);
   }
+}
+
+/* ================================================================ canlı duman 4 tur 2 (TP arayüz) */
+
+/* T2-1: 390 px'te Öneriler düğmesi çizilen ekranlarda marka 0 px'e eziliyor, Çıkış ekran kenarına 1 px
+   kalıyordu (Öneriler 30×40, diğerleri 40×40). ≤640 px'te: Çıkış menü çekmecesine taşınır (Kabuk.tsx
+   .menu-cikis), Öneriler yalnız ikon 40×40 kare (rozet köşede), marka en az işaret genişliğinde kalır. */
+.menu-cikis {
+  display: none;
+}
+@media (max-width: 640px) {
+  .ust-sag > .ust-cikis {
+    display: none;
+  }
+  .menu-kullanici .menu-cikis {
+    display: inline-flex;
+    align-self: flex-start;
+    margin-top: var(--space-1);
+  }
+  .ust-cubuk .marka {
+    min-width: 24px;
+  }
+  .ust-sag > .dugme.oneri-dugmesi {
+    position: relative;
+    justify-content: center;
+    width: var(--ust-kontrol);
+    min-width: var(--ust-kontrol);
+    padding: 0;
+  }
+  .ust-sag > .oneri-dugmesi .oneri-etiket {
+    display: none;
+  }
+  .ust-sag > .oneri-dugmesi .oneri-rozet {
+    position: absolute;
+    top: -6px;
+    right: -5px;
+    box-shadow: 0 0 0 2px var(--ust-cubuk-opak);
+  }
+}
+
+/* T2-3: 1280–1439 px'te Gereksinimler Durum çipleri tek satır hap (iki satıra kırılıp kutuya dönüyordu);
+   metin sütunları (Başlık, Sıradaki) sarar, tablo kabına sığar. 641–1279 px'te sarma sürer. */
+@media (min-width: 1280px) and (max-width: 1439px) {
+  .gereksinim-tablosu td.sutun-durum .cip {
+    white-space: nowrap;
+  }
+}
+
+/* T2-4: Test verisi "İşlemler" açılınca eylemler eşit genişlikte tek sütun (64/68/36 px'lik sağa yaslı
+   düzensiz kenar yerine); sol ve sağ kenarlar hizalı. */
+.testveri-tablosu .satir-eylemleri-liste {
+  display: grid;
+  grid-template-columns: minmax(5.5rem, max-content);
+  justify-items: stretch;
+}
+.testveri-tablosu .satir-eylemleri-liste > .dugme {
+  justify-content: center;
 }
