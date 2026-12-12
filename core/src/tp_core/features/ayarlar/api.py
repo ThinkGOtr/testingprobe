@@ -24,6 +24,9 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
+import time
+from collections.abc import Callable
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Request
@@ -61,6 +64,93 @@ BOLUM_ETIKETLERI: dict[str, str] = {
     "project": "Proje",
 }
 BOLUM_SIRASI = list(BOLUM_ETIKETLERI)
+
+# Jira kişi alanları (Home `ui.control: person|person_multi`, `options.source: jira_users`): değer
+# ham accountId'dir; ekranda Jira görünen adı gösterilir (canlı duman 3 K-10). Şemada `ui` yoksa
+# bilinen anahtarlar yedektir.
+KISI_ANAHTARLARI = frozenset({"project.jira.po_account_ids"})
+KISI_SINIRI = 50  # Home `max_items`
+_KISI_TTL_S = 3600.0  # çözülen ad
+_KISI_HATA_TTL_S = 300.0  # bulunamayan / Jira'ya ulaşılamayan
+_kisi_onbellegi: dict[tuple[str, str], tuple[str | None, float]] = {}
+_kisi_kilidi = threading.Lock()
+
+
+def _jira_ad_cozucu(pid: str) -> Callable[[str], str | None]:
+    """Projenin Jira istemcisiyle accountId → görünen ad (kısa bütçe: 3 sn, yeniden deneme yok)."""
+    from tp_core.integrations.jira import JiraSettings, get_jira
+
+    j = get_jira(JiraSettings.proje_icin(pid or None), timeout_s=3.0, max_retries=0)
+    return j.kullanici_adi
+
+
+# Testler bu fabrikayı değiştirir (gerçek Jira'ya çıkılmaz).
+ad_cozucu_fabrikasi: Callable[[str], Callable[[str], str | None]] = _jira_ad_cozucu
+
+
+def kisi_adlari(pid: str, kimlikler: list[str]) -> dict[str, str | None]:
+    """accountId → Jira görünen adı; çözülemeyen None. Yalnız gösterim; süreç içi TTL önbelleği.
+
+    Jira'ya ulaşılamazsa (ya da istemci kurulamazsa) kalan kimlikler denenmez: ekran beklemez.
+    """
+    simdi = time.monotonic()
+    sonuc: dict[str, str | None] = {}
+    eksik: list[str] = []
+    with _kisi_kilidi:
+        for k in kimlikler:
+            kayit = _kisi_onbellegi.get((pid, k))
+            if kayit and kayit[1] > simdi:
+                sonuc[k] = kayit[0]
+            else:
+                eksik.append(k)
+    if not eksik:
+        return sonuc
+    try:
+        coz: Callable[[str], str | None] | None = ad_cozucu_fabrikasi(pid)
+    except Exception:
+        log.info("Jira ad çözümü kurulamadı (pid=%s)", pid, exc_info=True)
+        coz = None
+    for k in eksik:
+        ad: str | None = None
+        if coz is not None:
+            try:
+                ad = coz(k)
+            except Exception:
+                log.info("Jira ad çözümü başarısız (pid=%s)", pid, exc_info=True)
+                coz = None  # kalanlar denenmez
+        sonuc[k] = ad
+        with _kisi_kilidi:
+            _kisi_onbellegi[(pid, k)] = (ad, simdi + (_KISI_TTL_S if ad else _KISI_HATA_TTL_S))
+    return sonuc
+
+
+def kisi_onbellegini_temizle() -> None:
+    with _kisi_kilidi:
+        _kisi_onbellegi.clear()
+
+
+def _kisi_alani_mi(k: dict[str, Any]) -> bool:
+    ui = k.get("ui") if isinstance(k.get("ui"), dict) else {}
+    secenek = ui.get("options") if isinstance(ui.get("options"), dict) else {}
+    return (
+        ui.get("control") in ("person", "person_multi")
+        or secenek.get("source") == "jira_users"
+        or k.get("full_key") in KISI_ANAHTARLARI
+    )
+
+
+def _kimlikler(deger: Any) -> list[str]:
+    if isinstance(deger, str):
+        parcalar: list[Any] = deger.split(",")
+    elif isinstance(deger, list):
+        parcalar = deger
+    else:
+        return []
+    out: list[str] = []
+    for p in parcalar:
+        if isinstance(p, str) and p.strip() and p.strip() not in out:
+            out.append(p.strip())
+    return out[:KISI_SINIRI]
 
 
 class AyarYazimi(BaseModel):
@@ -204,7 +294,12 @@ def ayarlar_govdesi(user: Principal, o: Oturum | None) -> dict[str, Any]:
                 _alan(k, values, secrets, duzenlenebilir=True)
             )
         elif isinstance(bolum, str) and bolum:
-            ortak.setdefault(bolum, []).append(_alan(k, values, secrets, duzenlenebilir=False))
+            alan = _alan(k, values, secrets, duzenlenebilir=False)
+            if _kisi_alani_mi(k) and not alan.get("sir"):
+                ids = _kimlikler(alan.get("deger"))
+                adlar = kisi_adlari(pid, ids) if ids else {}
+                alan["kisiler"] = [{"id": i, "ad": adlar.get(i)} for i in ids]
+            ortak.setdefault(bolum, []).append(alan)
         elif tam.startswith(urun_ayari.URUN_ONEKI):
             tp_gruplar.setdefault(str(k.get("group") or "diger"), []).append(
                 _alan(k, values, secrets, duzenlenebilir=False)

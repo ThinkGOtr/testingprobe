@@ -17,6 +17,7 @@ export const ORTAK_BASLIK = "Projenin ortak ayarları";
 export const ORTAK_ACIKLAMA = "Bu ayarlar projeyi kullanan tüm AI Probe ürünleri için ortaktır; yalnız AI Probe'da düzenlenir.";
 export const BEKLEYEN_METNI = "Yeniden başlatma bekleyen değişiklik var: bu ayarlar Testing Probe yeniden başlatılınca uygulanır.";
 export const YENIDEN_GIRIS_METNI = "Ayar değiştirmek için AI Probe ile yeniden giriş yapın (oturumunuz bu özellikten önce açılmış).";
+export const BILINMEYEN_JIRA_KULLANICISI = "Bilinmeyen Jira kullanıcısı";
 export const BAKIM_METNI = "AI Probe bekleniyor: AI Probe'a ulaşılamadığı için ayarlar şu an değiştirilemez.";
 
 type Form = Record<string, string | boolean>;
@@ -110,6 +111,27 @@ function degerMetni(a: AyarAlani): string {
   return v === "" ? "—" : v;
 }
 
+/** Jira kişi alanı: görünen adlar; çözülemeyen kimlik ham gösterilmez (kimlik yalnız ipucunda). */
+function KisiListesi({ kisiler }: { kisiler: NonNullable<AyarAlani["kisiler"]> }) {
+  if (kisiler.length === 0) return <>—</>;
+  return (
+    <>
+      {kisiler.map((k, i) => (
+        <span key={k.id}>
+          {i > 0 && ", "}
+          {k.ad ? (
+            <span title={`Jira hesabı: ${k.id}`}>{k.ad}</span>
+          ) : (
+            <span className="soluk" title={`Jira hesabı: ${k.id}`}>
+              {BILINMEYEN_JIRA_KULLANICISI}
+            </span>
+          )}
+        </span>
+      ))}
+    </>
+  );
+}
+
 function OrtakKart({ kartlar }: { kartlar: OrtakAyarKarti[] }) {
   if (kartlar.length === 0) return null;
   return (
@@ -129,7 +151,7 @@ function OrtakKart({ kartlar }: { kartlar: OrtakAyarKarti[] }) {
             {k.alanlar.map((a) => (
               <div key={a.anahtar}>
                 <dt>{a.etiket}</dt>
-                <dd>{degerMetni(a)}</dd>
+                <dd>{a.kisiler && !a.sir ? <KisiListesi kisiler={a.kisiler} /> : degerMetni(a)}</dd>
               </div>
             ))}
           </dl>

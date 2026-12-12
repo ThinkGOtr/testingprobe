@@ -730,6 +730,17 @@ class RestJira:
     def myself(self, write: bool = False) -> dict[str, Any]:
         return self._call("GET", "/myself", write=write)
 
+    def kullanici_adi(self, account_id: str) -> str | None:
+        """Yalnız gösterim: accountId → Jira görünen adı (`GET /user`); kullanıcı yoksa None.
+
+        Yetki kararında kullanılmaz. Ağ/yetki hataları çağırana iletilir (404 hariç).
+        """
+        try:
+            u = self._call("GET", "/user", params={"accountId": account_id})
+        except JiraNotFound:
+            return None
+        return display_name(u)
+
     def search(self, jql: str, max_results: int = 50) -> list[JiraIssue]:
         out: list[JiraIssue] = []
         token: str | None = None
@@ -1128,14 +1139,24 @@ def _creds(
     return None
 
 
-def get_jira(settings: JiraSettings | None = None, *, http: httpx.Client | None = None) -> RestJira:
-    """Ayarlardan ``RestJira`` kurar. Simülatör adresinde kimlik verilmemişse sim kullanıcıları."""
+def get_jira(
+    settings: JiraSettings | None = None,
+    *,
+    http: httpx.Client | None = None,
+    timeout_s: float | None = None,
+    max_retries: int = 3,
+) -> RestJira:
+    """Ayarlardan ``RestJira`` kurar. Simülatör adresinde kimlik verilmemişse sim kullanıcıları.
+
+    ``timeout_s``/``max_retries``: ekran isteklerinde (ör. Ayarlar'da ad çözümü) kısa bütçe için.
+    """
     s = settings or get_jira_settings()
+    sure = timeout_s if timeout_s is not None else s.jira_timeout_s
     if oauth_kipi(s.pid):
         taban, kimlik, gezinme = _oauth_istemci(s)
         return RestJira(
-            taban, kimlik, kimlik, http=http, timeout_s=s.jira_timeout_s, browse_url=gezinme,
-            oauth=True,
+            taban, kimlik, kimlik, http=http, timeout_s=sure, browse_url=gezinme,
+            oauth=True, max_retries=max_retries,
         )  # fmt: skip
     read = _creds(s.jira_read_email, s.jira_read_token, SIM_READ, s.is_simulator, "read")
     write = _creds(s.jira_write_email, s.jira_write_token, SIM_WRITE, s.is_simulator, "write")
@@ -1145,8 +1166,9 @@ def get_jira(settings: JiraSettings | None = None, *, http: httpx.Client | None 
         read,
         write,
         http=http,
-        timeout_s=s.jira_timeout_s,
+        timeout_s=sure,
         browse_url=s.jira_browse_url,
+        max_retries=max_retries,
     )
 
 
