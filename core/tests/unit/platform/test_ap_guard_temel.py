@@ -26,6 +26,7 @@ GUARD_TABLOLARI = (
     "guard_outbox",
     "guard_gonderildi",
     "guard_feed_imlec",
+    "guard_pii_desen",  # 0060
 )
 
 

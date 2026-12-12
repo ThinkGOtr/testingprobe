@@ -10,6 +10,8 @@
   "agent_probe.g3_gocu_eksik",
   "agent_probe.guard_dusus",
   "agent_probe.pid_uyusmazligi",
+  "agent_probe.pii_desen_reddi",
+  "agent_probe.pii_desen_yayini",
   "agent_probe.silme_atlandi",
   "agent_probe.silme_birikti",
   "agent_probe.silme_reddedildi",

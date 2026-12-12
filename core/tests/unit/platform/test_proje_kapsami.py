@@ -54,6 +54,7 @@ PLAN_KAPSAMLI: frozenset[str] = frozenset(
         "guard_istisna",
         "guard_karar",
         "guard_outbox",
+        "guard_pii_desen",
         "requirement",
         "requirement_review",
         "requirement_review_ek",

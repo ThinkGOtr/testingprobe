@@ -442,3 +442,48 @@ def kararlar(
         .all()
     )
     return {r["requirement_id"]: _satir(r) for r in rows}
+
+
+def pii_desen_yaz(
+    conn: Connection,
+    pid: str,
+    *,
+    policy_version: str,
+    desenler: Sequence[Mapping[str, str]],
+    reddedilen: int,
+    ozet: str,
+    feed_seq: str,
+) -> bool:
+    """AP ek PII desen sürümü (0060). Tekil `(project_id, feed_seq)`; tekrar yok sayılır (False)."""
+    n = conn.execute(
+        text(
+            "INSERT INTO guard_pii_desen (project_id, policy_version, desenler, reddedilen, ozet, "
+            "feed_seq, olusturma) VALUES (:pid, :pv, CAST(:d AS jsonb), :r, :o, :f, "
+            "clock_timestamp()) ON CONFLICT ON CONSTRAINT guard_pii_desen_feed_uq DO NOTHING"
+        ),
+        {
+            "pid": pid,
+            "pv": policy_version,
+            "d": _j([{"kind": d["kind"], "pattern": d["pattern"]} for d in desenler]),
+            "r": reddedilen,
+            "o": ozet,
+            "f": feed_seq,
+        },
+    ).rowcount
+    return bool(n)
+
+
+def son_pii_desen(conn: Connection, pid: str) -> list[Any]:
+    """Projenin en yüksek sürümlü ek PII desenleri (`[{kind, pattern}]`); kayıt yoksa boş."""
+    r = conn.execute(
+        text(
+            "SELECT desenler FROM guard_pii_desen WHERE project_id = :pid "
+            # Sayısal sürüm (p-N) azalan; aynı sürümde sonraki feed olayı kazanır.
+            "ORDER BY CASE WHEN policy_version ~ '^p-[0-9]{1,9}$' "
+            "THEN CAST(substring(policy_version FROM 3) AS bigint) ELSE -1 END DESC, "
+            "feed_seq DESC "
+            "LIMIT 1"
+        ),
+        {"pid": pid},
+    ).scalar()
+    return list(r) if isinstance(r, list) else []
