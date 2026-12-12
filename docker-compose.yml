@@ -772,7 +772,19 @@ services:
       DEMOAPP_TEST_TOKEN: ${DEMOAPP_TEST_TOKEN:?make env çalıştırın}
       # Kampanya kırılması koşu başına ve bayi kapsamlıdır: POST /test/break (BREAK_CAMPAIGN
       # süreç geneli ortam değişkeni compose'da kullanılmaz). Locator kırılması: make break.
-    networks: [data-net, demo-net]
+      # Bayi asistanı (demo-app/api asistan.py). Anahtar boşsa uygulama yine açılır, asistan uçları
+      # 503 döner ve arayüzde düğme görünmez. DEMOAPP_ASISTAN_API_KEY yalnızca bu serviste olabilir
+      # (security-check 6, scripts/anahtar-politikasi.sh); ANTHROPIC_* adları burada kullanılmaz.
+      DEMOAPP_ASISTAN_API_KEY: ${DEMOAPP_ASISTAN_API_KEY:-}
+      DEMOAPP_ASISTAN_WORKSPACE_ID: ${DEMOAPP_ASISTAN_WORKSPACE_ID:-}
+      # Agent Probe'un /api/asistan/ap ucu için Bearer token'ı (en az 24 karakter; boşsa kapalı).
+      # Servis bayisi varsayılanı apbayi ("AP Test Bayi"; sabit sepet/siparişler, case üretimine girmez).
+      DEMOAPP_ASISTAN_SERVIS_TOKEN: ${DEMOAPP_ASISTAN_SERVIS_TOKEN:-}
+      DEMOAPP_ASISTAN_SERVIS_BAYI: ${DEMOAPP_ASISTAN_SERVIS_BAYI:-apbayi}
+      DEMOAPP_ASISTAN_GUNLUK_TAVAN_USD: ${DEMOAPP_ASISTAN_GUNLUK_TAVAN_USD:-2.00}
+    # demo-egress-net: yalnızca asistanın model API'sine çıkışı için (internal değil; başka servis
+    # bu ağda değil, host portu yok). data-net / demo-net internal kalır.
+    networks: [data-net, demo-net, demo-egress-net]
     restart: unless-stopped
     depends_on:
       postgres: { condition: service_healthy }
@@ -809,6 +821,8 @@ networks:
   core-net: {}
   data-net: { internal: true }
   demo-net: { internal: true }
+  # Yalnızca demo-app-api (bayi asistanının api.anthropic.com çıkışı).
+  demo-egress-net: {}
   agent-net: { internal: true }
   runner-net: { internal: true }
   mcp-net: { internal: true }

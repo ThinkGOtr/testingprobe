@@ -1056,8 +1056,13 @@ def blok_metni(session: Session, *, gizli_atif: bool = False) -> str | None:
     etiketler: list[str] = []
     diger: list[str] = []
     parola: str | None = None
+    # Case girdisi dışı bayiler (`testdata.CASE_GIRDISI_DISI`: bayi3, apbayi) bloğa hiç girmez:
+    # kaynak sorgusu (ör. eski kayıtlı sorgu) ya da analist onları kataloğa eklemiş olsa da.
+    disi = {slug(b) for b in testdata.CASE_GIRDISI_DISI}
     for k in kayitlar:
         parca = k.anahtar.split(".")
+        if parca[0] == "bayi" and len(parca) >= 2 and parca[1] in disi:
+            continue
         if k.anahtar == DEMO_PAROLA_ANAHTARI:
             if gizli_atif and k.gizli:
                 parola = atif.atif(k.anahtar)
@@ -1087,6 +1092,8 @@ def blok_metni(session: Session, *, gizli_atif: bool = False) -> str | None:
     def tam(tur: str, varliklar: dict[str, dict[str, str]], alanlar: tuple[str, ...]) -> list:
         out = []
         for ad, v in varliklar.items():
+            if tur == "bayi" and testdata.case_girdisi_disi_mi(v.get("kullanici_adi")):
+                continue
             if all(a in v for a in alanlar):
                 out.append(v)
             else:  # eksik alanlı varlık: kayıtları düz liste olarak

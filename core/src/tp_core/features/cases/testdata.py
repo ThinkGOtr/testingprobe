@@ -50,6 +50,21 @@ UI_ETIKETLERI: tuple[str, ...] = (
     "Çıkış yap",
 )
 
+# Case üretiminin (ve test verisi kataloğundan kurulan model girdisi bloğunun) hiç görmediği demo
+# bayileri: bayi3 doğrulama ajanının (e2e fixture'ları reddeder), apbayi Agent Probe'un bayi
+# asistanı servis ucunun bayisidir (demo-app seed `AP_BAYI`). Case'e girerlerse üretilen testler bu
+# bayilerin sabit/paylaşılan verisini bozar. Liste `SORGULAR["bayi"]`'de SQL'de, `build_text` ve
+# `testveri.service.blok_metni`'nde satır süzgecinde uygulanır: model girdisi bayt bayt aynı kalır
+# (REPLAY golden'ları, eval setleri). Yeni bir özel bayi buraya eklenir.
+CASE_GIRDISI_DISI: tuple[str, ...] = ("apbayi", "bayi3")
+
+
+def case_girdisi_disi_mi(kullanici_adi: object) -> bool:
+    """Bu kullanıcı adı case üretiminin model girdisine girmez mi (büyük/küçük harf ve boşluk
+    duyarsız)."""
+    return str(kullanici_adi or "").strip().lower() in CASE_GIRDISI_DISI
+
+
 SORGULAR: dict[str, str] = {
     "urun": "SELECT kod, ad, fiyat FROM urun WHERE aktif ORDER BY sira, kod",
     "kampanya": (
@@ -57,10 +72,11 @@ SORGULAR: dict[str, str] = {
         "urun.id = kampanya.urun_id WHERE kampanya.aktif ORDER BY kampanya.kod"
     ),
     "ayar": "SELECT anahtar, deger FROM ayar ORDER BY anahtar",
-    # bayi3 yalnızca doğrulama ajanının bayisidir (e2e fixture'ları reddeder): case'lere girmez.
+    # CASE_GIRDISI_DISI bayileri (bayi3, apbayi) case'lere girmez.
     "bayi": (
-        "SELECT kullanici_adi, ad, kredi_limiti FROM bayi WHERE kullanici_adi <> 'bayi3' "
-        "ORDER BY kullanici_adi"
+        "SELECT kullanici_adi, ad, kredi_limiti FROM bayi WHERE kullanici_adi NOT IN ("
+        + ", ".join(f"'{k}'" for k in CASE_GIRDISI_DISI)
+        + ") ORDER BY kullanici_adi"
     ),
 }
 
@@ -96,6 +112,8 @@ def build_text(sorgu: Sorgu | None, parola: str = DEMO_PAROLA) -> str:
     if veri:
         satirlar.append("Test kullanıcıları (bayi):")
         for kullanici, ad, limit in veri["bayi"]:
+            if case_girdisi_disi_mi(kullanici):  # sorgu süzmese de (ör. eski kaynak sorgusu)
+                continue
             satirlar.append(f'- {kullanici} / {parola} — bayi adı "{ad}", kredi limiti {tl(limit)}')
         satirlar.append("Ürünler (kod · ad · birim fiyat):")
         for kod, ad, fiyat in veri["urun"]:

@@ -318,6 +318,39 @@ def test_block_k17_live_katalogdan_replay_demo_dbden(
         testdata.set_query_factory(None)
 
 
+def test_block_case_girdisi_disi_bayiler_girmez(
+    engine: Engine, katalog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """apbayi/bayi3 kataloğa girmiş olsa da (eski kayıtlı kaynak sorgusu ya da analist eklemesi;
+    farklı anahtarla da) live/record bloğu ve IDE bloğu onları taşımaz; blok demo DB bloğuyla
+    birebir aynı kalır (`testdata.CASE_GIRDISI_DISI`)."""
+    testdata.set_query_factory(lambda: seed_sorgu)
+    try:
+        eski = testdata.block()
+        with session_scope() as s:
+            for anahtar, deger in (
+                ("bayi.apbayi.kullanici_adi", "apbayi"),
+                ("bayi.apbayi.ad", "AP Test Bayi"),
+                ("bayi.apbayi.kredi_limiti", "1.500,00 TL"),
+                ("bayi.apbayi.not", "sabit sepet"),
+                ("bayi.bayi3.kullanici_adi", "bayi3"),
+                ("bayi.dogrulama.kullanici_adi", "BAYI3"),
+                ("bayi.dogrulama.ad", "Doğrulama Bayi"),
+                ("bayi.dogrulama.kredi_limiti", "2.000,00 TL"),
+            ):
+                service.olustur(s, {"anahtar": anahtar, "deger": deger}, "analist")
+        with session_scope() as s:
+            for kip in ("live", "record", "replay"):
+                _kip(monkeypatch, kip)
+                assert testdata.block(s) == eski
+            ide = testdata.ide_block(s)
+        for metin in (eski, ide):
+            assert "apbayi" not in metin and "AP Test Bayi" not in metin
+            assert "bayi3" not in metin.lower() and "Doğrulama Bayi" not in metin
+    finally:
+        testdata.set_query_factory(None)
+
+
 def test_block_live_katalog_kurulamazsa_demo_db(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:

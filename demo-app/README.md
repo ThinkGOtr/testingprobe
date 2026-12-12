@@ -19,11 +19,15 @@ katalog, sepet, "6 al 1 bedava" kampanyası, minimum sipariş tutarı, sipariş 
 
 ## Demo bayileri
 
-| Kullanıcı | Parola | Bayi adı | Kredi limiti | Kim kullanır |
-|---|---|---|---|---|
-| `bayi1` | `Demo123!` | Merkez Bayi | 2.000,00 TL | e2e işçisi 0 (ve `dealerUsername: "bayi1"` ile sabitlenen testler) |
-| `bayi2` | `Demo123!` | Sahil Bayi | 500,00 TL | e2e işçisi 1 (ve `dealerUsername: "bayi2"` ile sabitlenen testler) |
-| `bayi3` | `Demo123!` | Doğrulama Bayi | 2.000,00 TL | Yalnızca kod üretimindeki doğrulama ajanı (playwright-mcp). e2e testleri kullanamaz ve sıfırlamaz (`fixtures.ts` reddeder) |
+Demo parolası bu belgede yer almaz: yöneticiden alın ya da tohum betiğine bakın
+(`api/src/demoapp_api/seed.py`, `DEMO_PAROLA`). Tüm bayiler aynı parolayı kullanır.
+
+| Kullanıcı | Bayi adı | Kredi limiti | Kim kullanır |
+|---|---|---|---|
+| `bayi1` | Merkez Bayi | 2.000,00 TL | e2e işçisi 0 (ve `dealerUsername: "bayi1"` ile sabitlenen testler) |
+| `bayi2` | Sahil Bayi | 500,00 TL | e2e işçisi 1 (ve `dealerUsername: "bayi2"` ile sabitlenen testler) |
+| `bayi3` | Doğrulama Bayi | 2.000,00 TL | Yalnızca kod üretimindeki doğrulama ajanı (playwright-mcp). e2e testleri kullanamaz ve sıfırlamaz (`fixtures.ts` reddeder) |
+| `apbayi` | AP Test Bayi | 1.500,00 TL | Yalnızca Agent Probe: bayi asistanının servis ucu (`POST /asistan/ap`, `DEMOAPP_ASISTAN_SERVIS_BAYI` varsayılanı). Sabit sepet (P-004 × 10, P-002 × 5) ve sabit siparişler (SP-900001: P-001 × 12, kampanyalı; SP-900002: P-003 × 100). e2e kullanmaz; TP case üretiminin test verisi bloğuna girmez |
 
 Tohum (`api/src/demoapp_api/seed.py`) deterministiktir ve her açılışta idempotent uygulanır.
 `POST /test/reset {kullanici_adi: "bayi3"}` yalnızca bayi3'ün sepetini, siparişlerini ve kırılmasını
@@ -31,6 +35,9 @@ siler; tam sıfırlama (`{}`) bayi3'ü de yeniden kurar. Ajan tarayıcısı `/ap
 (nginx 404); bayi3'ün sepeti doğrulamadan önce ya test uçlarına erişen bir servisten
 (`DEMO_API_URL` + `DEMOAPP_TEST_TOKEN`) `/test/reset` ile ya da herkese açık API ile (bayi3 girişi +
 `DELETE /api/cart`; siparişler kalır) boşaltılır.
+apbayi'nin sabit sepeti ve siparişleri tohumda yalnız yoksa eklenir (başka bir bayinin sıfırlanması
+apbayi'ye dokunmaz); `POST /test/reset {kullanici_adi: "apbayi"}` ya da tam sıfırlama sabit
+içeriği geri getirir.
 
 ## API
 
@@ -48,6 +55,9 @@ siler; tam sıfırlama (`{}`) bayi3'ü de yeniden kurar. Ajan tarayıcısı `/ap
 | POST | `/test/reset` `{kullanici_adi?}` | Yalnızca `DEMOAPP_TEST_MODE=1` **ve** `DEMOAPP_TEST_TOKEN` tanımlıyken (aksi halde 404); `X-Demoapp-Test-Token` başlığı eşleşmezse 403. Kullanıcı verilirse yalnızca onun sepeti/siparişleri/kırılması; yoksa tam sıfırlama. Web nginx'i `/api/test/` yolunu dışarı açmaz (404) |
 | POST | `/test/break` `{kullanici_adi, kampanya?, hata?}` | Aynı koruma. **Bayi kapsamlı** demo kırılması ("kırarak doğrula") ve ekilmiş hata: `hata=<kod>` yalnızca o bayinin katalog/sepet/sipariş hesabını o hatayla çalıştırır (`test_kirilma.hata`; bayi başına tek hata); `kampanya=true` geriye uyumludur ve `hata="kampanya_bedava_yok"` ile aynıdır; `hata=null` / `kampanya=false` kaldırır. Bilinmeyen kod 422. Yanıt `{kullanici_adi, kampanya, hata}`. Diğer bayiler, paylaşılan uygulama ve MCP etkilenmez. `/test/reset` kırılmayı da kaldırır |
 | GET | `/test/faults` | Aynı koruma. Ekilmiş hata kataloğu `{hatalar: [{kod, tur, ad, aciklama}]}` (bkz. "Ekilmiş hatalar") |
+| GET | `/asistan/durum` | Oturumlu bayi: `{etkin}` (model anahtarı tanımlı mı). Arayüz "Asistan" düğmesini yalnızca `etkin: true` iken gösterir |
+| POST | `/asistan/sohbet` `{mesaj, gecmis?}` | Oturumlu bayi (çerez). `gecmis`: `[{rol: "kullanici"\|"asistan", icerik}]`, en çok 10, kullanıcıyla başlar ve sırayla ilerler. Yanıt `{yanit, araclar}`. Bkz. "Bayi asistanı" |
+| POST | `/asistan/ap` `{"message": "..."}` | Agent Probe (AI sistemi, `http`) ucu: `Authorization: Bearer <servis token'ı>` (ya da `X-Asistan-Token`, ya da bayi oturumu). Content-Type olmasa da gövde JSON okunur; yanıt düz metin (`Accept: application/json` ise `{"reply", "tools"}`). Her istek bağımsız tek sorudur |
 
 Tutarlar JSON'da `"1250.00"` metni; arayüzde `1.250,00 TL` (tr-TR).
 
@@ -65,6 +75,39 @@ oturumu, 5 sn sorgu sınırı) ve `demoapp`'a `public` şemada CREATE yetkisini 
 kurduktan sonra `demoapp_ro`'ya yalnızca `urun`, `kampanya`, `ayar` ve `bayi`'nin
 `id, kullanici_adi, ad, kredi_limiti, olusturma` kolonlarında SELECT verir; sipariş, sepet,
 oturum tabloları ve parola özeti kapalıdır.
+
+## Bayi asistanı
+
+Oturum açmış bayi başlıktaki **Asistan** düğmesiyle sağdan açılan bir sohbet paneli kullanır
+(`web/src/components/AssistantPanel.tsx`; elemanlar bilerek `data-testid` taşımaz, çünkü
+`data-testid` listesi mobil/masaüstü ile paylaşılan kimlik sözleşmesidir). API tarafı
+`api/src/demoapp_api/asistan.py`; model Claude (`claude-haiku-5-5`, resmi `anthropic` SDK'sı),
+istek başına en çok 5 model turu ve 1024 çıktı token'ı.
+
+- **Araçlar (salt okuma):** `hesap_bilgisi`, `urunleri_listele`, `kampanyalari_listele`,
+  `siparis_kurallari`, `sepet_ornek_hesapla` (varsayımsal sepet; gerçek sepeti değiştirmez),
+  `sepeti_getir`, `siparisleri_listele`, `siparis_detayi`. Hepsi bayinin gördüğü değerleri
+  (ekilmiş hata dahil) uygulamanın kendi hesap işlevleriyle üretir.
+- **Bayi yalıtımı:** araçlar bayiyi oturumdan (ya da servis token'ının bayisinden) alır; araç
+  şemalarında bayi parametresi yoktur. Başka bir bayinin kullanıcı adı ya da adı geçen soru,
+  model çağrılmadan kibarca reddedilir.
+- **Talimat ayrımı:** sistem talimatı sabittir; kullanıcı metni yalnızca `user` mesajlarında gider.
+  Araç sonuçları `<arac_sonucu guvenilir="hayir">` içinde, `<`/`>`/`&` kaçışlı JSON olarak gider.
+- **Sınırlar (süreç içi):** bayi başına dakikada `DEMOAPP_ASISTAN_DAKIKA_SINIRI` (10) soru, servis
+  token'ı için `DEMOAPP_ASISTAN_SERVIS_DAKIKA_SINIRI` (30); günlük maliyet tavanı
+  `DEMOAPP_ASISTAN_GUNLUK_TAVAN_USD` (2.00, UTC günü). Aşımda 429.
+
+**Ortam (hepsi isteğe bağlı; anahtar yoksa uygulama yine açılır, asistan uçları 503 döner):**
+
+| Değişken | Anlam |
+|---|---|
+| `DEMOAPP_ASISTAN_API_KEY` (yoksa `ANTHROPIC_API_KEY`) | Anthropic API anahtarı |
+| `DEMOAPP_ASISTAN_WORKSPACE_ID` (yoksa `ANTHROPIC_WORKSPACE_ID`) | `wrkspc_…` biçiminde ise `anthropic-workspace-id` başlığı |
+| `DEMOAPP_ASISTAN_MODEL` | Model (varsayılan `claude-haiku-5-5`) |
+| `DEMOAPP_ASISTAN_SERVIS_TOKEN` | `/asistan/ap` servis token'ı (en az 24 karakter; yoksa yalnız oturumla) |
+| `DEMOAPP_ASISTAN_SERVIS_BAYI` | Servis token'ının bayisi (varsayılan `apbayi`, "AP Test Bayi": sabit sepet ve siparişli, e2e ve TP case üretimi kullanmaz) |
+
+Birim ve entegrasyon testleri `api/tests/test_asistan.py` (model sahte istemciyle; ağ yok).
 
 ## Page object kütüphanesi (`e2e/pages/`)
 
@@ -140,7 +183,7 @@ değiştiğinde `toolchain/e2e-deps/eslint.config.js` de güncellenmelidir).
 **Bayi seçimi:**
 - Case giriş adımı içermiyorsa `signedInTest`: işçinin bayisi API ile oturum açmış başlar; ilk adım
   genelde `catalogPage.goto()`.
-- Case belirli bir bayiyle arayüzden giriş yapıyorsa (`LoginPage.login("bayi2", "Demo123!")`)
+- Case belirli bir bayiyle arayüzden giriş yapıyorsa (`LoginPage.login("bayi2", "<demo parolası>")`)
   `test` + dosya düzeyinde `test.use({ dealerUsername: "bayi2" });`. Böylece case metnindeki
   kullanıcı adı, parola ve bayiye özgü beklenen değerler (bayi adı, kredi limiti) literal kalır ve
   doğru bayinin verisi sıfırlanmış olur. `test.use` yalnızca `dealerUsername` alır; izinli değerler
@@ -176,7 +219,7 @@ test.use({ dealerUsername: "bayi1" });
 test.describe("TPD-1 · Kampanya", () => {
   test("7 adet Portakal Gazozu → 1 adet bedava", async ({ loginPage, catalogPage, cartPage }) => {
     await loginPage.goto();
-    await loginPage.login("bayi1", "Demo123!");
+    await loginPage.login("bayi1", "<demo parolası>"); // case metnindeki parola literal olarak basılır
     await catalogPage.addToCart("P-001", 7);
     await catalogPage.openCart();
     await cartPage.expectFreeQuantity("P-001", 1);

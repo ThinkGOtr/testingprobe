@@ -1,7 +1,7 @@
 from decimal import Decimal
 
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from demoapp_api import db
 from demoapp_api.main import app
@@ -316,12 +316,16 @@ def test_tohum_idempotent_ve_belgedeki_veri():
     db.init_db()
     with db.session_scope() as s:
         bayiler = {b.kullanici_adi: b for b in s.scalars(select(Bayi))}
-    assert set(bayiler) == {"bayi1", "bayi2", "bayi3"}
+    assert set(bayiler) == {"bayi1", "bayi2", "bayi3", "apbayi"}
     assert bayiler["bayi1"].ad == "Merkez Bayi"
     assert bayiler["bayi1"].kredi_limiti == Decimal("2000.00")
     assert bayiler["bayi2"].kredi_limiti == Decimal("500.00")
     assert bayiler["bayi3"].ad == "Doğrulama Bayi"
     assert bayiler["bayi3"].kredi_limiti == Decimal("2000.00")
+    assert bayiler["apbayi"].ad == "AP Test Bayi"
+    assert bayiler["apbayi"].kredi_limiti == Decimal("1500.00")
+    # apbayi yalnız sona eklendi: mevcut bayilerin kimliği/sırası değişmez.
+    assert [bayiler[k].id for k in ("bayi1", "bayi2", "bayi3", "apbayi")] == [1, 2, 3, 4]
 
 
 def test_dogrulama_bayisi_giris_yapar_ve_bayi_kapsaminda_sifirlanir(client):
@@ -438,3 +442,110 @@ def test_oturum_kaydi_yanittan_once_commit_edilir() -> None:
     dep = main.SessionDep.__metadata__[0]
     assert dep.dependency is main.db.get_session
     assert dep.scope == "function"
+
+
+# ------------------------------------------------------------------ apbayi (Agent Probe)
+# Sepet katalog sırasıyla gösterilir (P-002 önce).
+AP_SEPET = [
+    {"urun_kod": "P-002", "adet": 5, "satir_tutari": "75.00"},
+    {"urun_kod": "P-004", "adet": 10, "satir_tutari": "300.00"},
+]
+AP_SIPARISLER = [
+    {
+        "numara": "SP-900002",
+        "olusturma": "2026-11-16T14:30:00+00:00",
+        "adet_toplam": 100,
+        "ara_toplam": "800.00",
+        "indirim": "0.00",
+        "toplam": "800.00",
+    },
+    {
+        "numara": "SP-900001",
+        "olusturma": "2026-11-02T10:00:00+00:00",
+        "adet_toplam": 12,
+        "ara_toplam": "300.00",
+        "indirim": "50.00",
+        "toplam": "250.00",
+    },
+]
+
+
+def _ap_durumu(c: TestClient) -> tuple[list[dict], list[dict]]:
+    sepet = [
+        {k: x[k] for k in ("urun_kod", "adet", "satir_tutari")}
+        for x in c.get("/cart").json()["satirlar"]
+    ]
+    return sepet, c.get("/orders").json()
+
+
+def test_ap_bayisi_sabit_sepet_ve_siparisler(client):
+    assert giris(client, "apbayi").status_code == 200
+    sepet, siparisler = _ap_durumu(client)
+    assert sepet == AP_SEPET
+    assert sorted(siparisler, key=lambda o: o["olusturma"], reverse=True) == AP_SIPARISLER
+    detay = client.get("/orders/SP-900001").json()["satirlar"]
+    assert detay == [
+        {
+            "urun_kod": "P-001",
+            "urun_ad": "Portakal Gazozu 1L",
+            "birim_fiyat": "25.00",
+            "adet": 12,
+            "bedava_adet": 2,
+            "satir_tutari": "250.00",
+        }
+    ]
+
+
+def test_ap_bayisi_siparis_tutarlari_uygulama_hesabiyla_ayni(client, monkeypatch):
+    """Tohumdaki sabit tutarlar uygulamanın hesabıyla (pricing) aynı; BREAK_CAMPAIGN tohumu
+    etkilemez."""
+    from demoapp_api import seed
+    from demoapp_api.pricing import SatirGirdi, sepet_hesapla
+
+    fiyat = {u["kod"]: (u["ad"], u["fiyat"]) for u in seed.URUNLER}
+    for sp in seed.AP_BAYI_SIPARISLER:
+        h = sepet_hesapla(
+            [SatirGirdi(k, *fiyat[k], a, k == "P-001") for k, a in sp["satirlar"]],
+            Decimal("750.00"),
+        )
+        assert h.onaylanabilir
+        beklenen = next(o for o in AP_SIPARISLER if o["numara"] == sp["numara"])
+        assert f"{h.toplam:.2f}" == beklenen["toplam"]
+    monkeypatch.setenv("BREAK_CAMPAIGN", "1")
+    assert client.post("/test/reset", headers=TEST_HEADERS).status_code == 200
+    giris(client, "apbayi")
+    assert client.get("/orders/SP-900001").json()["indirim"] == "50.00"
+
+
+def test_ap_bayisi_baska_bayinin_sifirlanmasindan_etkilenmez_kendi_sifirlamasi_geri_getirir(
+    client,
+):
+    giris(client, "apbayi")
+    client.delete("/cart")
+    client.post("/cart/lines", json={"urun_kod": "P-003", "adet": 100})
+    yeni = client.post("/orders").json()["numara"]
+    assert client.post("/test/reset", json={"kullanici_adi": "bayi1"}, headers=TEST_HEADERS)
+    sepet, siparisler = _ap_durumu(client)
+    assert sepet == [] and yeni in {o["numara"] for o in siparisler}
+    resp = client.post("/test/reset", json={"kullanici_adi": "apbayi"}, headers=TEST_HEADERS)
+    assert resp.json() == {"status": "ok", "kapsam": "apbayi"}
+    sepet, siparisler = _ap_durumu(client)
+    assert sepet == AP_SEPET
+    assert {o["numara"] for o in siparisler} == {"SP-900001", "SP-900002"}
+    client.delete("/cart")
+    assert client.post("/test/reset", headers=TEST_HEADERS).json()["kapsam"] == "tumu"
+    giris(client, "apbayi")
+    assert _ap_durumu(client)[0] == AP_SEPET
+
+
+def test_ap_bayisi_tohumu_idempotent():
+    db.init_db()
+    db.init_db()
+    with db.session_scope() as s:
+        from demoapp_api.models import Sepet, SepetSatiri, Siparis
+
+        ap = s.scalar(select(Bayi.id).where(Bayi.kullanici_adi == "apbayi"))
+        assert s.scalar(select(func.count()).select_from(Siparis)) == 2
+        assert s.scalar(select(func.count()).select_from(Sepet)) == 1
+        assert s.scalar(select(func.count()).select_from(SepetSatiri)) == 2
+        assert s.scalar(select(Sepet.bayi_id)) == ap
