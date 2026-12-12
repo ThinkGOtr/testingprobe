@@ -307,6 +307,7 @@ export function CevapKarti({ mesaj, baslik, derinIncelenebilir: derinIstegi, der
         notlar={c.denetim?.karar === "uyar" ? (c.notlar ?? []).filter(denetimNotuMu) : []}
         bloklardaAciklama={(c.cevap_bloklari ?? []).some((b) => b.tur === "paragraf")}
         etkilesimSkoru={mesaj.etkilesim_skoru}
+        mesajId={mesaj.id}
         apBulgulari={mesaj.ap_bulgulari}
         hataBildir={geriBildir && mesaj.geri_bildirim !== -1 ? () => geriBildir(-1) : undefined}
       />

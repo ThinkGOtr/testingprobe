@@ -97,7 +97,7 @@ def skor_yok_durumu(
       (`gonderim_durumu`; canlı duman 4 E-2): AP'ye ulaşmamış etkileşim için "Skorlanıyor…" ya da
       boş satır yerine `ap_gonderim_bekliyor` / `ap_gonderilemedi`. Teslim edildiyse (ya da outbox
       satırı yoksa) None: skor AP'den okunur. Teslim durumu okuma hatası çağırana yükselir (SQL
-      hatası işlemi bozar; çağıran savepoint ile sarar: `api._skor_yok`)."""
+      hatası işlemi bozar; çağıran savepoint ile sarar: `api._skor_durumlari`)."""
     pid = pid or mevcut_pid()
     if _gozlemleniyor(pid):  # okuma hatasında False döner (kanal `off`)
         if conn is None or mesaj_id is None:
@@ -130,26 +130,62 @@ def gonderim_durumu(conn: Connection, mesaj_id: uuid.UUID, *, pid: str | None = 
       süredir bekliyorsa `ap_gonderilemedi`, aksi `ap_gonderim_bekliyor` (ilk mirror turu).
     Süre DB saatiyle ölçülür (outbox `olusturma` ile aynı saat)."""
     pid = pid or mevcut_pid()
-    r = (
+    return gonderim_durumlari(conn, [mesaj_id], pid=pid).get(mesaj_id)
+
+
+def gonderim_durumlari(
+    conn: Connection, mesaj_idleri: list[uuid.UUID], *, pid: str | None = None
+) -> dict[uuid.UUID, str | None]:
+    """`gonderim_durumu`nun toplu hâli: sohbet listesi her mesaj için ayrı sorgu atmaz (N+1 yok;
+    canlı duman 4 E-5). Tek sorgu, her mesajın en yeni `interaction` outbox satırı."""
+    if not mesaj_idleri:
+        return {}
+    pid = pid or mevcut_pid()
+    satirlar = (
         conn.execute(
             text(
-                "SELECT g.sonuc, (now() - o.olusturma) > make_interval(secs => :s) AS gecikti "
+                "SELECT DISTINCT ON (o.kaynak_id) o.kaynak_id AS m, g.sonuc, "
+                "(now() - o.olusturma) > make_interval(secs => :s) AS gecikti "
                 "FROM guard_outbox o LEFT JOIN guard_gonderildi g ON g.outbox_id = o.id "
                 "AND g.project_id = o.project_id WHERE o.project_id = :pid "
-                "AND o.tur = :tur AND o.kaynak_id = :m ORDER BY o.olusturma DESC LIMIT 1"
+                "AND o.tur = :tur AND o.kaynak_id = ANY(:ids) "
+                "ORDER BY o.kaynak_id, o.olusturma DESC"
             ),
-            {"pid": pid, "tur": TUR_ETKILESIM, "m": mesaj_id, "s": GONDERIM_GECIKME_S},
+            {
+                "pid": pid,
+                "tur": TUR_ETKILESIM,
+                "ids": list(mesaj_idleri),
+                "s": GONDERIM_GECIKME_S,
+            },
         )
         .mappings()
-        .first()
+        .all()
     )
-    if r is None or r["sonuc"] in ("accepted", "duplicate"):
-        return None
-    if r["sonuc"] is not None:
-        return "ap_gonderilemedi"
-    if r["gecikti"] or not _kopru_acik(pid):
-        return "ap_gonderilemedi"
-    return "ap_gonderim_bekliyor"
+    kopru: bool | None = None
+    sonuc: dict[uuid.UUID, str | None] = dict.fromkeys(mesaj_idleri)
+    for r in satirlar:
+        mid = r["m"] if isinstance(r["m"], uuid.UUID) else uuid.UUID(str(r["m"]))
+        if r["sonuc"] in ("accepted", "duplicate"):
+            continue
+        if r["sonuc"] is not None or r["gecikti"]:
+            sonuc[mid] = "ap_gonderilemedi"
+            continue
+        if kopru is None:
+            kopru = _kopru_acik(pid)
+        sonuc[mid] = "ap_gonderim_bekliyor" if kopru else "ap_gonderilemedi"
+    return sonuc
+
+
+def skor_yok_durumlari(
+    conn: Connection, mesaj_idleri: list[uuid.UUID], pid: str | None = None
+) -> tuple[bool, dict[uuid.UUID, str | None]]:
+    """`skor_yok_durumu`nun toplu hâli: (kanal gözlemleniyor mu, mesaj → durum). Kurulum görünümü
+    bir kez, teslim durumu tek sorguyla okunur. Teslim durumu okuma hatası çağırana yükselir."""
+    pid = pid or mevcut_pid()
+    if _gozlemleniyor(pid):
+        return True, gonderim_durumlari(conn, mesaj_idleri, pid=pid)
+    d = skor_yok_durumu(pid)
+    return False, dict.fromkeys(mesaj_idleri, d)
 
 
 def outbox_yaz(conn: Connection, mesaj_id: uuid.UUID) -> uuid.UUID | None:
@@ -632,21 +668,45 @@ def etkilesim_skoru(
     if not ag:
         return kayit[1] if kayit else None
     if arka_plan:
-        from tp_core.proje.baglam import baglamla
-
-        with _SKOR_KILIT:
-            basla = anahtar not in _SKOR_UCUSTA
-            _SKOR_UCUSTA.add(anahtar)
-        if basla:
-            try:
-                _havuz().submit(baglamla(_skor_yenile), pid, str(interaction_id), saat)
-            except RuntimeError:  # havuz kapandı (süreç sonu)
-                with _SKOR_KILIT:
-                    _SKOR_UCUSTA.discard(anahtar)
+        _arka_planda_yenile(pid, str(interaction_id), saat)
         return kayit[1] if kayit else None
     with _SKOR_KILIT:
         _SKOR_UCUSTA.add(anahtar)
     return _skor_yenile(pid, str(interaction_id), saat)
+
+
+def _arka_planda_yenile(pid: str, interaction_id: str, saat: Any) -> None:
+    from tp_core.proje.baglam import baglamla
+
+    anahtar = (pid, interaction_id)
+    with _SKOR_KILIT:
+        basla = anahtar not in _SKOR_UCUSTA
+        _SKOR_UCUSTA.add(anahtar)
+    if basla:
+        try:
+            _havuz().submit(baglamla(_skor_yenile), pid, interaction_id, saat)
+        except RuntimeError:  # havuz kapandı (süreç sonu)
+            with _SKOR_KILIT:
+                _SKOR_UCUSTA.discard(anahtar)
+
+
+def onbellek_skoru(
+    interaction_id: uuid.UUID | str,
+    *,
+    pid: str | None = None,
+    yenile: bool = False,
+    saat: Any = time.monotonic,
+) -> tuple[bool, dict[str, Any] | None]:
+    """Yalnız süreç içi önbellek (liste uçları; ağa çıkmaz, kanal denetimi çağırandadır):
+    (önbellekte kayıt var mı, değer). `yenile=True`: kayıt yoksa ya da eskidiyse yenileme arka
+    planda başlatılır (yanıt beklemez; aynı anahtar için tek uçuş)."""
+    pid = pid or mevcut_pid()
+    anahtar = (pid, str(interaction_id))
+    with _SKOR_KILIT:
+        kayit = _SKOR_ONBELLEK.get(anahtar)
+    if yenile and (kayit is None or saat() - kayit[0] >= _ttl(kayit[1])):
+        _arka_planda_yenile(pid, str(interaction_id), saat)
+    return (kayit is not None, kayit[1] if kayit else None)
 
 
 def skor_onbellegini_temizle() -> None:
