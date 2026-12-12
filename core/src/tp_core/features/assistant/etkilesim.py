@@ -81,16 +81,29 @@ def _gozlemleniyor(pid: str) -> bool:
     return kanal_modu(pid) != "off"
 
 
-def skor_yok_durumu(pid: str | None = None) -> str | None:
-    """Asistan kanalı AP'de gözlemlenmiyorsa etkileşim skoru hiç oluşmaz; portalın nedeni
-    göstermesi için TP'ye özgü durum: `ap_onay_bekleniyor` (AP eklenmiş, veri işleme onayı yok:
-    TP AP'ye veri göndermez) ya da `ap_kapali` (AP eklenmiş ama Guard ya da asistan kanalı kapalı).
-    Gözlemleniyorsa ya da AP projeye hiç eklenmemişse None (skor kavramı yok; ayrıntı satırı
-    çizilmez)."""
+GONDERIM_GECIKME_S: Final = 10 * 60  # `guard.mirror` turu 60 sn; daha uzun bekleyen = gönderilemedi
+
+
+def skor_yok_durumu(
+    pid: str | None = None, *, conn: Connection | None = None, mesaj_id: uuid.UUID | None = None
+) -> str | None:
+    """Etkileşim skoru hiç oluşmayacaksa ya da henüz oluşamıyorsa portalın nedeni göstermesi için
+    TP'ye özgü durum (AP'den gelmez):
+
+    - Kanal AP'de gözlemlenmiyor: `ap_onay_bekleniyor` (AP eklenmiş, veri işleme onayı yok: TP AP'ye
+      veri göndermez) ya da `ap_kapali` (AP eklenmiş ama Guard ya da asistan kanalı kapalı). AP
+      projeye hiç eklenmemişse None (skor kavramı yok; ayrıntı satırı çizilmez).
+    - Kanal gözlemleniyor ve `conn` + `mesaj_id` verildiyse etkileşimin AP'ye teslim durumu
+      (`gonderim_durumu`; canlı duman 4 E-2): AP'ye ulaşmamış etkileşim için "Skorlanıyor…" ya da
+      boş satır yerine `ap_gonderim_bekliyor` / `ap_gonderilemedi`. Teslim edildiyse (ya da outbox
+      satırı yoksa) None: skor AP'den okunur. Teslim durumu okuma hatası çağırana yükselir (SQL
+      hatası işlemi bozar; çağıran savepoint ile sarar: `api._skor_yok`)."""
     pid = pid or mevcut_pid()
-    try:
-        if _gozlemleniyor(pid):
+    if _gozlemleniyor(pid):  # okuma hatasında False döner (kanal `off`)
+        if conn is None or mesaj_id is None:
             return None
+        return gonderim_durumu(conn, mesaj_id, pid=pid)
+    try:
         from tp_core.integrations.agent_probe.ap_kurulum import kurulum
 
         durum = kurulum(pid).ap_durumu
@@ -99,6 +112,44 @@ def skor_yok_durumu(pid: str | None = None) -> str | None:
         return "ap_onay_bekleniyor" if durum == "onay_bekleniyor" else "ap_kapali"
     except Exception:
         return None
+
+
+def _kopru_acik(pid: str) -> bool:
+    """AP köprüsü (`guard.mirror`) bu projede gönderim yapar mı (`http` kipi)."""
+    from tp_core.integrations.agent_probe.guard.kip import guard_kipi
+
+    return guard_kipi(pid) == "http"
+
+
+def gonderim_durumu(conn: Connection, mesaj_id: uuid.UUID, *, pid: str | None = None) -> str | None:
+    """Asistan etkileşiminin (outbox `interaction`) AP'ye teslim durumu (canlı duman 4 E-2).
+
+    - outbox satırı yok ya da AP kabul etti (`accepted`/`duplicate`) → None (skor AP'den okunur);
+    - `rejected` / `expired` / `skipped` → `ap_gonderilemedi` (skor hiç gelmeyecek);
+    - bekliyor: köprü `http` değilse (`TP_AGENT_PROBE=sim`) ya da `GONDERIM_GECIKME_S`'den uzun
+      süredir bekliyorsa `ap_gonderilemedi`, aksi `ap_gonderim_bekliyor` (ilk mirror turu).
+    Süre DB saatiyle ölçülür (outbox `olusturma` ile aynı saat)."""
+    pid = pid or mevcut_pid()
+    r = (
+        conn.execute(
+            text(
+                "SELECT g.sonuc, (now() - o.olusturma) > make_interval(secs => :s) AS gecikti "
+                "FROM guard_outbox o LEFT JOIN guard_gonderildi g ON g.outbox_id = o.id "
+                "AND g.project_id = o.project_id WHERE o.project_id = :pid "
+                "AND o.tur = :tur AND o.kaynak_id = :m ORDER BY o.olusturma DESC LIMIT 1"
+            ),
+            {"pid": pid, "tur": TUR_ETKILESIM, "m": mesaj_id, "s": GONDERIM_GECIKME_S},
+        )
+        .mappings()
+        .first()
+    )
+    if r is None or r["sonuc"] in ("accepted", "duplicate"):
+        return None
+    if r["sonuc"] is not None:
+        return "ap_gonderilemedi"
+    if r["gecikti"] or not _kopru_acik(pid):
+        return "ap_gonderilemedi"
+    return "ap_gonderim_bekliyor"
 
 
 def outbox_yaz(conn: Connection, mesaj_id: uuid.UUID) -> uuid.UUID | None:

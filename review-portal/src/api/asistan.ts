@@ -74,7 +74,10 @@ export interface EtkilesimSkoru {
     | "content_expired"
     // TP'ye özgü (AP'den gelmez): kanal AP'de gözlemlenmiyor, skor oluşmayacak (duman asistan bulgusu).
     | "ap_onay_bekleniyor"
-    | "ap_kapali";
+    | "ap_kapali"
+    // TP'ye özgü: kanal gözlemde ama etkileşim AP'ye henüz ulaşmadı (canlı duman 4 E-2).
+    | "ap_gonderim_bekliyor"
+    | "ap_gonderilemedi";
   overall: number | null;
   karar: "pass" | "warn" | "fail" | "blocked" | null;
 }

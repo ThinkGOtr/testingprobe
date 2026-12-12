@@ -13,8 +13,9 @@ Tur (proje başına, bağlamdaki projede):
    `skipped_legacy` > 0 ise o kimlikler TAMAMLANMIŞ SAYILMAZ: satır bekler (süreç içi 6 saat geri
    çekilme), uyarı logu ve `agent_probe.silme_atlandi` denetim olayı (günde bir) yazılır. Biriken
    silme sayısı eşik üstündeyse `agent_probe.silme_birikti` (günde bir) yazılır.
-3. **Kip `http` değilse** (AP kapalı/onaysız, REPLAY `sim`, eval `off`) silme dışı gönderim ve
-   feed YAPILMAZ; bekleyen satırlar olduğu gibi kalır. Eskime yine uygulanır.
+3. **Kip `http` değilse** (AP kapalı/onaysız, `TP_AGENT_PROBE=sim`, eval `off`) silme dışı gönderim
+   ve feed YAPILMAZ (pipeline `TP_MODEL_MODE=replay` köprü kipini etkilemez; duman 4 E-1);
+   bekleyen satırlar olduğu gibi kalır. Eskime yine uygulanır.
 4. **Gönderim:** bekleyenler `tur`'a göre `gonderim.KURUCULAR`'daki kurucuyla tel kaydına çevrilir
    (içerik gönderim anında okunur ve `GuardClient.prepare()` ile maskelenir). Kurucusu kayıtlı
    olmayan tür atlanır — gönderilmiş SAYILMAZ, satır bekler. Kaynak silinmişse kurucu `None` döner
