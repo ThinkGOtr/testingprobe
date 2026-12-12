@@ -32,6 +32,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from tp_core.api.errors import KodluHata
 from tp_core.audit.session import audit_on_commit
@@ -88,10 +89,31 @@ def _jira_ad_cozucu(pid: str) -> Callable[[str], str | None]:
 ad_cozucu_fabrikasi: Callable[[str], Callable[[str], str | None]] = _jira_ad_cozucu
 
 
-def kisi_adlari(pid: str, kimlikler: list[str]) -> dict[str, str | None]:
-    """accountId → Jira görünen adı; çözülemeyen None. Yalnız gösterim; süreç içi TTL önbelleği.
+def _kayitli_adlar(pid: str, kimlikler: list[str], s: Session | None) -> dict[str, str]:
+    """Worker'ın Jira'dan çözüp yazdığı adlar (`jira_kisi_adi`). OAuth kipinde core-api Jira'ya
+    çıkamaz (token yalnız core-worker'da); ad yalnız buradan gelir."""
+    from tp_core.features.ayarlar import jira_kisi
 
-    Jira'ya ulaşılamazsa (ya da istemci kurulamazsa) kalan kimlikler denenmez: ekran beklemez.
+    if s is not None:
+        with s.begin_nested():  # okuma hatası isteğin işlemini bozmasın
+            return jira_kisi.kayitli_adlar(s, pid, kimlikler)
+    from tp_core.models import session_scope
+
+    with session_scope() as yeni:
+        return jira_kisi.kayitli_adlar(yeni, pid, kimlikler)
+
+
+# Testler değiştirebilir (veritabanısız birim testleri).
+kayitli_ad_okuyucu: Callable[[str, list[str], Session | None], dict[str, str]] = _kayitli_adlar
+
+
+def kisi_adlari(pid: str, kimlikler: list[str], s: Session | None = None) -> dict[str, str | None]:
+    """accountId → Jira görünen adı; çözülemeyen None. Yalnız gösterim.
+
+    Sıra: süreç içi önbellek (yalnız bulunan adlar) → `jira_kisi_adi` tablosu (worker doldurur;
+    her istekte bakılır, worker yazar yazmaz görünür) → doğrudan Jira (`GET /user`; token kipinde
+    ya da worker'da çalışır, OAuth'ta core-api'de kurulamaz). Doğrudan Jira'nın başarısızlığı 5 dk
+    hatırlanır. Jira'ya ulaşılamazsa (ya da istemci kurulamazsa) kalan kimlikler denenmez.
     """
     simdi = time.monotonic()
     sonuc: dict[str, str | None] = {}
@@ -99,18 +121,37 @@ def kisi_adlari(pid: str, kimlikler: list[str]) -> dict[str, str | None]:
     with _kisi_kilidi:
         for k in kimlikler:
             kayit = _kisi_onbellegi.get((pid, k))
-            if kayit and kayit[1] > simdi:
+            if kayit and kayit[0] and kayit[1] > simdi:
                 sonuc[k] = kayit[0]
             else:
                 eksik.append(k)
     if not eksik:
         return sonuc
     try:
+        kayitli = kayitli_ad_okuyucu(pid, eksik, s)
+    except Exception:
+        log.info("Kayıtlı Jira adları okunamadı (pid=%s)", pid, exc_info=True)
+        kayitli = {}
+    canli: list[str] = []
+    with _kisi_kilidi:
+        for k in eksik:
+            if kayitli.get(k):
+                sonuc[k] = kayitli[k]
+                _kisi_onbellegi[(pid, k)] = (kayitli[k], simdi + _KISI_TTL_S)
+                continue
+            kayit = _kisi_onbellegi.get((pid, k))
+            if kayit and kayit[1] > simdi:  # yakın zamanda doğrudan Jira'da bulunamadı
+                sonuc[k] = None
+            else:
+                canli.append(k)
+    if not canli:
+        return sonuc
+    try:
         coz: Callable[[str], str | None] | None = ad_cozucu_fabrikasi(pid)
     except Exception:
         log.info("Jira ad çözümü kurulamadı (pid=%s)", pid, exc_info=True)
         coz = None
-    for k in eksik:
+    for k in canli:
         ad: str | None = None
         if coz is not None:
             try:
@@ -251,7 +292,7 @@ def _kodlu(h: urun_ayari.HomeAyarHatasi) -> KodluHata:
     return KodluHata(h.durum, h.kod, h.mesaj, ek=ek)
 
 
-def ayarlar_govdesi(user: Principal, o: Oturum | None) -> dict[str, Any]:
+def ayarlar_govdesi(user: Principal, o: Oturum | None, db: Session | None = None) -> dict[str, Any]:
     pid = user.project_id or ""
     if y.kaynak() != "home":
         return {
@@ -297,7 +338,7 @@ def ayarlar_govdesi(user: Principal, o: Oturum | None) -> dict[str, Any]:
             alan = _alan(k, values, secrets, duzenlenebilir=False)
             if _kisi_alani_mi(k) and not alan.get("sir"):
                 ids = _kimlikler(alan.get("deger"))
-                adlar = kisi_adlari(pid, ids) if ids else {}
+                adlar = kisi_adlari(pid, ids, db) if ids else {}
                 alan["kisiler"] = [{"id": i, "ad": adlar.get(i)} for i in ids]
             ortak.setdefault(bolum, []).append(alan)
         elif tam.startswith(urun_ayari.URUN_ONEKI):
@@ -352,7 +393,7 @@ def ayarlar_govdesi(user: Principal, o: Oturum | None) -> dict[str, Any]:
 
 @router.get("/settings")
 def ayarlar(request: Request, session: DbSession, user: Okur) -> dict[str, Any]:
-    return ayarlar_govdesi(user, _oturum(request, session))
+    return ayarlar_govdesi(user, _oturum(request, session), session)
 
 
 @router.put("/settings")
@@ -381,4 +422,4 @@ def ayar_yaz(body: AyarYazimi, request: Request, session: DbSession, user: Yazar
             durum.yenile_proje(pid)
     except Exception:
         log.warning("ayar yazımı sonrası config yenilenemedi", exc_info=True)
-    return {**sonuc, "ayarlar": ayarlar_govdesi(user, o)}
+    return {**sonuc, "ayarlar": ayarlar_govdesi(user, o, session)}

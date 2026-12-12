@@ -423,9 +423,10 @@ function KabukIcerik() {
               <RolSecici />
             </div>
           )}
+          {/* ≤640 px'te Çıkış menü çekmecesindedir (T2-1): üst çubukta marka ve kare kontroller sığsın. */}
           <button
             type="button"
-            className="dugme dugme-ikincil dugme-kucuk"
+            className="dugme dugme-ikincil dugme-kucuk ust-cikis"
             onClick={() => void cikis()}
           >
             Çıkış
@@ -451,6 +452,10 @@ function KabukIcerik() {
                   </span>
                 )
               )}
+              {/* Yalnız ≤640 px'te görünür (üst çubuktaki Çıkış orada gizli; styles.css T2-1). */}
+              <button type="button" className="dugme dugme-ikincil dugme-kucuk menu-cikis" onClick={() => void cikis()}>
+                Çıkış
+              </button>
             </div>
           )}
           {NAV.map((g) => {

@@ -2502,6 +2502,24 @@ def _ensure_po_poll(conn: Connection, gecikme_s: float) -> uuid.UUID | None:
     return enqueue(conn, JOB_PO_POLL, {}, run_after=zaman)
 
 
+def _jira_kisi_adlarini_tazele() -> dict[str, Any]:
+    """PO onaycıları/onaylayanlarının Jira görünen adları (`jira_kisi_adi`; canlı duman 4 T-2/T-3).
+
+    OAuth kipinde Jira'ya yalnız worker çıkabildiği için ekranların gösterdiği adlar burada çözülür;
+    hata PO turunu düşürmez."""
+    from tp_core.features.ayarlar import jira_kisi
+    from tp_core.integrations.jira import get_jira_settings
+    from tp_core.proje.baglam import mevcut_pid
+
+    try:
+        # Ham liste (OAuth bağlantı sahibi de olsa Ayarlar onu gösterir; adı da gerekir).
+        yapilandirilan = get_jira_settings().jira_po_account_ids.split(",")
+        return jira_kisi.tazele(session_scope, mevcut_pid(), services.jira, yapilandirilan)
+    except Exception as exc:
+        log.warning("Jira görünen adları tazelenemedi: %s", type(exc).__name__)
+        return {"hata": type(exc).__name__}
+
+
 def run_po_poll(engine: Engine) -> dict[str, Any]:
     kurtarilan = sweep_stuck(engine)
     _kalite_supur()
@@ -2530,9 +2548,11 @@ def run_po_poll(engine: Engine) -> dict[str, Any]:
             acik_sorular.poll(jira, hesaplar)
         except Exception as exc:
             log.warning("Açık soru yanıtları okunamadı: %s", exc)
+    kisi_adlari = _jira_kisi_adlarini_tazele()
     silinen = purge_po_poll_jobs(engine)
     return {
         "kontrol": sonuc,
+        "jira_kisi_adlari": kisi_adlari,
         "kurtarilan": kurtarilan,
         "silinen_eski_is": silinen,
         "yeniden_planlandi": reschedule_po_poll(engine),
