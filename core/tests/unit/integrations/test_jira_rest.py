@@ -829,3 +829,19 @@ def test_sim_ui_reapprove_restores_po_approval(sim: TestClient, jira: RestJira) 
     sim.post("/browse/TPD-1/reapprove", data={"csrf": csrf})
     approvals = jira.po_approvals("TPD-1", ["po@sim.local"])
     assert [a.author for a in approvals] == ["po@sim.local"]
+
+
+def test_kullanici_adi_accountid_ile_gorunen_ad() -> None:
+    """Canlı duman 3 K-10: Ayarlar'da PO onaycıları accountId yerine görünen adla gösterilir."""
+    istekler: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        istekler.append(request)
+        if request.url.params.get("accountId") == "acc-po":
+            return httpx.Response(200, json={"accountId": "acc-po", "displayName": "Ayşe Yılmaz"})
+        return httpx.Response(404, json={"errorMessages": ["yok"]})
+
+    j = RestJira(BASE, ("r", "t"), http=httpx.Client(transport=httpx.MockTransport(handler)))
+    assert j.kullanici_adi("acc-po") == "Ayşe Yılmaz"
+    assert j.kullanici_adi("acc-yok") is None
+    assert istekler[0].method == "GET" and istekler[0].url.path.endswith("/rest/api/3/user")

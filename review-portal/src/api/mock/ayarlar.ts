@@ -38,7 +38,20 @@ function ilkDurum(): AyarlarYaniti {
         bolum: "resources",
         etiket: "Jira projesi ve kod depoları",
         baglanti: `${HOME}&s=resources`,
-        alanlar: [{ anahtar: "project.jira.project_key", etiket: "Jira proje anahtarı", tur: "string", duzenlenebilir: false, deger: "BAYI" }],
+        alanlar: [
+          { anahtar: "project.jira.project_key", etiket: "Jira proje anahtarı", tur: "string", duzenlenebilir: false, deger: "BAYI" },
+          {
+            anahtar: "project.jira.po_account_ids",
+            etiket: "PO onaycıları",
+            tur: "list",
+            duzenlenebilir: false,
+            deger: ["712020:po-ornek", "712020:bilinmeyen"],
+            kisiler: [
+              { id: "712020:po-ornek", ad: "Ürün Sahibi Örnek" },
+              { id: "712020:bilinmeyen", ad: null },
+            ],
+          },
+        ],
       },
       {
         bolum: "environments",

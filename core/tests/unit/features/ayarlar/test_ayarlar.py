@@ -506,3 +506,71 @@ def test_urun_sahibi_anahtarlari_ayarlar_ekraninda_duzenlenebilir(
     assert r.status_code == 200, r.text
     ((_m, _p, _b, govde),) = home_kipi.yollar("/v1/config")
     assert govde["values"] == degerler
+
+
+def test_po_onaycilari_gorunen_adla_doner(
+    home_kipi: AyarHome, api: TestClient, make_user: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Canlı duman 3 K-10: kişi alanı (Home `person_multi`) ham accountId yerine Jira görünen
+    adıyla döner; çözülemeyen kimlik `ad: None` (ekranda "Bilinmeyen Jira kullanıcısı")."""
+    from tp_core.features.ayarlar import api as ayar_api
+
+    home_kipi.sema["keys"].append(
+        {"full_key": "project.jira.po_account_ids", "type": "list", "group": "project_jira",
+         "label": {"tr": "PO onaycıları"}, "editable_in_product": False,
+         "home_section": "resources",
+         "ui": {"control": "person_multi", "options": {"source": "jira_users"}}}
+    )  # fmt: skip
+    yanit = home_kipi.taban.yanit
+    yanit["values"]["project.jira.po_account_ids"] = ["712020:aaa", "712020:bbb", "712020:aaa"]
+    cagrilar: list[str] = []
+
+    def fabrika(pid: str) -> Any:
+        assert pid == PID
+
+        def coz(i: str) -> str | None:
+            cagrilar.append(i)
+            return {"712020:aaa": "Ayşe Yılmaz"}.get(i)
+
+        return coz
+
+    monkeypatch.setattr(ayar_api, "ad_cozucu_fabrikasi", fabrika)
+    ayar_api.kisi_onbellegini_temizle()
+    yanit["etag"] = "v2"
+    durum.yenile()
+    _giris(api, make_user("engineer"))
+    r = api.get("/settings")
+    assert r.status_code == 200, r.text
+    ortak = {k["bolum"]: k for k in r.json()["ortak"]}
+    po = next(
+        a for a in ortak["resources"]["alanlar"] if a["anahtar"] == "project.jira.po_account_ids"
+    )
+    assert po["duzenlenebilir"] is False
+    assert po["kisiler"] == [{"id": "712020:aaa", "ad": "Ayşe Yılmaz"},
+                             {"id": "712020:bbb", "ad": None}]  # fmt: skip
+    # İkinci okuma önbellekten: Jira'ya yeniden gidilmez.
+    assert api.get("/settings").status_code == 200
+    assert cagrilar == ["712020:aaa", "712020:bbb"]
+    ayar_api.kisi_onbellegini_temizle()
+
+
+def test_kisi_adlari_jira_hatasinda_kalanlari_denemez(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tp_core.features.ayarlar import api as ayar_api
+
+    cagrilar: list[str] = []
+
+    def coz(i: str) -> str | None:
+        cagrilar.append(i)
+        raise RuntimeError("Jira kapalı")
+
+    monkeypatch.setattr(ayar_api, "ad_cozucu_fabrikasi", lambda pid: coz)
+    ayar_api.kisi_onbellegini_temizle()
+    assert ayar_api.kisi_adlari("p", ["a", "b", "c"]) == {"a": None, "b": None, "c": None}
+    assert cagrilar == ["a"]
+
+    def bozuk(pid: str) -> Any:
+        raise RuntimeError("istemci kurulamadı")
+
+    monkeypatch.setattr(ayar_api, "ad_cozucu_fabrikasi", bozuk)
+    assert ayar_api.kisi_adlari("q", ["x"]) == {"x": None}
+    ayar_api.kisi_onbellegini_temizle()

@@ -20,6 +20,8 @@ export interface AyarAlani {
   deger?: unknown;
   sir?: boolean;
   sir_tanimli?: boolean;
+  /** Jira kişi alanı (ör. PO onaycıları): accountId → görünen ad; çözülemezse `ad: null`. */
+  kisiler?: { id: string; ad: string | null }[];
 }
 
 export interface AyarGrubu {

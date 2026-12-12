@@ -10,7 +10,7 @@ import { mockIstek } from "../api/mock/handlers";
 import { OturumProvider } from "../auth";
 import { BildirimProvider } from "../components/Bildirim";
 import { oturumAc } from "../test/yardimci";
-import { BEKLEYEN_METNI, ORTAK_BASLIK, gonderilecekDeger, okunurDeger } from "./Ayarlar";
+import { BEKLEYEN_METNI, BILINMEYEN_JIRA_KULLANICISI, ORTAK_BASLIK, gonderilecekDeger, okunurDeger } from "./Ayarlar";
 
 function uygulama() {
   return render(
@@ -164,6 +164,19 @@ describe("Ayarlar", () => {
     const grup = await screen.findByTestId("ortak-ai_systems");
     expect(grup).toHaveTextContent("Testing Probe Asistanı, My HR Agent");
     expect(grup).not.toHaveTextContent("[object Object]");
+  });
+
+  it("K-10: PO onaycıları Jira görünen adıyla; çözülemeyen kimlik ham gösterilmez (ipucunda)", async () => {
+    izle();
+    await oturumAc("muhendis");
+    uygulama();
+    const kaynaklar = await screen.findByTestId("ortak-resources");
+    expect(kaynaklar).toHaveTextContent("PO onaycıları");
+    expect(kaynaklar).toHaveTextContent(`Ürün Sahibi Örnek, ${BILINMEYEN_JIRA_KULLANICISI}`);
+    expect(kaynaklar).not.toHaveTextContent("712020:");
+    expect(within(kaynaklar).getByText("Ürün Sahibi Örnek")).toHaveAttribute("title", "Jira hesabı: 712020:po-ornek");
+    expect(within(kaynaklar).getByText(BILINMEYEN_JIRA_KULLANICISI)).toHaveAttribute("title", "Jira hesabı: 712020:bilinmeyen");
+    expect(within(kaynaklar).queryAllByRole("textbox")).toHaveLength(0); // salt okunur
   });
 
   it("okunurDeger: dizi, nesne ve çok dilli etiketler", () => {
