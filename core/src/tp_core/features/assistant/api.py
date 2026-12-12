@@ -318,6 +318,9 @@ def sohbet_sil(sohbet_id: uuid.UUID, session: DbSession, user: AsistanKullanicis
     return Response(status_code=204)
 
 
+LISTE_SKOR_YENILEME = 5  # liste ucu: arka planda skor yenilenen en yeni cevap sayısı
+
+
 @router.get("/assistant/conversations/{sohbet_id}/messages")
 def mesajlar(
     sohbet_id: uuid.UUID, session: DbSession, user: AsistanKullanicisi
@@ -330,10 +333,25 @@ def mesajlar(
         .all()
     )
     bulgular = _ap_bulgulari(session, [m for m in satirlar if m.rol == "assistant"])
-    return [
-        {**mesaj_ozeti(m), **({"ap_bulgulari": bulgular[m.id]} if m.id in bulgular else {})}
-        for m in satirlar
-    ]
+    # Canlı duman 4 E-5: portal sohbeti (cevap bitince, Geçmiş'ten açılışta) bu uçla yükler; skor
+    # satırı burada da gelir. N+1 yok: kurulum görünümü bir kez, AP teslim durumu tek sorgu, skor
+    # yalnız süreç içi önbellekten (AP'ye istek beklenmez); önbellekte olmayanlardan yalnız son
+    # `LISTE_SKOR_YENILEME` cevap için arka planda yenileme başlatılır.
+    bitmis = [m for m in satirlar if m.rol == "assistant" and m.durum == "done"]
+    gozlem, yoklar = _skor_durumlari(session, bitmis)
+    yenilenecek = {m.id for m in bitmis[-LISTE_SKOR_YENILEME:]}
+    skorlar = {
+        m.id: _skor_satiri(m, gozlem, yoklar.get(m.id), yenile=m.id in yenilenecek) for m in bitmis
+    }
+    out: list[dict[str, Any]] = []
+    for m in satirlar:
+        d = mesaj_ozeti(m)
+        if m.id in skorlar:
+            d["etkilesim_skoru"] = skorlar[m.id]
+        if m.id in bulgular:
+            d["ap_bulgulari"] = bulgular[m.id]
+        out.append(d)
+    return out
 
 
 # ------------------------------------------------------------------ soru gönderme
@@ -677,7 +695,7 @@ def mesaj(mesaj_id: uuid.UUID, session: DbSession, user: AsistanKullanicisi) -> 
     m = _mesaj(session, mesaj_id, user)
     out = mesaj_ozeti(m)
     # AP skoru senkron çekilmez (kod-tur1 Ö11): önbellek döner, yenileme arka planda.
-    out["etkilesim_skoru"] = _etkilesim_skoru(m, ag=True, arka_plan=True, session=session)
+    out["etkilesim_skoru"] = _etkilesim_skoru(m, ag=True, session=session)
     bulgular = _ap_bulgulari(session, [m] if m.rol == "assistant" else [])
     if m.id in bulgular:
         out["ap_bulgulari"] = bulgular[m.id]
@@ -702,40 +720,66 @@ def _ap_bulgulari(
 
 
 def _etkilesim_skoru(
-    m: AsistanMesaj, *, ag: bool, arka_plan: bool = False, session: Session | None = None
+    m: AsistanMesaj, *, ag: bool, session: Session | None = None
 ) -> dict[str, Any] | None:
     """ "Etkileşim skoru NN/100 · Agent Probe" (Kontrol ayrıntısı; §4A.5-4, §11.2-2): AP'nin
-    kanonik skoru aynen; AP yoksa/ulaşılamazsa None. Skor hatası mesajı düşürmez."""
+    kanonik skoru aynen. Skor AP'den senkron çekilmez: önbellek değeri döner, `ag=True` ise
+    yenileme arka planda başlar. AP projeye eklenmemişse None. Skor hatası mesajı düşürmez."""
     if m.rol != "assistant" or m.durum != "done":
         return None
+    gozlem, yoklar = _skor_durumlari(session, [m])
+    return _skor_satiri(m, gozlem, yoklar.get(m.id), yenile=ag)
+
+
+def _skor_satiri(
+    m: AsistanMesaj, gozlem: bool, yok: str | None, *, yenile: bool
+) -> dict[str, Any] | None:
+    """Tek cevabın skor alanı. Kanal gözlemleniyorsa satır hiç boş kalmaz (canlı duman 4 E-5):
+    önbellekte yoksa `ap_skor_okunuyor`, AP skor vermediyse `ap_skor_alinamadi`."""
     from tp_core.features.assistant import etkilesim
 
-    yok = _skor_yok(session, m.id)
     if yok is not None:
         # Duman (asistan): AP gözlemlemiyorsa ya da etkileşim AP'ye ulaşmadıysa (duman 4 E-2) skor
         # gelmeyecek/gecikecek; "Skorlanıyor…" ya da boş satır yerine nedeni.
         return {"durum": yok, "overall": None, "karar": None}
+    if not gozlem:
+        return None
     try:
-        skor = etkilesim.etkilesim_skoru(m.id, ag=ag, arka_plan=arka_plan)
+        var, skor = etkilesim.onbellek_skoru(m.id, yenile=yenile)
     except Exception as exc:
         log.info("etkileşim skoru gösterilemedi (%s)", type(exc).__name__)
-        return None
+        var, skor = True, None
+    if not var:
+        return {"durum": "ap_skor_okunuyor", "overall": None, "karar": None}
+    if skor is None:
+        return {"durum": "ap_skor_alinamadi", "overall": None, "karar": None}
     return etkilesim.skorlama_zaman_asimi(skor, m.tamamlanma or m.olusturma)
 
 
-def _skor_yok(session: Session | None, mesaj_id: uuid.UUID) -> str | None:
-    """`etkilesim.skor_yok_durumu`; oturum varsa mesajın AP teslim durumu da (savepoint: okuma
-    hatası isteğin işlemini bozmaz)."""
+def _skor_durumlari(
+    session: Session | None, mesajlar: list[AsistanMesaj]
+) -> tuple[bool, dict[uuid.UUID, str | None]]:
+    """`etkilesim.skor_yok_durumlari` (kanal gözlemleniyor mu, mesaj → TP'ye özgü skor-yok
+    durumu); savepoint: teslim durumu okuma hatası isteğin işlemini bozmaz."""
     from tp_core.features.assistant import etkilesim
 
-    if session is None:
-        return etkilesim.skor_yok_durumu()
+    ids = [m.id for m in mesajlar]
+    if not ids:
+        return False, {}
+    if session is not None:
+        try:
+            with session.begin_nested():
+                return etkilesim.skor_yok_durumlari(session.connection(), ids)
+        except Exception as exc:
+            log.info("AP teslim durumu okunamadı (%s)", type(exc).__name__)
     try:
-        with session.begin_nested():
-            return etkilesim.skor_yok_durumu(conn=session.connection(), mesaj_id=mesaj_id)
+        pid = etkilesim.mevcut_pid()
+        if etkilesim._gozlemleniyor(pid):
+            return True, dict.fromkeys(ids)
+        return False, dict.fromkeys(ids, etkilesim.skor_yok_durumu(pid))
     except Exception as exc:
-        log.info("AP teslim durumu okunamadı (%s)", type(exc).__name__)
-        return etkilesim.skor_yok_durumu()
+        log.info("AP kurulum görünümü okunamadı (%s)", type(exc).__name__)
+        return False, {}
 
 
 def _iptal_et(session: Session, m: AsistanMesaj, user: Principal) -> None:

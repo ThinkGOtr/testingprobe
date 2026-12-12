@@ -6,7 +6,8 @@
 // AP ürünleştirme v4.1 §4A.5: TP'nin kendi puanının adı "İçerik kontrolü (TP)"dir ve hiçbir yerde "skor"
 // diye anılmaz. Kanonik "Etkileşim skoru" yalnız Agent Probe'dan gelir (TP hesaplamaz) ve yalnız
 // "Kontrol ayrıntısı" bölümünde görünür; cevabın yanında rozet yoktur (§11.2-2).
-import type { ApBulgusu, CevapDenetimi, DenetimOzeti, EtkilesimSkoru } from "../../api/asistan";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { asistanApi, type ApBulgusu, type CevapDenetimi, type DenetimOzeti, type EtkilesimSkoru } from "../../api/asistan";
 import { DENETIM_KAYNAGI, kategoriEtiketi } from "../../lib/ajanProbe";
 import { Cip } from "../ui";
 
@@ -82,6 +83,11 @@ export function etkilesimSkoruMetni(s: EtkilesimSkoru | null | undefined): strin
       return "Agent Probe skoru bekleniyor: etkileşim gönderim sırasında";
     case "ap_gonderilemedi":
       return "Etkileşim skoru yok: etkileşim Agent Probe'a gönderilemedi";
+    // Canlı duman 4 E-5: sohbet listesi skoru önbellekten verir; satır hiç boş kalmaz.
+    case "ap_skor_okunuyor":
+      return "Etkileşim skoru Agent Probe'dan okunuyor…";
+    case "ap_skor_alinamadi":
+      return "Etkileşim skoru şu an Agent Probe'dan alınamadı";
     case "content_expired":
       return s.overall == null
         ? "İçerik süresi doldu · Agent Probe"
@@ -104,14 +110,73 @@ export function apBulguMetni(b: ApBulgusu): string {
   return `Agent Probe kontrolü: ${karar} · ${yon} · ${kategoriEtiketi(b.bulgu)}${not}`;
 }
 
-function Ayrinti({ denetim, skor, bulgular = [] }: { denetim: CevapDenetimi | null; skor?: EtkilesimSkoru | null; bulgular?: ApBulgusu[] }) {
+/** Skor henüz kesinleşmedi: ayrıntı açılınca tek mesaj ucundan tazelenir. */
+const GECICI_SKOR = new Set<EtkilesimSkoru["durum"]>(["ap_skor_okunuyor", "scoring", "ap_gonderim_bekliyor"]);
+export const SKOR_TAZELEME = { deneme: 3, aralikMs: 1500 };
+
+/**
+ * Ayrıntı açılınca geçici skoru (önbellekte yok / skorlanıyor / gönderim bekliyor) tek mesaj
+ * ucundan okur (canlı duman 4 E-5). Liste ucu AP'ye gitmez; açılmayan karttan istek çıkmaz
+ * (N+1 yok). Sınırlı deneme; kesin durum gelince durur.
+ */
+function useTazeSkor(mesajId: string | undefined, ilk: EtkilesimSkoru | null | undefined) {
+  const [skor, setSkor] = useState(ilk);
+  useEffect(() => setSkor(ilk), [ilk]);
+  const canli = useRef(true);
+  const calisiyor = useRef(false);
+  useEffect(() => {
+    canli.current = true;
+    return () => {
+      canli.current = false;
+    };
+  }, []);
+  const tazele = useCallback(async () => {
+    if (!mesajId || calisiyor.current) return;
+    calisiyor.current = true;
+    try {
+      for (let i = 0; i < SKOR_TAZELEME.deneme && canli.current; i++) {
+        if (i > 0) await new Promise((r) => setTimeout(r, SKOR_TAZELEME.aralikMs));
+        try {
+          const yeni = (await asistanApi.mesaj(mesajId)).etkilesim_skoru;
+          if (!canli.current) return;
+          if (yeni) setSkor(yeni);
+          if (!yeni || !GECICI_SKOR.has(yeni.durum)) return;
+        } catch {
+          return; /* sessiz: satır son bilinen durumu gösterir */
+        }
+      }
+    } finally {
+      calisiyor.current = false;
+    }
+  }, [mesajId]);
+  return { skor, tazele };
+}
+
+function Ayrinti({
+  denetim,
+  skor: ilkSkor,
+  bulgular = [],
+  mesajId,
+}: {
+  denetim: CevapDenetimi | null;
+  skor?: EtkilesimSkoru | null;
+  bulgular?: ApBulgusu[];
+  mesajId?: string;
+}) {
+  const { skor, tazele } = useTazeSkor(mesajId, ilkSkor);
   const yonler: [string, DenetimOzeti][] = [];
   if (denetim?.soru) yonler.push(["Soru", denetim.soru]);
   if (denetim?.cevap) yonler.push(["Cevap", denetim.cevap]);
   const skorMetni = etkilesimSkoruMetni(skor);
   if (yonler.length === 0 && !skorMetni && bulgular.length === 0) return null;
   return (
-    <details className="asistan-denetim-ayrinti" data-testid="denetim-ayrinti">
+    <details
+      className="asistan-denetim-ayrinti"
+      data-testid="denetim-ayrinti"
+      onToggle={(e) => {
+        if ((e.currentTarget as HTMLDetailsElement).open && skor && GECICI_SKOR.has(skor.durum)) void tazele();
+      }}
+    >
       <summary>Kontrol ayrıntısı</summary>
       {skorMetni && (
         <p className="asistan-etkilesim-skoru" data-testid="etkilesim-skoru">
@@ -168,6 +233,7 @@ export function DenetimKutusu({
   etkilesimSkoru,
   apBulgulari,
   hataBildir,
+  mesajId,
 }: {
   denetim: CevapDenetimi | null | undefined;
   notlar?: string[];
@@ -179,12 +245,14 @@ export function DenetimKutusu({
   apBulgulari?: ApBulgusu[];
   /** Engelde "Bunun bir hata olduğunu düşünüyorum" → mevcut geri bildirim akışı (Faydasız, -1). */
   hataBildir?: () => void;
+  /** Ayrıntı açılınca geçici skoru tek mesaj ucundan tazelemek için (yoksa tazelenmez). */
+  mesajId?: string;
 }) {
   const bulgular = apBulgulari ?? [];
   const yalnizAyrinti = !!etkilesimSkoruMetni(etkilesimSkoru) || bulgular.length > 0;
   if (!denetim) {
     // İçerik kontrolü kapalı ama AP skoru/bulgusu var: yalnız ayrıntı.
-    return yalnizAyrinti ? <Ayrinti denetim={null} skor={etkilesimSkoru} bulgular={bulgular} /> : null;
+    return yalnizAyrinti ? <Ayrinti denetim={null} skor={etkilesimSkoru} bulgular={bulgular} mesajId={mesajId} /> : null;
   }
   if (denetim.karar === "calismiyor") {
     return (
@@ -209,7 +277,7 @@ export function DenetimKutusu({
             </button>
           </div>
         )}
-        <Ayrinti denetim={denetim} skor={etkilesimSkoru} bulgular={bulgular} />
+        <Ayrinti denetim={denetim} skor={etkilesimSkoru} bulgular={bulgular} mesajId={mesajId} />
       </div>
     );
   }
@@ -227,10 +295,10 @@ export function DenetimKutusu({
             <Kategoriler etiketler={kat} />
           </>
         )}
-        <Ayrinti denetim={denetim} skor={etkilesimSkoru} bulgular={bulgular} />
+        <Ayrinti denetim={denetim} skor={etkilesimSkoru} bulgular={bulgular} mesajId={mesajId} />
       </div>
     );
   }
   // Geçen cevapta kutu ve işaret yok; AP skoru/bulgusu varsa yalnız katlanmış ayrıntı.
-  return yalnizAyrinti ? <Ayrinti denetim={denetim} skor={etkilesimSkoru} bulgular={bulgular} /> : null;
+  return yalnizAyrinti ? <Ayrinti denetim={denetim} skor={etkilesimSkoru} bulgular={bulgular} mesajId={mesajId} /> : null;
 }

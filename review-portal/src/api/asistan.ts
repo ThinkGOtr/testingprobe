@@ -77,7 +77,11 @@ export interface EtkilesimSkoru {
     | "ap_kapali"
     // TP'ye özgü: kanal gözlemde ama etkileşim AP'ye henüz ulaşmadı (canlı duman 4 E-2).
     | "ap_gonderim_bekliyor"
-    | "ap_gonderilemedi";
+    | "ap_gonderilemedi"
+    // TP'ye özgü (canlı duman 4 E-5): kanal gözlemde, AP skoru bu sunucu önbelleğinde henüz yok
+    // (yenileme arka planda) ya da AP skor vermedi/ulaşılamadı.
+    | "ap_skor_okunuyor"
+    | "ap_skor_alinamadi";
   overall: number | null;
   karar: "pass" | "warn" | "fail" | "blocked" | null;
 }

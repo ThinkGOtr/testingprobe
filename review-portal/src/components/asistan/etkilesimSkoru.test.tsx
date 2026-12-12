@@ -1,13 +1,13 @@
 // AP ürünleştirme v4.1 §4A.5, §11.2-2: kanonik "Etkileşim skoru" yalnız "Kontrol ayrıntısı"nda; TP'nin
 // kendi puanı "İçerik kontrolü (TP)"; cevabın yanında rozet yok; engelde "Bunun bir hata olduğunu düşünüyorum".
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
-import type { AsistanMesaji, CevapDenetimi, EtkilesimSkoru } from "../../api/asistan";
+import { asistanApi, type AsistanMesaji, type CevapDenetimi, type EtkilesimSkoru } from "../../api/asistan";
 import { BildirimProvider } from "../Bildirim";
 import { CevapKarti } from "./CevapKarti";
-import { etkilesimSkoruMetni } from "./DenetimKutusu";
+import { SKOR_TAZELEME, etkilesimSkoruMetni } from "./DenetimKutusu";
 
 const GEC: CevapDenetimi = {
   karar: "gec",
@@ -82,6 +82,8 @@ describe("Etkileşim skoru · Agent Probe", () => {
       "Agent Probe skoru bekleniyor: etkileşim gönderim sırasında",
     ],
     [{ durum: "ap_gonderilemedi", overall: null, karar: null }, "Etkileşim skoru yok: etkileşim Agent Probe'a gönderilemedi"],
+    [{ durum: "ap_skor_okunuyor", overall: null, karar: null }, "Etkileşim skoru Agent Probe'dan okunuyor…"],
+    [{ durum: "ap_skor_alinamadi", overall: null, karar: null }, "Etkileşim skoru şu an Agent Probe'dan alınamadı"],
   ])("%o → metin", (s, metin) => {
     expect(etkilesimSkoruMetni(s)).toBe(metin);
   });
@@ -103,6 +105,41 @@ describe("Etkileşim skoru · Agent Probe", () => {
     expect(screen.queryByTestId("denetim-kutusu")).toBeNull();
     expect(screen.getByTestId("denetim-ayrinti")).not.toHaveAttribute("open");
     expect(screen.getByTestId("etkilesim-skoru")).toHaveTextContent("Etkileşim skoru yok: etkileşim Agent Probe'a gönderilemedi");
+  });
+
+  it("duman 4 E-5: geçen cevapta skor önbellekte yoksa satır görünür; ayrıntı açılınca tek mesaj ucundan tazelenir", async () => {
+    const eski = SKOR_TAZELEME.aralikMs;
+    SKOR_TAZELEME.aralikMs = 1;
+    const m = mesaj(GEC, { durum: "ap_skor_okunuyor", overall: null, karar: null });
+    const oku = vi
+      .spyOn(asistanApi, "mesaj")
+      .mockResolvedValueOnce({ ...m, etkilesim_skoru: { durum: "ap_skor_okunuyor", overall: null, karar: null } })
+      .mockResolvedValueOnce({ ...m, etkilesim_skoru: { durum: "scored", overall: 72, karar: "pass" } });
+    try {
+      kart(m);
+      expect(screen.queryByTestId("denetim-kutusu")).toBeNull();
+      expect(screen.getByTestId("etkilesim-skoru")).toHaveTextContent("Etkileşim skoru Agent Probe'dan okunuyor…");
+      expect(oku).not.toHaveBeenCalled(); // açılmayan karttan istek yok
+      await userEvent.click(screen.getByText("Kontrol ayrıntısı"));
+      await waitFor(() => expect(screen.getByTestId("etkilesim-skoru")).toHaveTextContent("Etkileşim skoru 72/100 · Agent Probe"));
+      expect(oku).toHaveBeenCalledTimes(2);
+      expect(oku).toHaveBeenCalledWith("m1");
+    } finally {
+      oku.mockRestore();
+      SKOR_TAZELEME.aralikMs = eski;
+    }
+  });
+
+  it("duman 4 E-5: kesin skorda ayrıntı açılınca istek atılmaz", async () => {
+    const oku = vi.spyOn(asistanApi, "mesaj");
+    try {
+      kart(mesaj(GEC, { durum: "scored", overall: 72, karar: "pass" }));
+      await userEvent.click(screen.getByText("Kontrol ayrıntısı"));
+      expect(screen.getByTestId("etkilesim-skoru")).toHaveTextContent("Etkileşim skoru 72/100 · Agent Probe");
+      expect(oku).not.toHaveBeenCalled();
+    } finally {
+      oku.mockRestore();
+    }
   });
 
   it("AP yok (null): yalnız İçerik kontrolü, skor satırı yok", () => {

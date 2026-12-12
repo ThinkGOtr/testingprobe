@@ -299,6 +299,88 @@ def test_silinmis_ya_da_ap_mesaji_gonderilmez(engine: Engine, hex_proje, make_us
         assert etkilesim.etkilesim_kaydi(c, uuid.uuid4()) is None
 
 
+def _ek_cevap(engine: Engine, sid: uuid.UUID, user, sira: int) -> uuid.UUID:
+    mid = uuid.uuid4()
+    with engine.begin() as c:
+        c.execute(
+            text(
+                "INSERT INTO asistan_mesaj (id, project_id, sohbet_id, kullanici_id, sira, rol, "
+                "icerik, cevap, durum, kaynak, amac, tetik) VALUES (:m, :p, :s, :u, :n, "
+                "'assistant', 's', CAST(:c AS jsonb), 'done', 'model', 'assistant', 'kullanici')"
+            ),
+            {"m": mid, "p": PID, "s": sid, "u": user.id, "n": sira, "c": json.dumps({})},
+        )
+    return mid
+
+
+def test_liste_ucu_etkilesim_skoru(engine: Engine, hex_proje, make_user, monkeypatch) -> None:
+    """Canlı duman 4 E-5: sohbet listesi ucu (portal cevap bitince ve Geçmiş'ten açarken bununla
+    yükler) her bitmiş asistan cevabına `etkilesim_skoru` koyar; skor yoksa nedeni. AP'ye senkron
+    istek yok (yalnız önbellek; son cevaplar için arka planda yenileme), teslim durumu tek sorgu."""
+    import time
+
+    from sqlalchemy import event
+    from sqlalchemy.orm import Session
+
+    from tp_core.features.assistant import api as asistan_api
+
+    monkeypatch.delenv("TP_AGENT_PROBE", raising=False)
+    u = make_user()
+    sid, skorlu = _mesaj(engine, u, icerik="s", cevap_metni="c")
+    bekleyen = _ek_cevap(engine, sid, u, 4)
+    okunuyor = _ek_cevap(engine, sid, u, 6)
+    alinamadi = _ek_cevap(engine, sid, u, 8)
+    with engine.begin() as c:
+        etkilesim.outbox_yaz(c, skorlu)
+        etkilesim.outbox_yaz(c, bekleyen)
+    _gonderildi(engine, skorlu, "accepted")
+    etkilesim.skor_onbellegini_temizle()
+    simdi = time.monotonic()
+    etkilesim._SKOR_ONBELLEK[(PID, str(skorlu))] = (
+        simdi,
+        {"durum": "scored", "overall": 72, "karar": "pass"},
+    )
+    etkilesim._SKOR_ONBELLEK[(PID, str(alinamadi))] = (simdi, None)
+    yenilenen: list[str] = []
+    monkeypatch.setattr(etkilesim, "_arka_planda_yenile", lambda p, i, saat: yenilenen.append(i))
+    monkeypatch.setattr(
+        etkilesim, "_skor_cek", lambda *a: pytest.fail("liste ucu AP'ye senkron istek atmamalı")
+    )
+    sorgular: list[str] = []
+
+    def say(conn, cursor, statement, *a) -> None:
+        sorgular.append(statement)
+
+    event.listen(engine, "before_cursor_execute", say)
+    try:
+        with Session(engine) as s:
+            liste = asistan_api.mesajlar(sid, s, u)
+    finally:
+        event.remove(engine, "before_cursor_execute", say)
+        etkilesim.skor_onbellegini_temizle()
+    skor = {m["id"]: m.get("etkilesim_skoru") for m in liste}
+    assert skor[str(skorlu)] == {"durum": "scored", "overall": 72, "karar": "pass"}
+    assert skor[str(bekleyen)]["durum"] == "ap_gonderim_bekliyor"
+    assert skor[str(okunuyor)]["durum"] == "ap_skor_okunuyor"
+    assert skor[str(alinamadi)]["durum"] == "ap_skor_alinamadi"
+    assert yenilenen == [str(okunuyor)]  # yalnız önbellekte olmayan (taze olanlar yenilenmez)
+    assert sum("guard_outbox" in q for q in sorgular) == 1  # N+1 yok
+
+
+def test_liste_ucu_ap_yokken_skor_satiri_yok(engine: Engine, hex_proje, make_user) -> None:
+    """AP projeye hiç eklenmemişse skor kavramı yok: alan None (portal satır çizmez)."""
+    from sqlalchemy.orm import Session
+
+    from tp_core.features.assistant import api as asistan_api
+
+    k.kaynak_ayarla(k.SabitApKurulumKaynagi({}))
+    u = make_user()
+    sid, mid = _mesaj(engine, u, icerik="s", cevap_metni="c")
+    with Session(engine) as s:
+        liste = asistan_api.mesajlar(sid, s, u)
+    assert [m.get("etkilesim_skoru") for m in liste if m["id"] == str(mid)] == [None]
+
+
 def test_silme_olayi_bir_kez(engine: Engine, hex_proje, make_user) -> None:
     sid, mid = _mesaj(engine, make_user(), icerik="s", cevap_metni="c")
     with engine.begin() as c:
