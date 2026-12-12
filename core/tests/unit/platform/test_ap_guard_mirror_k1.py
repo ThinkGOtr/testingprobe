@@ -116,6 +116,32 @@ def _olay_sayisi(engine: Engine, eylem: str) -> int:
         )
 
 
+# ------------------------------------------------------------------ duman 4 E-1
+
+
+def test_replay_model_kipinde_kopru_bosaltir_ve_feed_ceker(
+    engine: Engine, ap: Ap, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """VM'deki gibi `TP_MODEL_MODE=replay` ve `TP_AGENT_PROBE` boş: periyodik iş (`gateway_mode`
+    vermeden) outbox'ı boşaltır ve feed'i çeker; köprü yalnız `TP_AGENT_PROBE=sim` ile durur."""
+    from tp_core.integrations.agent_probe.guard import kip
+
+    monkeypatch.setenv("TP_MODEL_MODE", "replay")
+    monkeypatch.setenv("TP_AGENT_PROBE", "")
+    monkeypatch.setattr(kip, "model_kipi", lambda: "replay")
+    with proje_icinde(P1):
+        _ai_call(engine, 2)
+        monkeypatch.setenv("TP_AGENT_PROBE", "sim")
+        s = mirror.tur(engine, P1)
+        assert s.kip == "sim" and s.gonderilen == 0 and ap.istekler == []
+        assert _bekleyen(engine, P1) == 2
+        monkeypatch.setenv("TP_AGENT_PROBE", "")
+        s = mirror.tur(engine, P1)
+    assert s.kip == "http" and s.hata is None and s.gonderilen == 2
+    assert _bekleyen(engine, P1) == 0
+    assert len(ap.yol("/v1/guard/events")) == 1 and len(ap.yol("/v1/guard/feed")) == 1
+
+
 # ------------------------------------------------------------------ E2
 
 

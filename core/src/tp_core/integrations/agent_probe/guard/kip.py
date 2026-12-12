@@ -3,7 +3,8 @@
 | Koşul | Kip |
 |---|---|
 | eval koşusu (`guard_kapali()` içinde / `build_gateway(guard=None)`) | `off` (hiç çalışmaz) |
-| geçit `replay` kipinde ya da `TP_AGENT_PROBE=sim` | `sim` (deterministik yerel T0) |
+| `TP_AGENT_PROBE=sim` (açık geliştirici/prova ayarı) | `sim` (deterministik yerel T0) |
+| çağıran geçit kipini `replay` diye **açıkça** verdiyse (pipeline LLM kancaları) | `sim` |
 | `installs.ap.state != off` ve AP kurulu/onaylı | `http` (AP; yerel T0a da çalışır) |
 | diğer | `tp` (Temel güvenlik paketi: yalnız yerel T0a) |
 
@@ -12,6 +13,14 @@ Kanal modu (`etkin_mod`): `http` kipinde `modes[system]`; kanal açıkça `off` 
 `TP_AP_SIM_MODE=enforce` ise sim kararı koruma gibi bağlayıcıdır (prova senaryosu; kod-tur1 Ö5).
 
 Guard kararı replay anahtarına ve `input_hash`'e **girmez**; record kipinde kayda yazılmaz.
+
+**Köprü kipi pipeline model kipinden ayrıdır (canlı duman 4, E-1).** `gateway_mode` verilmezse
+süreç geneli `TP_MODEL_MODE` OKUNMAZ: AP köprüsü (`guard.mirror` outbox/feed, `motor.guard_mirror`)
+ve kendi model kipiyle (`TP_ASISTAN_MODEL_MODE`) koşan asistan kanalı yalnız kurulum bilgisine
+göre `http`/`tp` olur. `replay → sim` yalnız geçit kipini açıkça geçiren pipeline kancalarında
+kalır (ön/son kontrol, gereksinim girdisi, codegen, MCP): REPLAY koşusunda o kancalar AP'ye
+gitmez, outbox'a yazmaz ve karar deterministiktir (golden/eval provaları değişmez). Köprüyü
+sim'e almak için tek açık ayar `TP_AGENT_PROBE=sim`; boş/`tp` değer sim DEĞİLDİR (varsayılan).
 """
 
 from __future__ import annotations
@@ -58,8 +67,7 @@ def guard_kipi(
         return "off"
     if (os.environ.get("TP_AGENT_PROBE") or "").strip().lower() == "sim":
         return "sim"
-    gm = gateway_mode or model_kipi()
-    if gm == "replay":
+    if gateway_mode == "replay":  # yalnız açıkça verilen geçit kipi (süreç kipine düşülmez)
         return "sim"
     k = ap or kurulum(pid)
     return "http" if k.guard_acik else "tp"

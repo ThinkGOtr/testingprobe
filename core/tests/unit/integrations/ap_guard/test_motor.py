@@ -47,6 +47,27 @@ def test_kip_tablosu(monkeypatch: pytest.MonkeyPatch) -> None:
     assert guard_kipi(PID, gateway_mode="live", ap=ACIK) == "sim"
 
 
+def test_kopru_kipi_surec_model_kipinden_bagimsiz(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Canlı duman 4 E-1: `TP_MODEL_MODE=replay` (pipeline demo/REPLAY) köprüyü ve asistan kanalını
+    sim'e ALMAZ. `gateway_mode` verilmezse süreç kipi okunmaz; replay → sim yalnız açıkça verilen
+    geçit kipinde (pipeline kancaları). Sim için tek açık ayar `TP_AGENT_PROBE=sim` (boş/`tp`
+    sim değildir)."""
+    from tp_core.integrations.agent_probe.guard import kip
+
+    monkeypatch.setenv("TP_MODEL_MODE", "replay")
+    monkeypatch.setattr(kip, "model_kipi", lambda: "replay")
+    assert guard_kipi(PID, ap=ACIK) == "http"  # köprü (mirror) / asistan kanalı
+    assert guard_kipi(PID, ap=KAPALI) == "tp"
+    assert guard_kipi(PID, gateway_mode="replay", ap=ACIK) == "sim"  # pipeline kancası
+    for bos in ("", "  ", "tp", "TP"):
+        monkeypatch.setenv("TP_AGENT_PROBE", bos)
+        assert guard_kipi(PID, ap=ACIK) == "http", repr(bos)
+    monkeypatch.setenv("TP_AGENT_PROBE", " Sim ")
+    assert guard_kipi(PID, ap=ACIK) == "sim"
+    with guard_kapali():
+        assert guard_kipi(PID, ap=ACIK) == "off"
+
+
 def test_iki_projede_farkli_kip() -> None:
     k.kaynak_ayarla(k.SabitApKurulumKaynagi({PID: ACIK}))
     assert guard_kipi(PID, gateway_mode="live") == "http"

@@ -130,6 +130,62 @@ def test_ap_kapaliyken_outbox_yok(engine: Engine, hex_proje, make_user) -> None:
         assert depo.bekleyenler(c, PID) == []
 
 
+def _gonderildi(engine: Engine, mid: uuid.UUID, sonuc: str) -> None:
+    with engine.begin() as c:
+        c.execute(
+            text(
+                "INSERT INTO guard_gonderildi (project_id, outbox_id, sonuc) SELECT o.project_id, "
+                "o.id, :s FROM guard_outbox o WHERE o.project_id = :p AND o.kaynak_id = :m"
+            ),
+            {"p": PID, "m": mid, "s": sonuc},
+        )
+
+
+def test_teslim_edilmeyen_etkilesim_durumu(
+    engine: Engine, hex_proje, make_user, monkeypatch
+) -> None:
+    """Canlı duman 4 E-2: kanal gözlemde ama etkileşim AP'ye ulaşmadıysa `skor_yok_durumu` None
+    değil; bekliyor → gönderilemedi (süre/sim/red); teslimde None (skor AP'den okunur)."""
+    monkeypatch.delenv("TP_AGENT_PROBE", raising=False)
+    u = make_user()
+    _, mid = _mesaj(engine, u, icerik="s", cevap_metni="c")
+    _, yok_mid = _mesaj(engine, u, icerik="s2", cevap_metni="c2")
+    with engine.begin() as c:
+        etkilesim.outbox_yaz(c, mid)
+
+    def durum(m: uuid.UUID) -> str | None:
+        with engine.connect() as c:
+            return etkilesim.skor_yok_durumu(conn=c, mesaj_id=m)
+
+    assert etkilesim.skor_yok_durumu() is None  # mesajsız çağrı: eski davranış
+    assert durum(yok_mid) is None  # outbox satırı yok (ör. AP öncesi mesaj)
+    assert durum(mid) == "ap_gonderim_bekliyor"
+    from sqlalchemy.orm import Session
+
+    from tp_core.features.assistant import api as asistan_api
+    from tp_core.models.asistan import AsistanMesaj
+
+    with Session(engine) as s:  # mesaj ucu yolu (savepoint içinde okunur)
+        assert asistan_api._etkilesim_skoru(s.get(AsistanMesaj, mid), ag=False, session=s) == {
+            "durum": "ap_gonderim_bekliyor",
+            "overall": None,
+            "karar": None,
+        }
+    monkeypatch.setenv("TP_AGENT_PROBE", "sim")  # köprü açıkça sim: hiç gönderilmeyecek
+    assert durum(mid) == "ap_gonderilemedi"
+    monkeypatch.setenv("TP_AGENT_PROBE", "")
+    # outbox salt eklenir (tp_app UPDATE yetkisi yok): eşik geriye çekilerek süre aşımı kurulur
+    monkeypatch.setattr(etkilesim, "GONDERIM_GECIKME_S", -1)
+    assert durum(mid) == "ap_gonderilemedi"  # süre aşıldı
+    _gonderildi(engine, mid, "accepted")
+    assert durum(mid) is None  # AP kabul etti: skor AP'den
+    _, red_mid = _mesaj(engine, u, icerik="s3", cevap_metni="c3")
+    with engine.begin() as c:
+        etkilesim.outbox_yaz(c, red_mid)
+    _gonderildi(engine, red_mid, "expired")
+    assert durum(red_mid) == "ap_gonderilemedi"
+
+
 def _ayrik_gorunum() -> k.ApKurulum:
     return k.ApKurulum(
         pid=PID,

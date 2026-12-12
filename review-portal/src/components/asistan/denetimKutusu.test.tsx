@@ -242,4 +242,14 @@ describe("DenetimKutusu", () => {
     kart(mesaj(gecen, { ap_bulgulari: [] }));
     expect(screen.queryByTestId("denetim-ayrinti")).toBeNull();
   });
+
+  it("duman 4 E-2: AP'ye ulaşmamış etkileşim geçen cevapta da ayrıntıda işaretlenir (bekliyor / gönderilemedi)", () => {
+    const gecen = { karar: "gec", engellenen: null, soru: null, cevap: null } as unknown as CevapDenetimi;
+    const { unmount } = kart(mesaj(gecen, { etkilesim_skoru: { durum: "ap_gonderim_bekliyor", overall: null, karar: null } }));
+    expect(screen.getByTestId("etkilesim-skoru")).toHaveTextContent("Agent Probe skoru bekleniyor");
+    unmount();
+    kart(mesaj(gecen, { etkilesim_skoru: { durum: "ap_gonderilemedi", overall: null, karar: null } }));
+    expect(screen.queryByTestId("denetim-kutusu")).toBeNull();
+    expect(screen.getByTestId("etkilesim-skoru")).toHaveTextContent("Agent Probe'a gönderilemedi");
+  });
 });

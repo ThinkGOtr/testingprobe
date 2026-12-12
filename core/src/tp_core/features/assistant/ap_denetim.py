@@ -175,7 +175,8 @@ def baslat(metin: str, yon: Literal["soru", "cevap"], mesaj_id: uuid.UUID) -> Ap
     ap = kurulum(pid)
     if ap.kanal_modu(SISTEM) != "enforce":
         return None
-    # Eval (`guard_kapali`) → `off`: AP denetimi yok. REPLAY / `TP_AGENT_PROBE=sim` → `sim`:
+    # Eval (`guard_kapali`) → `off`: AP denetimi yok. `TP_AGENT_PROBE=sim` → `sim` (asistan kendi
+    # model kipiyle koşar; pipeline `TP_MODEL_MODE=replay` köprüyü sim'e almaz — duman 4 E-1):
     # deterministik yerel karar (birleşimde AP kararı gibi işlenir). İkisi de "AP erişilemez"
     # dalına düşmez (QA Ö-19).
     kip = guard_kipi(pid, ap=ap)

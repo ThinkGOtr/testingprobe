@@ -77,6 +77,11 @@ export function etkilesimSkoruMetni(s: EtkilesimSkoru | null | undefined): strin
       return "Etkileşim skoru yok: Agent Probe veri işleme onayı bekleniyor (onay verilene kadar Agent Probe'a veri gönderilmez)";
     case "ap_kapali":
       return "Etkileşim skoru yok: Agent Probe bu projede asistanı skorlamıyor";
+    // Canlı duman 4 E-2: etkileşim AP'ye ulaşmadıysa sessiz kalınmaz (skor gelmez ya da gecikir).
+    case "ap_gonderim_bekliyor":
+      return "Agent Probe skoru bekleniyor: etkileşim gönderim sırasında";
+    case "ap_gonderilemedi":
+      return "Etkileşim skoru yok: etkileşim Agent Probe'a gönderilemedi";
     case "content_expired":
       return s.overall == null
         ? "İçerik süresi doldu · Agent Probe"

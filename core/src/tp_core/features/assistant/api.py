@@ -677,7 +677,7 @@ def mesaj(mesaj_id: uuid.UUID, session: DbSession, user: AsistanKullanicisi) -> 
     m = _mesaj(session, mesaj_id, user)
     out = mesaj_ozeti(m)
     # AP skoru senkron çekilmez (kod-tur1 Ö11): önbellek döner, yenileme arka planda.
-    out["etkilesim_skoru"] = _etkilesim_skoru(m, ag=True, arka_plan=True)
+    out["etkilesim_skoru"] = _etkilesim_skoru(m, ag=True, arka_plan=True, session=session)
     bulgular = _ap_bulgulari(session, [m] if m.rol == "assistant" else [])
     if m.id in bulgular:
         out["ap_bulgulari"] = bulgular[m.id]
@@ -702,7 +702,7 @@ def _ap_bulgulari(
 
 
 def _etkilesim_skoru(
-    m: AsistanMesaj, *, ag: bool, arka_plan: bool = False
+    m: AsistanMesaj, *, ag: bool, arka_plan: bool = False, session: Session | None = None
 ) -> dict[str, Any] | None:
     """ "Etkileşim skoru NN/100 · Agent Probe" (Kontrol ayrıntısı; §4A.5-4, §11.2-2): AP'nin
     kanonik skoru aynen; AP yoksa/ulaşılamazsa None. Skor hatası mesajı düşürmez."""
@@ -710,9 +710,10 @@ def _etkilesim_skoru(
         return None
     from tp_core.features.assistant import etkilesim
 
-    yok = etkilesim.skor_yok_durumu()
+    yok = _skor_yok(session, m.id)
     if yok is not None:
-        # Duman (asistan): AP gözlemlemiyorsa skor hiç gelmeyecek; "Skorlanıyor…" yerine nedeni.
+        # Duman (asistan): AP gözlemlemiyorsa ya da etkileşim AP'ye ulaşmadıysa (duman 4 E-2) skor
+        # gelmeyecek/gecikecek; "Skorlanıyor…" ya da boş satır yerine nedeni.
         return {"durum": yok, "overall": None, "karar": None}
     try:
         skor = etkilesim.etkilesim_skoru(m.id, ag=ag, arka_plan=arka_plan)
@@ -720,6 +721,21 @@ def _etkilesim_skoru(
         log.info("etkileşim skoru gösterilemedi (%s)", type(exc).__name__)
         return None
     return etkilesim.skorlama_zaman_asimi(skor, m.tamamlanma or m.olusturma)
+
+
+def _skor_yok(session: Session | None, mesaj_id: uuid.UUID) -> str | None:
+    """`etkilesim.skor_yok_durumu`; oturum varsa mesajın AP teslim durumu da (savepoint: okuma
+    hatası isteğin işlemini bozmaz)."""
+    from tp_core.features.assistant import etkilesim
+
+    if session is None:
+        return etkilesim.skor_yok_durumu()
+    try:
+        with session.begin_nested():
+            return etkilesim.skor_yok_durumu(conn=session.connection(), mesaj_id=mesaj_id)
+    except Exception as exc:
+        log.info("AP teslim durumu okunamadı (%s)", type(exc).__name__)
+        return etkilesim.skor_yok_durumu()
 
 
 def _iptal_et(session: Session, m: AsistanMesaj, user: Principal) -> None:

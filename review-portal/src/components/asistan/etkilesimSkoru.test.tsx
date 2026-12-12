@@ -77,6 +77,11 @@ describe("Etkileşim skoru · Agent Probe", () => {
       "Etkileşim skoru yok: Agent Probe veri işleme onayı bekleniyor (onay verilene kadar Agent Probe'a veri gönderilmez)",
     ],
     [{ durum: "ap_kapali", overall: null, karar: null }, "Etkileşim skoru yok: Agent Probe bu projede asistanı skorlamıyor"],
+    [
+      { durum: "ap_gonderim_bekliyor", overall: null, karar: null },
+      "Agent Probe skoru bekleniyor: etkileşim gönderim sırasında",
+    ],
+    [{ durum: "ap_gonderilemedi", overall: null, karar: null }, "Etkileşim skoru yok: etkileşim Agent Probe'a gönderilemedi"],
   ])("%o → metin", (s, metin) => {
     expect(etkilesimSkoruMetni(s)).toBe(metin);
   });
@@ -91,6 +96,13 @@ describe("Etkileşim skoru · Agent Probe", () => {
     expect(screen.getByTestId("etkilesim-skoru")).toHaveTextContent("Etkileşim skoru 72/100 · Agent Probe");
     expect(ayrinti).toHaveTextContent("İçerik kontrolü (TP): Geçti · puan 96/100");
     expect(ayrinti.textContent ?? "").not.toMatch(/İçerik kontrolü \(TP\)[^·]*skor/i);
+  });
+
+  it("duman 4 E-2: geçen cevapta AP'ye gönderilemeyen etkileşim katlanmış ayrıntıda dürüstçe söylenir", () => {
+    kart(mesaj(GEC, { durum: "ap_gonderilemedi", overall: null, karar: null }));
+    expect(screen.queryByTestId("denetim-kutusu")).toBeNull();
+    expect(screen.getByTestId("denetim-ayrinti")).not.toHaveAttribute("open");
+    expect(screen.getByTestId("etkilesim-skoru")).toHaveTextContent("Etkileşim skoru yok: etkileşim Agent Probe'a gönderilemedi");
   });
 
   it("AP yok (null): yalnız İçerik kontrolü, skor satırı yok", () => {
