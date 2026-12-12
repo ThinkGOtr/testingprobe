@@ -357,3 +357,25 @@ describe("ET-07: kilitli düğme klavyede erişilebilir (aria-disabled)", () => 
     expect(d).toHaveAccessibleDescription("Önce seçenekleri belirleyin");
   });
 });
+
+describe("eylem satırında iç içe grup (canlı duman 4 T-4)", () => {
+  it("aynı yetkisiz not .eylemler içindeki .satir-ogeler sarıcısında tekrar yazılmaz", async () => {
+    await oturumAc("analist");
+    sar(
+      <div className="eylemler">
+        <IslemDugmesi izin="decision_table.approve">PO olarak onayla</IslemDugmesi>
+        <span className="satir-ogeler">
+          <IslemDugmesi izin="decision_table.approve" tur="ikincil">
+            Değişiklik iste
+          </IslemDugmesi>
+        </span>
+        <IslemDugmesi izin="decision_table.edit" tur="ikincil">
+          Geri çek
+        </IslemDugmesi>
+      </div>,
+    );
+    await screen.findByRole("button", { name: "Geri çek" });
+    await waitFor(() => expect(screen.getAllByTestId("bekleyen-rol")).toHaveLength(1));
+    expect(screen.getByTestId("bekleyen-rol")).toHaveTextContent(/Bu adım Ürün Sahibi \(PO\) rolünde/);
+  });
+});

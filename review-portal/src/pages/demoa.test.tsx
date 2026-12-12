@@ -71,7 +71,10 @@ describe("gereksinim detayı", () => {
     const g = mockVerisi().gereksinimler.find((x) => x.id === "req-tpd-1")!;
     g.po.onaylanan_hash = "sha256:0123456789abcdef0123";
     uygulama("/gereksinimler/req-tpd-1?sekme=po-teyidi");
-    expect(await screen.findByText("po@sim.local")).toBeInTheDocument();
+    // Jira etiketiyle onay: ham accountId değil, core'un çözdüğü görünen ad (canlı duman 4 T-3).
+    const onaylayan = await screen.findByTestId("po-onaylayan");
+    expect(onaylayan).toHaveTextContent("Cengizhan Gunaydin");
+    expect(onaylayan.textContent).not.toMatch(/712020:/);
     expect(screen.getByText("sha256:0123456789ab…")).toBeInTheDocument();
     // İçerik onaydan sonra değişti (hash farklı): yeniden PO teyidi gerektiği söylenir.
     expect(screen.getByText(/yeniden PO teyidi gerekir/)).toBeInTheDocument();

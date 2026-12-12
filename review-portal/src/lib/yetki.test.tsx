@@ -204,3 +204,13 @@ describe("menü: yalnız izinli ekranlar (ANALIZ §4.2)", () => {
     }
   });
 });
+
+describe("kişi adı tekilleştirme (canlı duman 4 T-14)", () => {
+  it("aynı kişinin yerel ve AI Probe hesabı tek ad; aksanlı yazım seçilir, (AI Probe) eki atılır", async () => {
+    const { kisiAdlariniTekillestir, bekleyenRolMetni } = await import("./yetki");
+    expect(kisiAdlariniTekillestir(["Gokhan Sipahi", "Gökhan Sipahi (AI Probe)", "Ayşe"])).toEqual(["Gökhan Sipahi", "Ayşe"]);
+    expect(kisiAdlariniTekillestir(["İSMAİL K", "ismail k", ""])).toEqual(["İSMAİL K"]);
+    const metin = bekleyenRolMetni(["code.generate"], { a: "Gokhan Sipahi · Otomasyon Mühendisi", b: "Gökhan Sipahi (AI Probe) · Otomasyon Mühendisi" });
+    expect(metin).toBe("Bu adım Otomasyon Mühendisi rolünde: Gökhan Sipahi bekleniyor");
+  });
+});

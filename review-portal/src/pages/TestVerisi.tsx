@@ -554,7 +554,7 @@ export function TestVerisiSayfasi() {
                 {grup} <span className="soluk kucuk">({l.length})</span>
               </h2>
               {/* CL-02: 641–1279'da Sürüm/Kullanım ikincil (Geçmiş'te), eylemler tek "İşlemler" düğmesinde; 1024'te gizli sütun yok. */}
-              <TabloSarici etiket={`${grup} grubu test verileri`} yogunluk="sik">
+              <TabloSarici etiket={`${grup} grubu test verileri`} yogunluk="sik" tabloClassName="testveri-tablosu">
                   <thead>
                     <tr>
                       <th scope="col">Anahtar</th>
@@ -619,11 +619,11 @@ export function TestVerisiSayfasi() {
                           <SatirEylemleri
                             etiket={k.anahtar}
                             eylemler={[
-                              { ad: "Geçmiş", erisilebilirAd: `${k.anahtar} sürüm geçmişi`, tur: "hayalet", sec: () => ac(() => setGecmis(k)) },
+                              { ad: "Geçmiş", erisilebilirAd: `${k.anahtar} sürüm geçmişi`, sec: () => ac(() => setGecmis(k)) },
                               ...(duzenleyebilir
                                 ? [
                                     { ad: "Düzenle", erisilebilirAd: `${k.anahtar} düzenle`, sec: () => ac(() => setForm({ tur: "duzenle", kayit: k })) },
-                                    { ad: "Sil", erisilebilirAd: `${k.anahtar} sil`, tur: "hayalet" as const, sec: () => ac(() => setSilinecek(k.id)) },
+                                    { ad: "Sil", erisilebilirAd: `${k.anahtar} sil`, sec: () => ac(() => setSilinecek(k.id)) },
                                   ]
                                 : []),
                             ]}

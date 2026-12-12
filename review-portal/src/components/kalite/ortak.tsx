@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { ApiError } from "../../api/http";
 import { Link } from "react-router-dom";
 import type { KaliteGecisGirdisi, KaliteGecisi, KaliteSonKarar, KararTablosu, MetamorfikIliski } from "../../api/types";
-import { useKisiAdi } from "../../auth";
+import { useIzin, useKisiAdi } from "../../auth";
 import { useIslem } from "../../hooks";
 import { KARAR_TABLOSU_DURUMU } from "../../lib/etiketler";
 import { kisaHash, tarih } from "../../lib/format";
@@ -223,6 +223,8 @@ export function DurumEylemleri<T extends Kayit>({
   ek?: ReactNode;
 }) {
   const islem = useIslem();
+  // Onay notu yalnız onaylayabilen role (decision_table.approve) çizilir; diğer roller için alan anlamsız.
+  const onaylayabilir = useIzin("decision_table.approve");
   const [istekAcik, setIstekAcik] = useState(false);
   const [gerekce, setGerekce] = useState("");
   const [uyari, setUyari] = useState<string | null>(null);
@@ -302,7 +304,7 @@ export function DurumEylemleri<T extends Kayit>({
           </Uyari>
         </div>
       )}
-      {kayit.durum === "pending_po" && (
+      {kayit.durum === "pending_po" && onaylayabilir && (
         <div className="alan kt-alan-genis kt-onay-notu">
           <label htmlFor={`${id}-onay-notu`}>PO onay notu (isteğe bağlı)</label>
           <input id={`${id}-onay-notu`} value={onayNotu} maxLength={500} onChange={(e) => setOnayNotu(e.target.value)} />

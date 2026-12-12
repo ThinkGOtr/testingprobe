@@ -192,6 +192,7 @@ export function poUyarla(g: Ham): PoDurumu {
     return {
       durum: d === "approved" || d === "pending" ? d : "not_requested",
       onaylayan: metinYaDaNull(p.onaylayan),
+      ...(metinYaDaNull(p.onaylayan_ad) ? { onaylayan_ad: metinYaDaNull(p.onaylayan_ad) } : {}),
       zaman: metinYaDaNull(p.zaman),
       kanal: p.kanal === "portal" || p.kanal === "jira" ? p.kanal : kanalVarsayilan,
       onaylanan_hash: metinYaDaNull(ilk(p, "onaylanan_hash") ?? g.onaylanan_hash),

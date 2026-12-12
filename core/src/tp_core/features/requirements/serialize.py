@@ -328,11 +328,35 @@ def finding_counts(s: Session, req_id: uuid.UUID, *, tumu: bool = False) -> dict
     return out
 
 
+# Jira Cloud accountId ("712020:uuid" ya da 24 haneli onaltılık eski kimlik); e-posta ya da
+# kullanıcı adı değil.
+JIRA_HESAP_KIMLIGI = re.compile(r"^(\d+:[0-9a-f-]{8,}|[0-9a-f]{24})$", re.IGNORECASE)
+
+
+def po_onaylayan_adi(pid: str | None, kimlik: str) -> str | None:
+    """Jira accountId → görünen ad (yalnız gösterim); çözülemezse None."""
+    from tp_core.features.ayarlar.api import kisi_adlari
+
+    try:
+        return kisi_adlari(pid or "", [kimlik]).get(kimlik)
+    except Exception:  # gösterim yardımcısı: ayrıntı ekranını asla düşürmez
+        return None
+
+
 def requirement_detail(s: Session, req: Requirement, rol: str | None = None) -> dict[str, Any]:
     sayaclar = counts_for(s, [req.id])
     turlar = tur_ve_onceki(s, [req], sayaclar)
     out = requirement_summary(req, sayaclar[req.id])
     out.update(turlar[req.id])
+    po = out["po"]
+    kimlik = po["onaylayan"] or ""
+    if po["durum"] == "approved" and po["kanal"] == "jira" and JIRA_HESAP_KIMLIGI.match(kimlik):
+        # Jira etiketiyle onayda `onaylayan` ham accountId'dir; ekranda Jira görünen adı gösterilir
+        # (canlı duman 4 T-3; Ayarlar'daki PO onaycılarıyla aynı çözücü ve önbellek). Çözülemezse
+        # alan yok.
+        ad = po_onaylayan_adi(req.project_id, kimlik)
+        if ad:
+            po["onaylayan_ad"] = ad
     uyarilar = injection_warnings(req.baslik, req.aciklama, *req.kabul_kriterleri)
     if req.ac_missing:
         uyarilar.insert(0, AC_MISSING_UYARISI)

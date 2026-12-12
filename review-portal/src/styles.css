@@ -7487,3 +7487,228 @@ code {
 .testveri-guncelleme-tarih {
   white-space: nowrap;
 }
+
+/* ================================================================ canlı duman 4 (TP arayüz) */
+
+/* T-7 / T-8: üst çubukta tek kontrol ölçüsü. Aynı satırda proje seçici 40, zil/tema 32, Çıkış ve avatar 30,
+   rol seçici 19 px idi. Artık her çerçeveli kontrol --ust-kontrol yüksekliğinde: geniş ekranda 36 px
+   (düğme ve girdi standardı), ≤640 px'te 40 px KARE dokunma hedefi (ikon düğmeleri 32×44 dikdörtgendi;
+   44 px'te 390 px'lik çubuğa proje adı sığmıyor). Ürün değiştiricinin (Shadow DOM) düğmeleri ::part ile. */
+.ust-cubuk {
+  --ust-kontrol: 36px;
+}
+@media (max-width: 640px) {
+  .ust-cubuk {
+    --ust-kontrol: 40px;
+    gap: var(--space-1);
+    padding-inline: var(--space-2);
+  }
+  /* 40 px'lik kare düğmelerle marka işareti (24 px) 390 px'te de sığsın: aralıklar 4 px, Çıkış iç boşluğu 6 px,
+     proje adı en çok 30vw (uzun ad üç noktayla kısalır; önceden marka işareti 0 px'e eziliyordu). */
+  .ust-sag {
+    gap: var(--space-1);
+  }
+  .ust-sag > .dugme-kucuk:not(.dugme-hayalet) {
+    padding-inline: 6px;
+  }
+  aiprobe-switcher::part(project-trigger) {
+    max-width: 30vw;
+  }
+}
+.ust-cubuk .menu-dugmesi,
+.ust-sag > .dugme-hayalet,
+.ust-sag .bildirim-zili-dugme {
+  width: var(--ust-kontrol);
+  min-width: var(--ust-kontrol);
+  height: var(--ust-kontrol);
+  min-height: var(--ust-kontrol);
+}
+.ust-sag > .dugme-kucuk:not(.dugme-hayalet),
+.ust-sag .proje-secici-dugme {
+  height: var(--ust-kontrol);
+  min-height: var(--ust-kontrol);
+  padding-block: 0;
+}
+aiprobe-switcher::part(trigger) {
+  width: var(--ust-kontrol);
+  height: var(--ust-kontrol);
+}
+aiprobe-switcher::part(project-trigger),
+aiprobe-switcher::part(org-trigger) {
+  height: var(--ust-kontrol);
+}
+.kullanici-avatar {
+  width: var(--ust-kontrol);
+  height: var(--ust-kontrol);
+}
+/* Rol seçici (T-8): adın altındaki 19 px'lik metin düğmesi yerine adın sağında, diğer kontrollerle aynı
+   yükseklikte çerçeveli düğme. Tek rollü oturumda rol düz metin olarak adın altında kalır. */
+.ust-sag .rol-secici-dugme {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--ust-kontrol);
+  min-height: var(--ust-kontrol);
+  padding: 0 10px;
+  border-radius: var(--radius-kontrol);
+  font-size: var(--fs-sik);
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+@media (min-width: 861px) {
+  .kullanici:has(> .rol-secici) {
+    grid-template-columns: auto auto auto;
+  }
+  .kullanici:has(> .rol-secici) > .kullanici-ad {
+    grid-row: 1 / span 2;
+  }
+  .kullanici > .rol-secici {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+  .kullanici:has(> .rol-secici) > .kullanici-avatar {
+    grid-column: 3;
+  }
+}
+/* Çekmecedeki rol seçici, yanındaki proje seçiciyle aynı 44 px dokunma yüksekliğinde. */
+@media (max-width: 860px) {
+  .menu-kullanici .rol-secici-dugme {
+    min-height: var(--dokunma);
+  }
+}
+/* T-17: menü başlığı ("Rolleriniz") sağa yaslı .kullanici'dan text-align devralıyordu. */
+.rol-secici-menu {
+  text-align: left;
+}
+
+/* T-1: Ayarlar "Projenin ortak ayarları" artık .meta-izgara-yan + .meta-oge (Ayarlar.tsx): ≤640 px'te tek sütun. */
+
+/* T-4: Karar tablosu PO eylem satırı. Yetkisiz rolde "Değişiklik iste" sarıcısı (.satir-ogeler) boş kalır
+   (not grupta bir kez yazılır): boş grup flex aralığı kadar yer tutup "Geri çek"i 8 px kaydırmasın. */
+.eylemler > .satir-ogeler:not(:has(button, a[href], input, select, textarea, .neden-var)) {
+  display: none;
+}
+/* Yetkisiz rolün notu ("Bu adım PO rolünde: … bekleniyor") kalan düğmenin ("Geri çek") solunda satır içi
+   durum metnidir; ikisi aynı dikey merkezde (taban çizgisi hizası notu 7-15 px aşağı itiyordu). */
+.kt-eylemler > .eylemler.eylemler:has(> .neden-var[data-yetkisiz]) {
+  align-items: center;
+}
+.kt-eylemler > .eylemler > .dugme-neden-sarici.neden-var[data-yetkisiz] {
+  display: inline-flex;
+}
+.kt-eylemler > .eylemler > .neden-var[data-yetkisiz] > .dugme-neden.bekleyen-rol {
+  order: 0;
+  flex: 0 1 auto;
+  max-width: 60ch;
+  margin: 0;
+  contain: none;
+}
+
+/* T-5 / T-6: Gereksinimler tablosu. Sıralama düğmesi tek satır: ok işareti metne bağlı, alt satıra düşmez;
+   başlık hücreleri aynı yükseklikte. 1280–1439 px'te (yan menü + FAB oluğu ≈ 894 px) metin sütunları dar
+   masaüstü ölçüsünde başlar, uzun durum çipi sarabilir: tablo kabına sığar, Çekim kesilmez. */
+.siralama-dugmesi {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px; /* WCAG 2.5.8 hedef boyutu (16 px'lik metin düğmesiydi) */
+  white-space: nowrap;
+}
+.gereksinim-tablosu th {
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+@media (min-width: 641px) and (max-width: 1439px) {
+  .gereksinim-tablosu td.sutun-metin {
+    min-width: 11rem;
+  }
+  .gereksinim-tablosu td.sutun-metin.gereksinim-siradaki {
+    min-width: 7.5rem;
+  }
+  .gereksinim-tablosu td.sutun-durum .cip {
+    white-space: normal;
+  }
+}
+
+/* T-9: dar ekranda yüzen asistan düğmesi içeriğin üstüne binmesin. ≤640 px'te düğme sağ kenara yaslı dikey
+   sekme olur (32×44, sol köşeleri yuvarlak) ve içerik sağda sekme kadar oluk bırakır: düğme hiçbir öğeyi
+   (arama kutusu, sekme, form alanı) örtmez. Pasiflik nedeni görsel gizlenir (aria-describedby ile okunur). */
+@media (max-width: 640px) {
+  body .asistan-baslatici-kap {
+    right: 0;
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+  body .asistan-baslatici-kap .asistan-baslatici,
+  body .asistan-baslatici-kap .asistan-baslatici.kucuk {
+    width: 32px;
+    min-width: 32px;
+    height: var(--dokunma);
+    min-height: var(--dokunma);
+    padding: 0;
+    border-right: 0;
+    border-radius: var(--radius) 0 0 var(--radius);
+  }
+  body .asistan-baslatici-kap .asistan-baslatici-neden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  body:has(.asistan-baslatici-kap) .icerik {
+    padding-right: calc(var(--space-4) + 16px);
+    padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* T-10: yan yana iki kart (Otomasyon, Demo kontrolleri) aynı satırda eşit yükseklikte. */
+.iki-sutun {
+  align-items: stretch;
+}
+
+/* T-13: İşlerim "Ekipte bekleyenler": grup gövdesi satırın tamamını alır; iç listenin ayırıcıları grup
+   ayırıcısıyla aynı genişlikte (1054 / 824 / 729 px değil). */
+.islerim-ekip-satiri > .islerim-oge-govde {
+  flex: 1 1 auto;
+}
+
+/* T-16: Test verisi grup tabloları ortak sütun ölçüsünde: gruplar arasında Değer, Sürüm, Güncelleme hizalı. */
+@media (min-width: 641px) {
+  .testveri-tablosu {
+    table-layout: fixed;
+    width: 100%;
+  }
+  .testveri-tablosu th:nth-child(1) {
+    width: 22%;
+  }
+  .testveri-tablosu th:nth-child(2) {
+    width: 20%;
+  }
+  .testveri-tablosu th:nth-child(4) {
+    width: 4.5rem;
+  }
+  .testveri-tablosu th:nth-child(5) {
+    width: 6rem;
+  }
+  .testveri-tablosu th:nth-child(6) {
+    width: 9.5rem;
+  }
+  .testveri-tablosu th:nth-child(7) {
+    width: 8.5rem;
+  }
+  .testveri-tablosu td {
+    overflow-wrap: anywhere;
+  }
+}
+
+/* T-18: koşu sonuçlarındaki ek bağlantıları (screenshot, trace · n. deneme) dar ekranda alt alta, eşit aralıkla. */
+@media (max-width: 640px) {
+  .test-ekleri {
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+}

@@ -182,7 +182,10 @@ describe("ekranlar", () => {
     expect(screen.getAllByText("Kodda eksik")).toHaveLength(2);
     expect(screen.getByText("İç çelişki")).toBeInTheDocument();
     await sekmeAc("PO teyidi");
-    expect(await screen.findByText("po@sim.local")).toBeInTheDocument();
+    // Jira etiketiyle onay: ham accountId değil, core'un çözdüğü görünen ad (canlı duman 4 T-3).
+    const onaylayan = await screen.findByTestId("po-onaylayan");
+    expect(onaylayan).toHaveTextContent("Cengizhan Gunaydin");
+    expect(onaylayan.textContent).not.toMatch(/712020:/);
   });
 
   it("serbest metin: PO rolü portalda onaylar", async () => {

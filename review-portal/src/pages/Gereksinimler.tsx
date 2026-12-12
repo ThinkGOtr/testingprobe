@@ -129,13 +129,13 @@ export function Gereksinimler() {
                   <SiralanabilirBaslik {...baslikOz("durum")}>Durum</SiralanabilirBaslik>
                   <SiralanabilirBaslik {...baslikOz("adim")}>Sıradaki</SiralanabilirBaslik>
                   <SiralanabilirBaslik {...baslikOz("po")}>PO</SiralanabilirBaslik>
-                  <SiralanabilirBaslik {...baslikOz("bulgu")} className="sayi baslik-sarar">
+                  <SiralanabilirBaslik {...baslikOz("bulgu")} className="sayi">
                     Açık bulgu
                   </SiralanabilirBaslik>
-                  <SiralanabilirBaslik {...baslikOz("case")} className="sayi baslik-sarar">
-                    Case (onaylı/
-                    <wbr />
-                    toplam, güncel)
+                  {/* T-6: başlık tek satır ("Case (onaylı/toplam, güncel)" 3 satıra kırılıyordu); açıklama ipucunda ve
+                      ekran okuyucuda tam. */}
+                  <SiralanabilirBaslik {...baslikOz("case")} className="sayi" ipucu="Onaylı / toplam case (güncel tur)">
+                    Case<span className="gorunmez"> (onaylı/toplam, güncel tur)</span>
                   </SiralanabilirBaslik>
                   <SiralanabilirBaslik {...baslikOz("cekim")} className="sutun-ikincil">
                     Çekim
@@ -208,21 +208,24 @@ function SiralanabilirBaslik({
   siralama,
   sirala,
   className,
+  ipucu,
   children,
 }: {
   alan: SiralamaAlani;
   siralama: Siralama | null;
   sirala: (a: SiralamaAlani) => void;
   className?: string;
+  ipucu?: string;
   children: ReactNode;
 }) {
   const etkin = siralama?.alan === alan ? siralama.yon : null;
   return (
-    <th scope="col" className={className} aria-sort={etkin === "artan" ? "ascending" : etkin === "azalan" ? "descending" : "none"}>
+    <th scope="col" className={className} title={ipucu} aria-sort={etkin === "artan" ? "ascending" : etkin === "azalan" ? "descending" : "none"}>
       <button type="button" className="siralama-dugmesi" onClick={() => sirala(alan)}>
         {children}
+        {/* Bölünmez boşluk: ok işareti metinden ayrılıp alt satıra düşmez (T-6). */}
         <span aria-hidden="true" className="siralama-isareti">
-          {etkin === "artan" ? " ▲" : etkin === "azalan" ? " ▼" : " ↕"}
+          {etkin === "artan" ? "\u00a0▲" : etkin === "azalan" ? "\u00a0▼" : "\u00a0↕"}
         </span>
       </button>
     </th>

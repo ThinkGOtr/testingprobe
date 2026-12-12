@@ -8,7 +8,7 @@ import { api } from "../api/client";
 import { ApiError } from "../api/http";
 import { useOlay } from "../api/events";
 import type { Bulgu, GereksinimDetay as Detay } from "../api/types";
-import { useIzin, useIzinler, useKisiler, useOturum, useOzellik } from "../auth";
+import { useIzin, useIzinler, useKisiAdi, useKisiler, useOturum, useOzellik } from "../auth";
 import { ROL_ETIKETLERI, rolKisileri } from "../lib/yetki";
 import { AjanUrunuPaneli, useAjanTesti } from "../components/AjanUrunuPaneli";
 import { AkisAdimlari } from "../components/AkisAdimlari";
@@ -25,7 +25,7 @@ import { akisAdimi, DENETIM_ISLERI, hataAdimi, URETIM_ISI } from "../lib/akis";
 import { akisKanitlari, guncelAdim } from "../lib/yolHaritasi";
 import { AC_EKSIK, gereksinimDurumu, SORU_TURU } from "../lib/etiketler";
 import { AJAN_URUNU_NEDENI } from "../lib/ajanProbe";
-import { tarih } from "../lib/format";
+import { poOnaylayanGoster, tarih } from "../lib/format";
 import { siradakiAdim, tasarimModeliBayat, tumCaseSayisi, varsayilanSekme } from "../lib/durumModeli";
 import { dokumanBloklari } from "../lib/dokuman";
 import type { UretimKipi } from "../api/tasarimModeliTipleri";
@@ -949,7 +949,9 @@ function PoKarti({ g, yenile }: { g: Detay; yenile: () => void }) {
   const islem = useIslem();
   const [retAcik, setRetAcik] = useState(false);
   const bildir = useBildirim();
+  const kisiAdi = useKisiAdi();
   const po = g.po;
+  const onaylayan = poOnaylayanGoster(po, kisiAdi);
   // Serbest metin gereksinimin Jira story'si yok: PO teyidi portalda (`requirement.po_approve_free_text`).
   const serbest = g.kaynak === "free_text";
   // Onay var ve içerik onaydan sonra değişmediyse kapı geçilmiştir; sabit kural metni "henüz
@@ -961,7 +963,11 @@ function PoKarti({ g, yenile }: { g: Detay; yenile: () => void }) {
       {po.durum === "approved" ? (
         <>
           <p>
-            <Cip ton="basari">Onaylı</Cip> <strong>{po.onaylayan ?? "—"}</strong> · {tarih(po.zaman)}
+            <Cip ton="basari">Onaylı</Cip>{" "}
+            <strong className={onaylayan.bilinmiyor ? "soluk" : undefined} title={onaylayan.ipucu} data-testid="po-onaylayan">
+              {onaylayan.metin}
+            </strong>{" "}
+            · {tarih(po.zaman)}
             <span className="soluk"> · {po.kanal === "jira" ? "Jira etiketi (tp-po-approved)" : "Portal"}</span>
           </p>
           {po.onaylanan_hash && (
