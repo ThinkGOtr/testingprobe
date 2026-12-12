@@ -170,3 +170,15 @@ describe("Python renklendirme", () => {
     expect(belirtecle("a // b", "ts").some((x) => x.tur === "yorum")).toBe(true);
   });
 });
+
+describe("PO onaylayan gösterimi (canlı duman 4 T-3)", () => {
+  it("Jira kanalında görünen ad; ad yoksa ham accountId gösterilmez; portalda kişi eşlemesi", async () => {
+    const { poOnaylayanGoster, BILINMEYEN_JIRA_KULLANICISI } = await import("./format");
+    const id = "712020:276f9f7c-a7bd-441a-8cdc-ffbea7b1cf21";
+    expect(poOnaylayanGoster({ onaylayan: id, onaylayan_ad: "Ayşe PO", kanal: "jira" })).toEqual({ metin: "Ayşe PO", ipucu: `Jira hesabı: ${id}` });
+    expect(poOnaylayanGoster({ onaylayan: id, kanal: "jira" })).toMatchObject({ metin: BILINMEYEN_JIRA_KULLANICISI, bilinmiyor: true });
+    expect(poOnaylayanGoster({ onaylayan: "po@sim.local", kanal: "jira" }).metin).toBe("po@sim.local");
+    expect(poOnaylayanGoster({ onaylayan: "po", kanal: "portal" }, (a) => (a === "po" ? "Cengizhan" : a)).metin).toBe("Cengizhan");
+    expect(poOnaylayanGoster({ onaylayan: null, kanal: "jira" }).metin).toBe("—");
+  });
+});

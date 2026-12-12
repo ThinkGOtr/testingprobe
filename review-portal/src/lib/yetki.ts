@@ -149,6 +149,35 @@ export function izinVar(izinler: ReadonlySet<string>, ...istenen: Izin[]): boole
   return istenen.some((i) => izinler.has(i));
 }
 
+/** Ad karşılaştırma anahtarı: Türkçe harfler ve aksanlar katlanır, büyük/küçük harf yok sayılır. */
+function adAnahtari(ad: string): string {
+  return ad
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/ı/g, "i")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Kişi adlarını tekilleştirir (canlı duman 4 T-14): aynı kişinin yerel ve AI Probe hesabı ("Gokhan Sipahi",
+ * "Gökhan Sipahi (AI Probe)") tek ad olur. " (AI Probe)" kaynak eki atılır (iç içe parantez olmasın);
+ * aksanlı yazım tercih edilir (daha çok ASCII dışı harf taşıyan). Sıra ilk görülme sırasıdır.
+ */
+export function kisiAdlariniTekillestir(adlar: readonly string[]): string[] {
+  const secilen = new Map<string, string>();
+  const asciiDisi = (x: string) => x.replace(/[\x00-\x7f]/g, "").length;
+  for (const ham of adlar) {
+    const ad = ham.replace(/\s*\(AI Probe\)\s*$/i, "").trim();
+    if (!ad) continue;
+    const k = adAnahtari(ad);
+    const onceki = secilen.get(k);
+    if (onceki === undefined || asciiDisi(ad) > asciiDisi(onceki)) secilen.set(k, ad);
+  }
+  return [...secilen.values()];
+}
+
 /**
  * Kişi eşlemesinden (`/auth/me` → `kisiler`, değer "Ad · Rol etiketi") rolü taşıyan kişilerin adları.
  * Ad yoksa (değer yalnız rol etiketi) kişi sayılmaz.
@@ -161,7 +190,7 @@ export function rolKisileri(kisiler: Record<string, string> | null | undefined, 
       return ek ? v.slice(0, -ek.length).trim() : "";
     })
     .filter(Boolean);
-  return [...new Set(adlar)];
+  return kisiAdlariniTekillestir(adlar);
 }
 
 /**
@@ -173,7 +202,7 @@ export function bekleyenRolMetni(istenen: readonly Izin[], kisiler?: Record<stri
   const tum = [...new Set(istenen.flatMap((i) => IZINLER[i] as readonly Rol[]))];
   const roller = tum.length > 1 ? tum.filter((r) => r !== "admin") : tum;
   const rolMetni = roller.map((r) => ROL_ETIKETLERI[r]).join(" / ");
-  const adlar = [...new Set(roller.flatMap((r) => rolKisileri(kisiler, r)))];
+  const adlar = kisiAdlariniTekillestir(roller.flatMap((r) => rolKisileri(kisiler, r)));
   const kim = adlar.length === 0 ? rolMetni : adlar.length <= 3 ? adlar.join(", ") : `${adlar.slice(0, 3).join(", ")} ve ${adlar.length - 3} kişi daha`;
   return `Bu adım ${rolMetni} rolünde: ${kim} bekleniyor`;
 }

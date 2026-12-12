@@ -16,6 +16,7 @@ import type {
 } from "../api/types";
 import { api } from "../api/client";
 import { AKIS_ADIMLARI, testAdiGoster } from "./etiketler";
+import { poOnaylayanGoster } from "./format";
 import { kipDugmeMetni, VARSAYILAN_URETIM_KIPI } from "./uretimSecenekleri";
 
 export const DEMO_STORY = "TPD-1";
@@ -173,7 +174,7 @@ export function demoAdimlari(x: YolGirdisi): YolAdimi[] {
   const a3 = !g
     ? adim(3, { hal: "bekliyor", kanit: "Story yok." })
     : poGuncel && poSonrasi.includes(g.durum)
-      ? adim(3, { hal: "tamam", kanit: `PO onaylı: ${g.po.onaylayan ?? "—"} (${g.po.kanal === "jira" ? "Jira etiketi" : "portal"})`, baglanti: { yol: gYolu, etiket: "PO teyidi" } })
+      ? adim(3, { hal: "tamam", kanit: `PO onaylı: ${poOnaylayanGoster(g.po).metin} (${g.po.kanal === "jira" ? "Jira etiketi" : "portal"})`, baglanti: { yol: gYolu, etiket: "PO teyidi" } })
       : g.po.durum === "pending" || g.durum === "pending_po"
         ? adim(3, {
             hal: "suruyor",

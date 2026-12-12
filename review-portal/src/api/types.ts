@@ -134,6 +134,8 @@ export interface KabulKriteri {
 export interface PoDurumu {
   durum: "not_requested" | "pending" | "approved";
   onaylayan: string | null;
+  /** Jira kanalında `onaylayan` ham accountId'dir; core Jira görünen adını verir (çözülemezse null). */
+  onaylayan_ad?: string | null;
   zaman: string | null;
   /** jira: etiket (tp-po-approved) · portal: serbest metin yolunda PO rolüyle */
   kanal: "jira" | "portal";

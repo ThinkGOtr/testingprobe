@@ -323,7 +323,8 @@ function gereksinimler(): GereksinimDetay[] {
       durum: "done",
       adim: 6,
       cekim_zamani: t(30, "09:12"),
-      po: { durum: "approved", onaylayan: "po@sim.local", zaman: t(30, "10:05"), kanal: "jira" },
+      // Jira etiketiyle onay: core `onaylayan`ı ham accountId olarak, görünen adı `onaylayan_ad` ile verir.
+      po: { durum: "approved", onaylayan: "712020:5f0c1d2e-3a4b-4c5d-8e6f-7a8b9c0d1e2f", onaylayan_ad: "Cengizhan Gunaydin", zaman: t(30, "10:05"), kanal: "jira" },
       sayaclar: { bulgu_acik: 0, case_toplam: 6, case_onayli: 4 },
       on_inceleme: {
         verdict: goldenInceleme("TPD-1")!.verdict,

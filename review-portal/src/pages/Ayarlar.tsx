@@ -10,6 +10,7 @@ import { useBildirim } from "../components/Bildirim";
 import { EylemCubugu } from "../components/tasarim";
 import { AlanHatasi, BosDurum, Cip, HataKutusu, IslemDugmesi, Kart, SayfaBasligi, Uyari, Yukleniyor } from "../components/ui";
 import { useIslem, useVeri } from "../hooks";
+import { BILINMEYEN_JIRA_KULLANICISI } from "../lib/format";
 import type { Izin } from "../lib/yetki";
 
 export const AYAR_IZNI = "settings.manage" satisfies Izin;
@@ -17,7 +18,7 @@ export const ORTAK_BASLIK = "Projenin ortak ayarları";
 export const ORTAK_ACIKLAMA = "Bu ayarlar projeyi kullanan tüm AI Probe ürünleri için ortaktır; yalnız AI Probe'da düzenlenir.";
 export const BEKLEYEN_METNI = "Yeniden başlatma bekleyen değişiklik var: bu ayarlar Testing Probe yeniden başlatılınca uygulanır.";
 export const YENIDEN_GIRIS_METNI = "Ayar değiştirmek için AI Probe ile yeniden giriş yapın (oturumunuz bu özellikten önce açılmış).";
-export const BILINMEYEN_JIRA_KULLANICISI = "Bilinmeyen Jira kullanıcısı";
+export { BILINMEYEN_JIRA_KULLANICISI };
 export const BAKIM_METNI = "AI Probe bekleniyor: AI Probe'a ulaşılamadığı için ayarlar şu an değiştirilemez.";
 
 type Form = Record<string, string | boolean>;
@@ -147,9 +148,9 @@ function OrtakKart({ kartlar }: { kartlar: OrtakAyarKarti[] }) {
               </a>
             )}
           </div>
-          <dl className="meta-izgara">
+          <dl className="meta-izgara meta-izgara-yan">
             {k.alanlar.map((a) => (
-              <div key={a.anahtar}>
+              <div key={a.anahtar} className="meta-oge">
                 <dt>{a.etiket}</dt>
                 <dd>{a.kisiler && !a.sir ? <KisiListesi kisiler={a.kisiler} /> : degerMetni(a)}</dd>
               </div>

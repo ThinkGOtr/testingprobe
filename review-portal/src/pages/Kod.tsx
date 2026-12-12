@@ -153,6 +153,15 @@ export function Kod() {
   const [birlesenAcikSecim, setBirlesenAcik] = useState<boolean | null>(null);
   const birlesenAcik = birlesenAcikSecim ?? (kapatilanlar || gruplar.every((x) => x.g === "birlesen"));
   const gorunen = gorunenHam;
+  const yenidenUretilebilirMi = (s: (typeof tumScriptler)[number]) =>
+    (s.durum === "blocked" || s.durum === "failed" || veriDegistiGecerli(s, tumScriptler)) &&
+    s.case_ids.length > 0 &&
+    s.platform !== null &&
+    // Projede kapanan platformun kaydı yeniden üretilmez (core 409 `ozellik_kapali`).
+    acikPlatformlar.includes(scriptPlatformu(s) as Platform) &&
+    !(s.yerel_sinif === "defect_adayi" || s.engel?.tur === "defect_candidate");
+  // T-12: görünen hiçbir satırda eylem yoksa Eylem sütunu çizilmez (boş, dikey ayırıcılı şerit kalmasın).
+  const eylemSutunu = gruplar.some(({ g, ogeler }) => (g !== "birlesen" || birlesenAcik) && ogeler.some(yenidenUretilebilirMi));
   // Kod üretim kuyruğu: herhangi bir açık platformda kodu üretilmemiş onaylı case var mı (seçici pano yalnız o zaman açık).
   const kuyrukBos = !!caseler.veri && adaylar.length === 0;
 
@@ -380,15 +389,17 @@ export function Kod() {
                   <th scope="col">PR</th>
                   <th scope="col">Kırarak doğrula</th>
                   <th scope="col" className="sutun-ikincil">Oluşturma</th>
-                  <th scope="col" className="sutun-eylem">
-                    <span className="gorunmez">Eylem</span>
-                  </th>
+                  {eylemSutunu && (
+                    <th scope="col" className="sutun-eylem">
+                      <span className="gorunmez">Eylem</span>
+                    </th>
+                  )}
                 </tr>
               </thead>
               {gruplar.map(({ g, ogeler }) => (
               <tbody key={g} data-grup={g}>
                 <tr className="kod-grup-satiri">
-                  <th scope="colgroup" colSpan={6}>
+                  <th scope="colgroup" colSpan={eylemSutunu ? 6 : 5}>
                     {GRUP_BASLIGI[g]} ({ogeler.length})
                     {g === "birlesen" && gruplar.length > 1 && (
                       <>
@@ -404,13 +415,7 @@ export function Kod() {
                   const isaret = scriptIsareti(s);
                   const neden = dikkatNedeni(s, veriDegistiGecerli(s, tumScriptler));
                   const sinif = s.yerel_sinif && s.yerel_sinif !== "gecti" ? YEREL_SINIF[s.yerel_sinif] : null;
-                  const yenidenUretilebilir =
-                    (s.durum === "blocked" || s.durum === "failed" || veriDegistiGecerli(s, tumScriptler)) &&
-                    s.case_ids.length > 0 &&
-                    s.platform !== null &&
-                    // Projede kapanan platformun kaydı yeniden üretilmez (core 409 `ozellik_kapali`).
-                    acikPlatformlar.includes(scriptPlatformu(s) as Platform) &&
-                    !(s.yerel_sinif === "defect_adayi" || s.engel?.tur === "defect_candidate");
+                  const yenidenUretilebilir = yenidenUretilebilirMi(s);
                   return (
                     <tr key={s.id}>
                       <td className="yigin-baslik sutun-metin" data-etiket="Test">
@@ -485,29 +490,31 @@ export function Kod() {
                       <td className="sutun-tarih sutun-ikincil" data-etiket="Oluşturma">
                         {tarih(s.olusturma)}
                       </td>
-                      <td className={yenidenUretilebilir ? "sutun-eylem" : "sutun-eylem bos-hucre"} data-etiket="Eylem">
-                        {/* Defect adayının testi doğru (uygulama farklı davranıyor): yeniden üretim önerilmez, karar triage'da. */}
-                        {/* 013: test verisi değişen güncel script de yeniden üretilebilir (süren / eski kayıtta değil). */}
-                        {yenidenUretilebilir && (
-                          <IslemDugmesi
-                            izin="code.generate"
-                            tur="ikincil"
-                            calisiyor={islem.calisiyor}
-                            title={
-                              s.durum === "blocked" || s.durum === "failed"
-                                ? "Aynı onaylı case için kodu yeniden üretir; bu kayıt kapatılır."
-                                : s.durum === "unverified"
-                                  ? "Kodu güncel test verisiyle yeniden üretir (doğrulanmamış dil; PR açılmaz)."
-                                  : s.durum === "merged"
-                                    ? "Kodu güncel test verisiyle yeniden üretir; birleşmiş kayıt değişmez, yeni PR açılır."
-                                    : "Kodu güncel test verisiyle yeniden üretir; bu kayıt ve açık PR'ı kapatılır, yenisi açılır."
-                            }
-                            onClick={() => yenidenUret(s, s.platform === undefined ? "web" : (s.platform as Platform))}
-                          >
-                            Yeniden üret
-                          </IslemDugmesi>
-                        )}
-                      </td>
+                      {eylemSutunu && (
+                        <td className={yenidenUretilebilir ? "sutun-eylem" : "sutun-eylem bos-hucre"} data-etiket="Eylem">
+                          {/* Defect adayının testi doğru (uygulama farklı davranıyor): yeniden üretim önerilmez, karar triage'da. */}
+                          {/* 013: test verisi değişen güncel script de yeniden üretilebilir (süren / eski kayıtta değil). */}
+                          {yenidenUretilebilir && (
+                            <IslemDugmesi
+                              izin="code.generate"
+                              tur="ikincil"
+                              calisiyor={islem.calisiyor}
+                              title={
+                                s.durum === "blocked" || s.durum === "failed"
+                                  ? "Aynı onaylı case için kodu yeniden üretir; bu kayıt kapatılır."
+                                  : s.durum === "unverified"
+                                    ? "Kodu güncel test verisiyle yeniden üretir (doğrulanmamış dil; PR açılmaz)."
+                                    : s.durum === "merged"
+                                      ? "Kodu güncel test verisiyle yeniden üretir; birleşmiş kayıt değişmez, yeni PR açılır."
+                                      : "Kodu güncel test verisiyle yeniden üretir; bu kayıt ve açık PR'ı kapatılır, yenisi açılır."
+                              }
+                              onClick={() => yenidenUret(s, s.platform === undefined ? "web" : (s.platform as Platform))}
+                            >
+                              Yeniden üret
+                            </IslemDugmesi>
+                          )}
+                        </td>
+                      )}
                     </tr>
                   );
                 })}

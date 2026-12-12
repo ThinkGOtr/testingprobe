@@ -167,13 +167,18 @@ describe("EKR-E4: üretilen testler dar ekranda kart", () => {
     expect(tablo).toHaveClass("tablo-yigin");
     // IA-13: grup başlık satırları (`kod-grup-satiri`) veri satırı değildir.
     const satirlar = within(tablo).getAllByRole("row").slice(1).filter((tr) => !tr.classList.contains("kod-grup-satiri"));
+    // Canlı duman 4 T-12: görünen hiçbir satırda eylem yoksa Eylem sütunu hiç çizilmez.
+    const eylemSutunu = within(tablo).queryByRole("columnheader", { name: "Eylem" }) !== null;
+    const sutunlar = ["Test", "Durum", "PR", "Kırarak doğrula", "Oluşturma", ...(eylemSutunu ? ["Eylem"] : [])];
     for (const tr of satirlar) {
       const hucreler = [...tr.querySelectorAll("td")];
-      expect(hucreler.map((td) => td.getAttribute("data-etiket"))).toEqual(["Test", "Durum", "PR", "Kırarak doğrula", "Oluşturma", "Eylem"]);
+      expect(hucreler.map((td) => td.getAttribute("data-etiket"))).toEqual(sutunlar);
       expect(hucreler[0]).toHaveClass("yigin-baslik");
+      if (!eylemSutunu) continue;
       const eylemVar = within(hucreler[5]).queryByRole("button") !== null;
       expect(hucreler[5].classList.contains("bos-hucre")).toBe(!eylemVar);
     }
+    if (!eylemSutunu) expect(within(tablo).queryByRole("button", { name: /Yeniden üret/ })).toBeNull();
   });
 });
 

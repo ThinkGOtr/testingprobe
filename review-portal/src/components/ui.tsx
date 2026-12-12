@@ -481,7 +481,10 @@ function useOrtakNeden(sarici: RefObject<HTMLElement>, neden: string | undefined
   const [sahip, setSahip] = useState(id);
   useLayoutEffect(() => {
     const el = sarici.current;
-    const grup = el?.parentElement?.closest(".eylemler, .satir-ogeler") ?? el?.parentElement;
+    // Eylem satırındaki iç içe .satir-ogeler (ör. açılır düğme sarıcısı) ayrı grup sayılmaz: aynı not satırda bir
+    // kez yazılır (canlı duman 4 T-4: "Bu adım PO rolünde…" iki kez basılıyordu).
+    const ust = el?.parentElement;
+    const grup = ust?.closest(".eylemler") ?? ust?.closest(".satir-ogeler") ?? ust;
     if (!el || !grup || !neden) {
       setSahip(id);
       return;

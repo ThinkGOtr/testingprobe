@@ -574,3 +574,31 @@ def test_kisi_adlari_jira_hatasinda_kalanlari_denemez(monkeypatch: pytest.Monkey
     monkeypatch.setattr(ayar_api, "ad_cozucu_fabrikasi", bozuk)
     assert ayar_api.kisi_adlari("q", ["x"]) == {"x": None}
     ayar_api.kisi_onbellegini_temizle()
+
+
+def test_gereksinim_po_onaylayani_jira_adiyla(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Canlı duman 4 T-3: Jira etiketli PO onayında ayrıntı ekranı accountId yerine adı alır."""
+    from tp_core.features.ayarlar import api as ayar_api
+    from tp_core.features.requirements.serialize import po_onaylayan_adi
+
+    monkeypatch.setattr(ayar_api, "ad_cozucu_fabrikasi", lambda pid: {"712020:abc": "Ayşe PO"}.get)
+    ayar_api.kisi_onbellegini_temizle()
+    assert po_onaylayan_adi("p", "712020:abc") == "Ayşe PO"
+    assert po_onaylayan_adi("p", "bilinmeyen") is None
+
+    def bozuk(pid: str) -> Any:
+        raise RuntimeError("Jira kapalı")
+
+    monkeypatch.setattr(ayar_api, "ad_cozucu_fabrikasi", bozuk)
+    ayar_api.kisi_onbellegini_temizle()
+    assert po_onaylayan_adi(None, "712020:xyz") is None
+    ayar_api.kisi_onbellegini_temizle()
+
+
+def test_jira_hesap_kimligi_bicimi() -> None:
+    from tp_core.features.requirements.serialize import JIRA_HESAP_KIMLIGI
+
+    assert JIRA_HESAP_KIMLIGI.match("712020:276f9f7c-a7bd-441a-8cdc-ffbea7b1cf21")
+    assert JIRA_HESAP_KIMLIGI.match("5b10a2844c20165700ede21g") is None  # 'g' onaltılık değil
+    assert JIRA_HESAP_KIMLIGI.match("5b10a2844c20165700ede21f")
+    assert JIRA_HESAP_KIMLIGI.match("po@sim.local") is None

@@ -9,7 +9,7 @@ import { BosDurum, Cip, HataKutusu, Kart, SayfaBasligi, Yukleniyor } from "../co
 import { useGeciktirilmis, useVeri } from "../hooks";
 import { tarih } from "../lib/format";
 import { icTerimleriAyikla, testAdiGoster } from "../lib/etiketler";
-import { ROL_ETIKETLERI, rolEtiketi } from "../lib/yetki";
+import { kisiAdlariniTekillestir, ROL_ETIKETLERI, rolEtiketi } from "../lib/yetki";
 
 /** Kuyruğu tazeleyen olaylar (karar, üretim, PR, triage, yayın). */
 export const ISLERIM_OLAYLARI = [
@@ -144,7 +144,7 @@ export function rolEkiniAt(ad: string): string {
 
 function EkipGrubu({ g }: { g: IsGrubu }) {
   const kisiAdi = useKisiAdi();
-  const kisiler = [...new Set((g.kisiler ?? []).map((k) => rolEkiniAt(kisiAdi(k))).filter(Boolean))];
+  const kisiler = kisiAdlariniTekillestir((g.kisiler ?? []).map((k) => rolEkiniAt(kisiAdi(k))));
   return (
     <li className="islerim-ekip-satiri">
       <div className="islerim-oge-govde">

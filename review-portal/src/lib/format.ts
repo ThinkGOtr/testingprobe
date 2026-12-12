@@ -108,3 +108,27 @@ export function guvenliDisAdres(adres: string | null | undefined): string | null
   const a = adres.trim();
   return /^https?:\/\//i.test(a) ? a : null;
 }
+
+/** Ad çözülemeyen Jira hesabı (kimlik ekranda ham gösterilmez; yalnız ipucunda). */
+export const BILINMEYEN_JIRA_KULLANICISI = "Bilinmeyen Jira kullanıcısı";
+
+/** Jira Cloud accountId biçimi ("712020:uuid" ya da 24 haneli onaltılık eski kimlik). */
+const JIRA_HESAP_KIMLIGI = /^(\d+:[0-9a-f-]{8,}|[0-9a-f]{24})$/i;
+
+/**
+ * PO onaylayanın görünen metni (canlı duman 4 T-3): Jira kanalında core'un çözdüğü görünen ad; ad yoksa ve
+ * değer ham accountId ise "Bilinmeyen Jira kullanıcısı" (kimlik ipucunda). Portal kanalında kullanıcı adı
+ * çağıranın kişi eşlemesiyle (`kisiAdi`) çevrilir.
+ */
+export function poOnaylayanGoster(
+  po: { onaylayan: string | null; onaylayan_ad?: string | null; kanal: "jira" | "portal" },
+  kisiAdi: (ad: string) => string = (ad) => ad,
+): { metin: string; ipucu?: string; bilinmiyor?: boolean } {
+  const kimlik = po.onaylayan?.trim();
+  if (!kimlik) return { metin: "—" };
+  if (po.kanal === "jira") {
+    if (po.onaylayan_ad?.trim()) return { metin: po.onaylayan_ad.trim(), ipucu: `Jira hesabı: ${kimlik}` };
+    if (JIRA_HESAP_KIMLIGI.test(kimlik)) return { metin: BILINMEYEN_JIRA_KULLANICISI, ipucu: `Jira hesabı: ${kimlik}`, bilinmiyor: true };
+  }
+  return { metin: kisiAdi(kimlik) };
+}
