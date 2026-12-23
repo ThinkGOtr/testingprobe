@@ -192,6 +192,23 @@ def test_saklama_suresi_ve_kapsam(engine: Engine, make_user) -> None:
                 ),
                 {"y": f'{{"kullanici_id": "{u.id}", "tetik": "kullanici"}}', "d": durum, "g": gun},
             ).scalar_one()
+        # 015 elle case yardım işleri (talimat + taslak taşır): aynı saklama kuralı.
+        for ad, durum, gun in (
+            ("yardim_eski", "done", 100),
+            ("yardim_eski_dusmus", "failed", 91),
+            ("yardim_yeni", "done", 10),
+            ("yardim_bekleyen", "queued", 100),
+        ):
+            isler[ad] = c.execute(
+                text(
+                    "INSERT INTO job (project_id, tur, yuk, durum, bitis, guncelleme) VALUES "
+                    "('test-a', 'cases.manual_assist', CAST(:y AS jsonb), :d, "
+                    "CASE WHEN :d = 'queued' THEN NULL "
+                    "ELSE now() - make_interval(days => :g) END, "
+                    "now() - make_interval(days => :g)) RETURNING id"
+                ),
+                {"y": '{"talimat": "t"}', "d": durum, "g": gun},
+            ).scalar_one()
         # Güvenlik olayları: süreden eski satır gider, yenisi kalır.
         for gun in (120, 10):
             c.execute(
@@ -225,6 +242,7 @@ def test_saklama_suresi_ve_kapsam(engine: Engine, make_user) -> None:
         "sohbet": 2,
         "mesaj": 3,  # etkin_cok_eski, cift_ust, cift_cocuk
         "cevap_isi": 2,
+        "yardim_isi": 2,
         "oneri_geri_bildirim": 1,
         "guvenlik_olay": 1,
         "hiz": 1,
@@ -244,6 +262,8 @@ def test_saklama_suresi_ve_kapsam(engine: Engine, make_user) -> None:
     assert {ad for ad, j in isler.items() if _var(engine, "job", j)} == {
         "yeni_bitmis",
         "eski_bekleyen",
+        "yardim_yeni",
+        "yardim_bekleyen",
     }
     assert _var(engine, "asistan_sohbet", bekleyen) and _var(engine, "asistan_mesaj", bekleyen_m)
     assert _var(engine, "asistan_sohbet", mesaji_yeni)
@@ -398,3 +418,9 @@ def test_is_kosar_ve_kendini_yeniden_planlar(engine: Engine, make_user) -> None:
     assert durumlar[ilk][2]["sohbet"] == 1 and durumlar[ilk][2]["is_kaydi"] == 1
     sonraki = [r for r in satirlar if r[0] != ilk]
     assert len(sonraki) == 1 and sonraki[0][1] == "queued" and sonraki[0][3] is True
+
+
+def test_yardim_is_turu_sabiti_uretimle_ayni() -> None:
+    from tp_core.features.cases.manuel_yardim import YARDIM_JOB
+
+    assert temizlik.YARDIM_IS_TURU == YARDIM_JOB

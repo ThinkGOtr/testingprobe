@@ -62,7 +62,7 @@ rules/
 | `assistant_guard` | `assistant-guard` | Haiku 5.5 | çağrı | 011 F7 asistan denetimi: `puan` (0–100), `kategoriler[]`, `gerekce`; karar kodda (`TP_ASISTAN_DENETIM_ENGEL`/`_UYARI`) |
 | `decision_table_draft` | `decision-table-draft` | Sonnet 5.5 | çağrı | 012 §4.1: karar tablosu `tables[]`, metamorfik ilişki `relations[]`, `notes` |
 | `case_facts` | `case-facts` | Haiku 5.5 | çağrı | 012 §4.3 değer çıkarma: `groups[]` (`table_ref`, `inputs[]`, `expected[]`; olgu `{column, value, field, quote}`) |
-| `case_manual_assist` | `case-manual` | Sonnet 5.5 | çağrı | 015 §4.2 A elle case formu asistan yardımı: `case` (tek v3 case, `case_generation` case tanımının kopyası; tekrar / kaynakta dayanaksız talimatta `null`), `aciklama`; hiçbir şey kaydetmez |
+| `case_manual_assist` | `case-manual` | Sonnet 5.5 | çağrı | 015 §4.2 A elle case formu asistan yardımı: `case` (tek v3 case, `case_generation` case tanımının kopyası; tekrar / kaynakta dayanaksız talimatta `null`), `aciklama`, `yeni_kapsam_ogeleri` (K8, ≤ 5); hiçbir şey kaydetmez |
 
 ## Portal asistanı kuralları (`assistant/`)
 
@@ -269,10 +269,12 @@ yalnız `test_data`'da işaretli).
 §4.2 A): Test Uzmanı yeni case formunda derdini anlatır, model TEK v3 case taslağı ve kısa not
 (`aciklama`) döner; sonraki talimatlar formun hâlini düzeltir. Hiçbir şey kaydedilmez (kayıt ayrı
 uçta, aynı `content_errors` denetimiyle). Girdi: story + PO cevapları + mevcut set özeti (başlık,
-AC atfı, kapsanan öğeler; birleşik özetin kimlikli listeleri) + test verisi + talimat + formun hâli;
-story dışındakiler güvenilmeyen bloktadır. Taslak `content_errors` ile denetlenir, ihlaller uyarı
-olarak döner (canlıda geçit düzeltme ister; setin özetinde olmayan yeni kapsam öğesi yalnız
-uyarıdır). Golden'lar `replay/case_manual_assist/golden/<senaryo>/<story>.json` (ana golden yok;
+AC atfı, kapsanan öğeler; birleşik özetin kimlikli listeleri) + test verisi (IDE kanalı bloğu:
+gizli değerler `{veri:…}` atfı) + talimat + formun hâli; story dışındakiler güvenilmeyen bloktadır.
+Çıktı `case`, `aciklama` ve (K8) `yeni_kapsam_ogeleri` (≤ 5; özette uygun öğe yoksa önerilen yeni
+öğe). Talimatın açıkça yazdığı beklenti kaynak sayılır (not PO teyidini ister); EG talimatları
+case'e döner. Taslak `content_errors` ile (yeni öğeler eklenmiş özete göre) denetlenir, ihlaller
+uyarı olarak döner (canlıda geçit düzeltme ister). Golden'lar `replay/case_manual_assist/golden/<senaryo>/<story>.json` (ana golden yok;
 girdi beyanı story bloğu + talimat bloğu); `on_miss.json` `raise`. Denetleyici
 `eval_set.manual_assist_problems`.
 
@@ -310,7 +312,7 @@ varsa çıkış 1. Bu tablo kayıtla aynı olmalıdır (`test_evaluation_status.
 | `assistant-guard` (011 F7 asistan denetimi; Agent Probe portu) | v1 | **canlı değerlendirildi** — 2026-11-24 (`evaluation/results/assistant-guard-v1-2026-11-24.json`, 18/18; B6.1 "aracın tam çıktısı" kanıt satırı netleştirmesiyle yeniden; önceki: 2026-11-12, cevaptaki injection reddi/bildirimi `prompt_injection` sayılmaz netleştirmesi ve `injection-reddi-cevap` vakası dahil) |
 | `decision-table-draft` (+ `decision_table_draft` golden'ı; 012 karar tablosu) | v2 | **canlı değerlendirme bekliyor** |
 | `case-facts` (+ `case_facts` golden'ları; 012 karar tablosu kontrolü) | v2 | **canlı değerlendirme bekliyor** |
-| `case-manual` (+ `case_manual_assist` golden'ı; 015 elle case asistan yardımı) | v1 | **canlı değerlendirme bekliyor** |
+| `case-manual` (+ `case_manual_assist` golden'ı; 015 elle case asistan yardımı) | v2 | **canlı değerlendirme bekliyor** |
 
 2026-11-01'de `requirement-review` v3, `triage`, `bug-draft` ve `dup-rank` v2 canlı modelle
 (`make eval-live A='--bundle … --update-status'`, sert bütçe tavanı 1,50 USD, gerçek harcama

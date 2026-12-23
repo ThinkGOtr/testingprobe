@@ -129,6 +129,33 @@ def maskeleyici(*, enabled: bool | None = None, rules_dir: Path | None = None) -
     return PiiMasker(enabled=enabled, allowlist=load_pii_allowlist(find_rules_dir(rules_dir)))
 
 
+ZORUNLU_ETIKET: Final = "[{tur} maskelendi]"
+
+
+def zorunlu_maskele(metin: str, masker: PiiMasker | None = None) -> tuple[str, list[str]]:
+    """TCKN/IBAN'ı (zorunlu türler, oturumla aynı geniş tanıyıcılar) KALICI sabit etiketle
+    maskeler: `[TCKN maskelendi]`. Oturumsuz kullanım içindir (015 elle case yardımının talimatı:
+    çıktı açılmaz, değer iş yüküne de yazılmaz). Allowlist maskeleyicininkidir. Döner: (metin,
+    bulunan türler)."""
+    if not metin:
+        return metin, []
+    izinli = (masker or maskeleyici(enabled=False)).allowlist
+    turler: list[str] = []
+    for rec in _ZORUNLU_TANIYICILAR:
+
+        def repl(m: re.Match[str], rec: Recognizer = rec) -> str:
+            deger = m.group(0)
+            if deger in izinli or deger.lower() in izinli:
+                return deger
+            if rec.validate is not None and not rec.validate(deger):
+                return deger
+            turler.append(rec.kind)
+            return ZORUNLU_ETIKET.format(tur=rec.kind)
+
+        metin = rec.pattern.sub(repl, metin)
+    return metin, turler
+
+
 def mesaj_oturumu(masker: PiiMasker | None = None) -> MaskingSession:
     """Mesaj başına tek maskeleme oturumu (TCKN/IBAN her zaman maskeli; sınıf belgesi)."""
     m = masker or maskeleyici()

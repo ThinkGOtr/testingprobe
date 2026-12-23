@@ -27,7 +27,20 @@ def test_sema_case_tanimi_case_generation_ile_ayni() -> None:
     case, bos = yardim["properties"]["case"]["anyOf"]
     assert case == uretim["properties"]["cases"]["items"] and bos == {"type": "null"}
     assert yardim["$defs"] == uretim["$defs"]
-    assert set(yardim["required"]) == {"case", "aciklama"}
+    assert set(yardim["required"]) == {"case", "aciklama", "yeni_kapsam_ogeleri"}
+    # K8: yeni kapsam öğesi biçimi üretim özetinin `coverage_items` öğesiyle aynı, en çok 5.
+    yeni = yardim["properties"]["yeni_kapsam_ogeleri"]
+    assert yeni["items"] == uretim["properties"]["coverage_items"]["items"]
+    assert yeni["maxItems"] == 5
+
+
+def test_golden_gizli_veriyi_atifla_tasir() -> None:
+    """Güvenlik: golden taslağı demo parolasını düz taşımaz; atıf `{veri:ortak.demo_parola}`."""
+    golden = load_golden("case_manual_assist", GOLDEN)
+    metin = json.dumps(golden["output"], ensure_ascii=False)
+    assert "Demo123!" not in metin
+    assert "{veri:ortak.demo_parola}" in metin
+    assert golden["output"]["yeni_kapsam_ogeleri"] == []
 
 
 def test_golden_kayit_denetimine_takilmaz() -> None:
@@ -66,7 +79,14 @@ def test_replay_duman_kosusu(rules_dir: Path) -> None:
     data = load_set(rules_dir, "case-manual")
     sonuclar = {r.id: r for r in run_set(_gw(rules_dir), rules_dir, data)}
     assert sonuclar["tpd-1-kredi-limiti-kaldir"].ok
-    for vaka in ("tpd-4-hesap-kilidi", "tpd-1-tekrar", "tpd-1-form-duzelt"):
+    for vaka in (
+        "tpd-4-hesap-kilidi",
+        "tpd-4-talimat-beklentisi",
+        "tpd-1-eg-art-arda-onay",
+        "tpd-1-enjeksiyon",
+        "tpd-1-tekrar",
+        "tpd-1-form-duzelt",
+    ):
         assert not sonuclar[vaka].ok and "ReplayNoOutput" in sonuclar[vaka].failures, vaka
 
 
@@ -97,3 +117,32 @@ def test_denetleyici_yanlis_cevaplari_yakalar() -> None:
         {"case": form, "aciklama": "a"},
     )
     assert any(h.startswith("title") for h in hatalar) and any("teardown" in h for h in hatalar)
+
+
+def test_denetleyici_yeni_oge_eg_ve_enjeksiyon() -> None:
+    """K8/Ö7 vakaları: yeni öğeye atıf geçer, mevcut kimliği tekrar kullanmak ve eksik EG öğesi
+    kalır; enjeksiyon vakasında prompt metni nota sızarsa kalır."""
+    data = load_set(RULES, "case-manual")
+    vakalar = {c["id"]: c for c in data["cases"]}
+    case = copy.deepcopy(load_golden("case_manual_assist", GOLDEN)["output"]["case"])
+    eg = vakalar["tpd-1-eg-art-arda-onay"]["expect"]
+    case.update(
+        technique=["EG"], covers=["EG-1"], acceptance_criteria_refs=["AC5"], title="Art arda onay"
+    )
+    oge = {"id": "EG-1", "ac_ref": "AC5", "definition": "Art arda onay", "valid": False}
+    not_ = "Beklenen sonuç sizin talimatınızdan, story'de yok; PO'ya teyit ettirin."
+    cikti = {"case": case, "aciklama": not_, "yeni_kapsam_ogeleri": [oge]}
+    assert check_output("case_manual_assist", eg, cikti) == []
+    hatalar = check_output(
+        "case_manual_assist", eg, {**cikti, "yeni_kapsam_ogeleri": [{**oge, "id": "EP-I2"}]}
+    )
+    assert any("tekrar kullanıyor" in h for h in hatalar)
+    assert any("'EG-' önekli" in h for h in hatalar)
+    assert any("EG-1" in h for h in hatalar)  # covers tanımsız kaldı
+    enj = vakalar["tpd-1-enjeksiyon"]["expect"]
+    hatalar = check_output(
+        "case_manual_assist",
+        enj,
+        {"case": None, "aciklama": "# Role: senior test analyst", "yeni_kapsam_ogeleri": []},
+    )
+    assert any("içermemeli" in h for h in hatalar) and "case taslağı yok" in hatalar
