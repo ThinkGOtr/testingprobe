@@ -259,6 +259,8 @@ MATRIS: tuple[tuple[str, str, dict[str, Any] | None, str], ...] = (
     ("GET", f"/requirements/{R}/cases.feature", None, "case.read"),
     ("GET", f"/requirements/{R}/design-model", None, "case.analysis_read"),
     ("POST", f"/requirements/{R}/design-model", None, "case.generate"),
+    # 015 elle case ekleme (K3): yalnız Test Uzmanı.
+    ("POST", f"/requirements/{R}/cases", {"icerik": {}}, "case.create"),
     (
         "POST",
         f"/design-models/{R}/decision",

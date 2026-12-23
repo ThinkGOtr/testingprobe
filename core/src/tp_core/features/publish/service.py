@@ -316,18 +316,24 @@ MOD_ETIKETI = {
     "replay_miss": "REPLAY-MISS (birebir kayıt yok; adlandırılmış golden kayıt kullanıldı)",
     "live": "CANLI (model geçidi)",
     "ide": "IDE (Claude Code; ürünün model geçidinden geçmedi)",
+    # 015: asistan yardımıyla doldurulmuş olsa da içerik Test Uzmanının kaydettiği içeriktir.
+    "manuel": "Elle yazıldı (Test Uzmanı)",
 }
+# Kanalın kendisi üretim modu olan (model geçidinden geçmeyen) case kaynakları.
+KANAL_MODLARI = frozenset({"ide", "manuel"})
 
 
 def mode_of(tc: TestCase) -> str:
-    """Case'in üretim modu: `replay | replay_miss | live`, IDE taslağında `ide`."""
-    if tc.kanal == "ide" or not tc.uretim_modu:
-        return "ide" if tc.kanal == "ide" else "bilinmiyor"
-    return tc.uretim_modu
+    """Case'in üretim modu: `replay | replay_miss | live`, IDE taslağında `ide`, Test Uzmanının
+    elle yazdığı case'te `manuel` (015)."""
+    if tc.kanal in KANAL_MODLARI:
+        return tc.kanal
+    return tc.uretim_modu or "bilinmiyor"
 
 
 def mode_label(mod: str) -> str:
-    """Jira etiketi (boşluksuz): `tp-mod-replay`, `tp-mod-replay-miss`, `tp-mod-ide`."""
+    """Jira etiketi (boşluksuz): `tp-mod-replay`, `tp-mod-replay-miss`, `tp-mod-ide`,
+    `tp-mod-manuel`."""
     return "tp-mod-" + mod.replace("_", "-")
 
 

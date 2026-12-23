@@ -52,6 +52,7 @@
   "bug_draft.prepare_requested",
   "bug_draft.prepared",
   "bug_draft.transition",
+  "case.manual_created",
   "case.po_yaniti_kaynak",
   "case.reopen",
   "cases.audit_failed",
