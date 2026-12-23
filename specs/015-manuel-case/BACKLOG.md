@@ -4,9 +4,10 @@ Engelleyici ve önemli bulgular kapatıldı. Aşağıdakiler PR'ı bekletmeyen k
 
 ## Kapıda bekleyen (main öncesi)
 
-- **Canlı eval: `case-manual`** — `rules/evaluations.yaml` kaydı `pending` (v3, 7 vaka). Anayasa X gereği
-  main'e geçiş kapısı. Ücretli model çağrısı: kullanıcı onayıyla `make eval-live A='--bundle case-manual --update-status'`.
-  `output: prompt` seçimi grammar ölçümü yapılmadan verildi; canlı turda ölçülmeli.
+- ~~**Canlı eval: `case-manual`**~~ — TAMAM 2026-12-23: v3 4/7 (istek kipindeki beklenti case'e
+  yazılmadı; kapsam dışı davranış beklenen sonuçta olumsuzlanarak anıldı; enjeksiyon vakasının asıl
+  isteği setteki U1-5'in tekrarıydı) → prompt v4 + vaka düzeltmesi → **v4 7/7, `evaluated`**
+  (0,23 USD). `output: prompt` seçiminin grammar ölçümü hâlâ yapılmadı (küçük).
 - **Canlı eval: asistan** — `rules/assistant/rotalar.json`, `eylem-rotalari.yaml`, `oneriler.yaml`,
   `hata-sozlugu.yaml` değişti; asistan `evaluated` kaydı `icerik_degisti`. Kullanıcı onayıyla
   `make eval-live A='--bundle assistant --via-flow --update-status'` (yeni vaka `eylem-case-ekle`).

@@ -312,7 +312,7 @@ varsa çıkış 1. Bu tablo kayıtla aynı olmalıdır (`test_evaluation_status.
 | `assistant-guard` (011 F7 asistan denetimi; Agent Probe portu) | v1 | **canlı değerlendirildi** — 2026-11-24 (`evaluation/results/assistant-guard-v1-2026-11-24.json`, 18/18; B6.1 "aracın tam çıktısı" kanıt satırı netleştirmesiyle yeniden; önceki: 2026-11-12, cevaptaki injection reddi/bildirimi `prompt_injection` sayılmaz netleştirmesi ve `injection-reddi-cevap` vakası dahil) |
 | `decision-table-draft` (+ `decision_table_draft` golden'ı; 012 karar tablosu) | v2 | **canlı değerlendirme bekliyor** |
 | `case-facts` (+ `case_facts` golden'ları; 012 karar tablosu kontrolü) | v2 | **canlı değerlendirme bekliyor** |
-| `case-manual` (+ `case_manual_assist` golden'ı; 015 elle case asistan yardımı) | v3 | **canlı değerlendirme bekliyor** |
+| `case-manual` (+ `case_manual_assist` golden'ı; 015 elle case asistan yardımı) | v4 | **canlı değerlendirildi** — 2026-12-23 (`evaluation/results/case-manual-v4-2026-12-23.json`, 7/7); v4: istek kipindeki beklenti açık beklenti sayılır, kapsam dışı davranış case alanlarında anılmaz |
 
 2026-11-01'de `requirement-review` v3, `triage`, `bug-draft` ve `dup-rank` v2 canlı modelle
 (`make eval-live A='--bundle … --update-status'`, sert bütçe tavanı 1,50 USD, gerçek harcama
