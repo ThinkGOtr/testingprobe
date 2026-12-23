@@ -191,13 +191,23 @@ function icerikHatalari(i: TestCaseIcerik, g: GereksinimDetay, ozet: CaseUretimO
   return h;
 }
 
+/** core `manuel.YENI_KAPSAM_ALANI` özetsiz üretim reddi (kayıt ucu metni). */
+export const OZETSIZ_YENI_OGE_HATASI = "yeni_kapsam_ogeleri: güncel üretimin kayıtlı özeti yok (özetsiz IDE üretimi); öğe eklenemez, case kapsam öğesi denetimi olmadan kaydedilebilir";
+/** core `manuel_yardim` özetsiz üretim uyarısı / 422 satırı. */
+export const OZETSIZ_YARDIM_HATASI = "yeni_kapsam_ogeleri: güncel üretimin kayıtlı özeti yok; yeni kapsam öğesi eklenemez";
+
+/** core `manuel.mevcut_kapsam_kimlikleri`: kayıt özeti + güncel setin birleşik özetinin öğeleri (mock: gereksinimin tüm üretim özetleri). */
+function cakisanKimlikler(v: MockVeri, rid: string, ozet: CaseUretimOzeti | null): Set<string> {
+  return new Set([...(ozet?.coverage_items ?? []), ...(v.caseUretimleri?.[rid] ?? []).flatMap((u) => u.coverage_items)].map((o) => o.id));
+}
+
 /** §4.4 `yeni_kapsam_ogeleri`: biçim, en çok 5, kimlik çakışması (422 `yeni_kapsam_ogeleri[i].alan`). */
-function yeniOgeHatalari(ham: unknown, ozet: CaseUretimOzeti | null): { ogeler: KapsamOgesi[]; hatalar: string[] } {
+function yeniOgeHatalari(ham: unknown, cakisan: ReadonlySet<string>): { ogeler: KapsamOgesi[]; hatalar: string[] } {
   if (ham === undefined || ham === null) return { ogeler: [], hatalar: [] };
   if (!Array.isArray(ham)) return { ogeler: [], hatalar: ["yeni_kapsam_ogeleri: liste olmalı"] };
   const hatalar: string[] = [];
   if (ham.length > YENI_OGE_EN_COK) hatalar.push(`yeni_kapsam_ogeleri: en çok ${YENI_OGE_EN_COK} öğe`);
-  const mevcut = new Set((ozet?.coverage_items ?? []).map((o) => o.id));
+  const mevcut = cakisan;
   const gorulen = new Set<string>();
   const ogeler: KapsamOgesi[] = [];
   ham.forEach((x: unknown, n) => {
@@ -266,12 +276,14 @@ function elleCaseOlustur(b: ManuelCaseBaglami, rid: string, govde: unknown): Rec
   // core ile aynı: elle case `AI-generated` taşımaz; gelirse sessizce çıkarılır.
   const tam: TestCaseIcerik = { ...icerik, tags: Array.isArray(icerik.tags) ? icerik.tags.filter((t) => !aiEtiketiMi(t)) : [], preconditions: icerik.preconditions ?? [] };
   const ozet = kayitOzetiHesapla(v, rid);
-  const yeni = yeniOgeHatalari(ham.yeni_kapsam_ogeleri, ozet);
+  // core ile aynı: özetsiz üretime (ör. özetsiz IDE taslağı) yeni kapsam öğesi eklenemez; özet kurulmaz.
+  if (ozet === null && Array.isArray(ham.yeni_kapsam_ogeleri) && ham.yeni_kapsam_ogeleri.length) {
+    throw new ApiError(422, "Güncel üretimin kayıtlı özeti yok; yeni kapsam öğesi eklenemez", { hatalar: [OZETSIZ_YENI_OGE_HATASI], kod: "case_gecersiz" });
+  }
+  const yeni = yeniOgeHatalari(ham.yeni_kapsam_ogeleri, cakisanKimlikler(v, rid, ozet));
   if (yeni.hatalar.length) throw new ApiError(422, MANUEL_422, { hatalar: yeni.hatalar, kod: "case_gecersiz" });
   // Yeni öğeler kayıtla aynı işlemde özete eklenir: case onlara atıf yapabilir.
-  const denetimOzeti: CaseUretimOzeti | null = yeni.ogeler.length
-    ? { ...(ozet ?? bosOzet(guncelUretimNo(v, rid))), coverage_items: [...(ozet?.coverage_items ?? []), ...yeni.ogeler] }
-    : ozet;
+  const denetimOzeti: CaseUretimOzeti | null = ozet && yeni.ogeler.length ? { ...ozet, coverage_items: [...ozet.coverage_items, ...yeni.ogeler] } : ozet;
   const hatalar = icerikHatalari(tam, g, denetimOzeti);
   if (JSON.stringify(tam).includes("•••")) hatalar.push(MASKELI_METNI);
   if (hatalar.length) throw new ApiError(422, MANUEL_422, { hatalar, kod: "case_gecersiz" });
@@ -309,10 +321,9 @@ function elleCaseOlustur(b: ManuelCaseBaglami, rid: string, govde: unknown): Rec
   };
   v.caseler.push(tc);
   if (yeni.ogeler.length) {
-    const liste = ((v.caseUretimleri ??= {})[rid] ??= []);
-    let u = liste.find((x) => x.uretim_no === uretimNo);
-    if (!u) liste.push((u = bosOzet(uretimNo)));
-    u.coverage_items.push(...yeni.ogeler.map((o) => ({ ...o, kaynak: "manuel" })));
+    // Özet var (yukarıda denetlendi): güncel üretimin kendi özetine eklenir.
+    const u = v.caseUretimleri?.[rid]?.find((x) => x.uretim_no === uretimNo);
+    u?.coverage_items.push(...yeni.ogeler.map((o) => ({ ...o, kaynak: "manuel" })));
   }
   const ret = dolu(ham.yardim_call_id) && !yardim ? ` (yardım bağı reddedildi: ${ham.yardim_call_id})` : "";
   b.denetimEkle(
@@ -325,23 +336,6 @@ function elleCaseOlustur(b: ManuelCaseBaglami, rid: string, govde: unknown): Rec
   b.gereksinimOlayi(g);
   b.kaydet();
   return b.caseCikti(tc, k);
-}
-
-function bosOzet(uretimNo: number): CaseUretimOzeti {
-  return {
-    uretim_no: uretimNo,
-    kanal: "manuel",
-    tur: "uretim",
-    open_questions: [],
-    assumptions: [],
-    coverage_items: [],
-    negative_coverage: [],
-    not_covered: [],
-    observations: [],
-    automation_open_points: [],
-    config_matrix: { parameters: [], constraints: [] },
-    testability_gaps: [],
-  };
 }
 
 // ------------------------------------------------------------------ asistan yardımı
@@ -379,6 +373,7 @@ function taslakKur(
   mevcut: TestCaseIcerik | null,
   g: GereksinimDetay,
   ozet: CaseUretimOzeti | null,
+  formOgeleri: readonly KapsamOgesi[] = [],
 ): { taslak: TestCaseIcerik; aciklama: string; yeniOgeler: KapsamOgesi[] } {
   const t = talimat.toLocaleLowerCase("tr-TR");
   const sinir = /sınır|limit|en az|en çok|üst|alt/.test(t);
@@ -409,18 +404,22 @@ function taslakKur(
   }
   const acler = enYakinAc(talimat, g);
   const kok = teknik === "EP" ? (negatif ? "EP-I" : "EP-V") : TEKNIK_ONEKI[teknik];
-  const ozetOgesi = ozet?.coverage_items.find((o) => o.id.startsWith(kok))?.id;
-  const yeniOgeler: KapsamOgesi[] = ozetOgesi
-    ? []
-    : [
-        {
-          id: sonrakiKapsamKimligi(teknik, !negatif, (ozet?.coverage_items ?? []).map((o) => o.id)),
-          ac_ref: acler[0] ?? null,
-          definition: `${baslikTuret(talimat)} (${negatif ? "geçersiz durum" : sinir ? "sınır değer" : "geçerli durum"})`.slice(0, 300),
-          valid: !negatif,
-        },
-      ];
-  const kapsam = ozetOgesi ?? yeniOgeler[0].id;
+  // Formdaki yeni öğeler mevcut öğe sayılır (core: form bloğu); yeniden önerilmez.
+  const bilinen = [...(ozet?.coverage_items ?? []), ...formOgeleri];
+  const ozetOgesi = bilinen.find((o) => o.id.startsWith(kok))?.id;
+  // Ö1: kayıt özeti yoksa yeni öğe önerilmez (kayıt reddeder); kapsam kimliği yine önerilir.
+  const yeniOgeler: KapsamOgesi[] =
+    ozetOgesi || !ozet
+      ? []
+      : [
+          {
+            id: sonrakiKapsamKimligi(teknik, !negatif, bilinen.map((o) => o.id)),
+            ac_ref: acler[0] ?? null,
+            definition: `${baslikTuret(talimat)} (${negatif ? "geçersiz durum" : sinir ? "sınır değer" : "geçerli durum"})`.slice(0, 300),
+            valid: !negatif,
+          },
+        ];
+  const kapsam = ozetOgesi ?? yeniOgeler[0]?.id ?? sonrakiKapsamKimligi(teknik, !negatif, []);
   const taslak: TestCaseIcerik = {
     title: baslikTuret(talimat),
     type: negatif ? "negative" : sinir ? "boundary" : "positive",
@@ -463,22 +462,34 @@ const zorunluMaskele = (m: string) => m.replace(/\bTR\d{2}(?:\s?\d{4}){5}\s?\d{2
 
 function yardimBaslat(b: ManuelCaseBaglami, rid: string, govde: unknown): { job_id: string; durum: "started" } {
   const k = b.izinGerekli("case.create");
-  const ham = (govde && typeof govde === "object" ? govde : {}) as { talimat?: unknown; mevcut_icerik?: unknown };
+  const ham = (govde && typeof govde === "object" ? govde : {}) as { talimat?: unknown; mevcut_icerik?: unknown; yeni_kapsam_ogeleri?: unknown };
   if (!dolu(ham.talimat)) throw new ApiError(422, "Talimat boş olamaz", { hatalar: ["talimat: boş"], kod: "yardim_gecersiz" });
   if (ham.talimat.trim().length > TALIMAT_EN_COK) throw new ApiError(422, "Talimat çok uzun", { hatalar: [`talimat: en çok ${TALIMAT_EN_COK} karakter`], kod: "yardim_gecersiz" });
   const mevcut = ham.mevcut_icerik && typeof ham.mevcut_icerik === "object" ? (JSON.parse(JSON.stringify(ham.mevcut_icerik)) as TestCaseIcerik) : null;
   const formMetni = mevcut ? JSON.stringify(mevcut) : "";
+  const formOgeHam = Array.isArray(ham.yeni_kapsam_ogeleri) && ham.yeni_kapsam_ogeleri.length ? ham.yeni_kapsam_ogeleri : ham.yeni_kapsam_ogeleri === undefined || ham.yeni_kapsam_ogeleri === null ? null : ham.yeni_kapsam_ogeleri;
+  // Öğe tanımları da modele gider: sır / kart taraması form içeriğiyle birlikte (core).
+  const tarama = formMetni + (formOgeHam !== null ? JSON.stringify(formOgeHam) : "");
   if (formMetni.length > FORM_EN_COK) throw new ApiError(422, "Form içeriği çok büyük", { hatalar: [`mevcut_icerik: en çok ${FORM_EN_COK} karakter`], kod: "yardim_gecersiz" });
   const talimat = zorunluMaskele(ham.talimat.trim());
   // core sıra: sır taraması → hız sınırı → gereksinim ön koşulları.
-  if (SIR_DESENI.test(ham.talimat) || SIR_DESENI.test(formMetni)) throw new ApiError(422, YARDIM_SIR_METNI, { kod: "sir_icerik" });
-  if (KART_DESENI.test(ham.talimat) || KART_DESENI.test(formMetni)) throw new ApiError(422, YARDIM_KISISEL_METNI, { kod: "kisisel_veri" });
+  if (SIR_DESENI.test(ham.talimat) || SIR_DESENI.test(tarama)) throw new ApiError(422, YARDIM_SIR_METNI, { kod: "sir_icerik" });
+  if (KART_DESENI.test(ham.talimat) || KART_DESENI.test(tarama)) throw new ApiError(422, YARDIM_KISISEL_METNI, { kod: "kisisel_veri" });
   const simdi = Date.now();
   const zamanlar = (yardimZamanlari.get(k.kullanici_adi) ?? []).filter((z) => simdi - z < 3_600_000);
   if (zamanlar.length >= manuelCaseAyar.hizSiniri) throw new ApiError(429, YARDIM_HIZ_METNI, { kod: "hiz_siniri" });
   yardimZamanlari.set(k.kullanici_adi, [...zamanlar, simdi]);
   const g = b.gereksinim(rid);
   onKosullar(b, g);
+  // Ö2: formdaki yeni kapsam öğeleri kayıt ucuyla aynı denetimden geçer (core `_form_ogeleri_denetle`).
+  let formOgeleri: KapsamOgesi[] = [];
+  if (formOgeHam !== null) {
+    const ozet = kayitOzetiHesapla(b.veri(), rid);
+    if (ozet === null) throw new ApiError(422, "Güncel üretimin kayıtlı özeti yok; yeni kapsam öğesi eklenemez", { hatalar: [OZETSIZ_YARDIM_HATASI], kod: "yardim_gecersiz" });
+    const f = yeniOgeHatalari(formOgeHam, cakisanKimlikler(b.veri(), rid, ozet));
+    if (f.hatalar.length) throw new ApiError(422, "Yeni kapsam öğeleri geçersiz", { hatalar: f.hatalar, kod: "yardim_gecersiz" });
+    formOgeleri = f.ogeler;
+  }
   const jobId = b.yeniId("assist");
   const is_: YardimIsi = {
     sahip: k.kullanici_adi,
@@ -504,15 +515,18 @@ function yardimBaslat(b: ManuelCaseBaglami, rid: string, govde: unknown): { job_
         return;
       }
       const ozet = kayitOzetiHesapla(b.veri(), rid);
-      const kurulan = taslakKur(talimat, mevcut, g, ozet);
-      const { aciklama, yeniOgeler } = kurulan;
+      const kurulan = taslakKur(talimat, mevcut, g, ozet, formOgeleri);
+      // Formda zaten tanımlı kimlik yeniden önerilmez (core `_form_disi`).
+      const formIdleri = new Set(formOgeleri.map((o) => o.id));
+      const yeniOgeler = kurulan.yeniOgeler.filter((o) => !formIdleri.has(o.id));
+      const { aciklama } = kurulan;
       // "gizli" geçen talimatta taslak gizli test verisi taşır: atfa dönemeyen değer `•••` (core `testveri.gizle`) + uyarı.
       const gizli = /gizli/i.test(talimat) && !mevcut;
       const taslak = gizli
         ? { ...kurulan.taslak, test_data: [...(kurulan.taslak.test_data ?? []), { name: "gizli_anahtar", value: "•••", class: null, synthetic: true, is_attack_payload: false }] }
         : kurulan.taslak;
-      // Uyarılar core biçiminde (alan önekli); önerilen yeni öğeler tanımlı sayılır.
-      const denetim = ozet ? { ...ozet, coverage_items: [...ozet.coverage_items, ...yeniOgeler] } : null;
+      // Uyarılar core biçiminde (alan önekli); formdaki ve önerilen yeni öğeler tanımlı sayılır.
+      const denetim = ozet ? { ...ozet, coverage_items: [...ozet.coverage_items, ...formOgeleri, ...yeniOgeler] } : null;
       Object.assign(is_, {
         durum: "done",
         // core: model şemasının istediği `AI-generated` forma dönmeden ayıklanır.

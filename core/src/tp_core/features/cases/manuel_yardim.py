@@ -23,9 +23,11 @@ Akış:
    iş akışına bağlanır.
 2. `run_assist` (iş): girdi = story + PO cevapları (+ açık soru yanıtları) + mevcut güncel set
    özeti (case başlıkları, AC atıfları, kapsadığı öğeler; birleşik özetin kimlikli listeleri) +
-   test verisi + talimat + formun hâli; story dışındaki her şey güvenilmeyen bloktadır. Test
-   verisi bloğu IDE kanalınınkiyle aynıdır (`testdata.ide_block`): gizli değerler (parola dahil)
-   modele **atıf** olarak gider. Model çıktısı `{case, aciklama, yeni_kapsam_ogeleri}`
+   test verisi + talimat + formun hâli (+ formda tanımlı yeni kapsam öğeleri: başlatmada kayıt
+   ucunun denetiminden geçer, denetim özetine eklenir, cevapta yeniden önerilirse atılır); story
+   dışındaki her şey güvenilmeyen bloktadır. Kayıt özeti yoksa yeni öğe döndürülmez (kayıt 422).
+   Test verisi bloğu IDE kanalınınkiyle aynıdır (`testdata.ide_block`): gizli değerler (parola
+   dahil) modele **atıf** olarak gider. Model çıktısı `{case, aciklama, yeni_kapsam_ogeleri}`
    (`case_manual_assist.schema.json`; `case` tek v3 case ya da null; K8 yeni kapsam öğeleri ≤ 5).
    Model taslağının `tags`'indeki `AI-generated` (model şeması onu ister) forma dönmeden
    ayıklanır: elle case bu etiketi taşımaz (kayıt ucu da çıkarır). **Gizli veri:** taslak
@@ -170,8 +172,14 @@ def assist_messages(
     test_verisi: str | None = None,
     test_seviyesi: str = service.VARSAYILAN_TEST_SEVIYESI,
     acik_soru_yanitlari: str = "",
+    form_yeni_ogeler: Sequence[Mapping[str, Any]] = (),
+    kayit_ozeti_var: bool = True,
 ) -> list[ModelMessage]:
     """Yardım girdisi. `mevcut_caseler`: `case_satiri` biçiminde güncel case'ler.
+
+    `form_yeni_ogeler`: formda tanımlanmış (henüz kaydedilmemiş) yeni kapsam öğeleri (K8; form
+    bloğuyla aynı güvenilmeyen kaynak). `kayit_ozeti_var` False: güncel üretimin kayıtlı özeti yok
+    (kayıt yeni öğeyi reddeder); modele yeni öğe tanımlamaması söylenir.
 
     Kaynak adları derinleştirmeyle aynı kökten: `<kaynak>:mevcut-set`, `<kaynak>:talimat`,
     `<kaynak>:form` (golden girdi beyanı story bloğu ve talimat bloğuna bakar)."""
@@ -211,7 +219,15 @@ def assist_messages(
     if po:
         parcalar += ["PO cevapları:", wrap_untrusted(po, source=f"{kaynak}:po", kind=kind)]
     parcalar += acik_sorular.generation_parts(acik_soru_yanitlari, kaynak, kind)
-    ozet_ = {alan: list(birlesik.get(alan) or []) for alan in MESAJ_OZET_ALANLARI}
+    # 015 K8: elle eklenen öğenin `kaynak` işareti model şemasında yok; modele gitmez
+    # (derinleştirmeyle aynı).
+    ozet_ = {
+        alan: [
+            {k: v for k, v in x.items() if k != "kaynak"} if isinstance(x, Mapping) else x
+            for x in birlesik.get(alan) or []
+        ]
+        for alan in MESAJ_OZET_ALANLARI
+    }
     mevcut = {"cases": list(mevcut_caseler), "summary": ozet_}
     parcalar += [
         "Mevcut case seti (güncel case'ler ve birleşik özet; tekrar etme, kapsam öğesi / açık soru "
@@ -243,6 +259,27 @@ def assist_messages(
                 kind="data",
             ),
         ]
+    if form_yeni_ogeler:
+        parcalar += [
+            "Bu formda tanımlanan yeni kapsam öğeleri (henüz kaydedilmedi; case'le birlikte "
+            "özete eklenecek): bunları mevcut öğe say, `covers`'ta kullanabilirsin; yeniden "
+            "tanımlama, `yeni_kapsam_ogeleri`'ne ekleme, yeni öğeyi bunlardan sonra numarala.",
+            wrap_untrusted(
+                json.dumps(
+                    [{k: v for k, v in o.items() if k != "kaynak"} for o in form_yeni_ogeler],
+                    ensure_ascii=False,
+                    indent=1,
+                    sort_keys=True,
+                ),
+                source=f"{kaynak}:form",
+                kind="data",
+            ),
+        ]
+    if not kayit_ozeti_var:
+        parcalar.append(
+            "Güncel üretimin kayıtlı kapsam özeti yok: yeni kapsam öğesi tanımlama "
+            "(`yeni_kapsam_ogeleri` boş liste); kayıt yeni öğeyi kabul etmez."
+        )
     return [ModelMessage(role="user", content="\n\n".join(parcalar))]
 
 
@@ -264,6 +301,16 @@ def _ogeler(yeni_ogeler: Any) -> list[dict[str, Any]]:
     if not isinstance(yeni_ogeler, Sequence) or isinstance(yeni_ogeler, str):
         return []
     return [dict(o) for o in yeni_ogeler if isinstance(o, Mapping)][:MAX_YENI_OGE]
+
+
+def _form_disi(
+    ogeler: Sequence[Mapping[str, Any]], form_kimlikleri: Iterable[str]
+) -> list[dict[str, Any]]:
+    """Model cevabındaki yeni öğelerden formda zaten tanımlı kimlikler atılır (çiftlenmez). Aynı
+    kimlikte formdaki tanım kalır: öğeyi kullanıcı tanımladı (ya da önceki turda gözden geçirip
+    tuttu); model onu girdi olarak gördü, yeniden önermesi tanımı değiştirme yetkisi değildir."""
+    form = set(form_kimlikleri)
+    return [dict(o) for o in ogeler if str(o.get("id")) not in form]
 
 
 def _ozet_yeni_ogelerle(
@@ -358,10 +405,19 @@ def tekrar_ref(
 
 
 def _kural_denetimi(
-    kabul_kriterleri: Sequence[Any], denetim_ozeti: Mapping[str, Any] | None
+    kabul_kriterleri: Sequence[Any],
+    denetim_ozeti: Mapping[str, Any] | None,
+    mevcut_kimlikler: Iterable[str] | None = None,
+    form_kimlikleri: Iterable[str] = (),
 ) -> Callable[[Any], list[str]]:
     """Canlı çağrının `output_check`'i: taslağın ve yeni kapsam öğelerinin kural ihlalleri. Yeni
-    öğe artık cevapta tanımlanabildiği için (K8) tanımsız `covers` da düzeltme ister."""
+    öğe artık cevapta tanımlanabildiği için (K8) tanımsız `covers` da düzeltme ister.
+
+    `denetim_ozeti` formdaki yeni öğeler eklenmiş özet; `mevcut_kimlikler` `run_assist`'in
+    kümesi (kayıt ucunun `manuel.mevcut_kapsam_kimlikleri` + form öğeleri). Formdaki öğeyi
+    yeniden öneren cevap düzeltme istemez: öğe çiftlenmeden atılır (`_form_disi`)."""
+    kimlikler = None if mevcut_kimlikler is None else set(mevcut_kimlikler)
+    form = set(form_kimlikleri)
 
     def check(o: Any) -> list[str]:
         if not isinstance(o, Mapping) or not isinstance(o.get("case"), Mapping):
@@ -372,7 +428,8 @@ def _kural_denetimi(
                 o["case"],
                 kabul_kriterleri,
                 denetim_ozeti,
-                yeni_ogeler=_ogeler(o.get("yeni_kapsam_ogeleri")),
+                yeni_ogeler=_form_disi(_ogeler(o.get("yeni_kapsam_ogeleri")), form),
+                mevcut_kimlikler=kimlikler,
             )
         ]
 
@@ -471,7 +528,11 @@ def start_assist(
     *,
     talimat: str,
     mevcut_icerik: Mapping[str, Any] | None = None,
+    yeni_kapsam_ogeleri: Any = None,
 ) -> dict[str, Any]:
+    """`yeni_kapsam_ogeleri`: formda tanımlanmış (kaydedilmemiş) yeni kapsam öğeleri (K8, ikinci
+    tur). Kayıt ucuyla aynı biçim ve denetim (`manuel.kapsam_ogesi_hatalari`, kayıt özeti yoksa
+    öğe eklenemez); hata 422 `yardim_gecersiz` + `hatalar`."""
     talimat = (talimat or "").strip()
     if not talimat:
         raise _gecersiz("Talimat boş olamaz", "talimat: boş")
@@ -481,13 +542,21 @@ def start_assist(
     form_json = json.dumps(form, ensure_ascii=False) if form else ""
     if len(form_json) > MAX_FORM_JSON:
         raise _gecersiz("Form içeriği çok büyük", f"mevcut_icerik: en çok {MAX_FORM_JSON} karakter")
-    sir_kontrol(talimat, form_json)
-    kisisel_veri_kontrol(session, user, talimat, form_json)
+    ogeler = yeni_kapsam_ogeleri if yeni_kapsam_ogeleri not in (None, []) else None
+    # Öğe tanımları da modele gider: sır ve kart taraması form içeriğiyle birlikte.
+    tarama = form_json + (json.dumps(ogeler, ensure_ascii=False) if ogeler is not None else "")
+    sir_kontrol(talimat, tarama)
+    kisisel_veri_kontrol(session, user, talimat, tarama)
     hiz_kontrol(session, user)
     # Kayıt ucuyla aynı ön koşullar ve 409 kodları (§4.4): ajan_urunu, uretim_suruyor
     # (üretim / derinleştirme), cakisma (durum / PO onayı), kapi_kapali (Jira PO etiketi).
     req = manuel.on_kosullar(session, requirement_id)
+    if ogeler is not None:
+        ogeler = _form_ogeleri_denetle(session, req, ogeler)
     talimat, form = _yuk_temizle(session, talimat, form)
+    if ogeler is not None:
+        eslem, gizliler = testveri.gizli_eslemi(session), testveri.gizli_degerler(session)
+        ogeler = atif.gizle_obje(ogeler, eslem, gizliler)
     wf_id, job_id = start_workflow(
         session.connection(),
         WORKFLOW_TUR,
@@ -496,6 +565,7 @@ def start_assist(
             "requirement_id": str(req.id),
             "talimat": talimat,
             "mevcut_icerik": form,
+            "yeni_kapsam_ogeleri": ogeler or [],
             "baslatan": user.as_dict(),
         },
         job_tur=YARDIM_JOB,
@@ -514,9 +584,34 @@ def start_assist(
             "workflow_id": wf_id,
             "talimat_uzunlugu": len(talimat),
             "form_var": form is not None,
+            "form_yeni_ogeler": [str(o.get("id")) for o in ogeler or []],
         },
     )
     return {"job_id": job_id, "workflow_id": wf_id}
+
+
+def _form_ogeleri_denetle(session: Session, req: Requirement, ogeler: Any) -> list[dict[str, Any]]:
+    """Formdaki yeni kapsam öğeleri kayıt ucunun 422 denetiminden geçer (`manuel.create_manual`
+    ile aynı: kayıt özeti yoksa öğe eklenemez; biçim, sınır, kimlik çakışması, AC)."""
+    ozet = kayit_ozeti(session, req)
+    if ozet is None:
+        raise KodluHata(
+            422,
+            GECERSIZ_KOD,
+            "Güncel üretimin kayıtlı özeti yok; yeni kapsam öğesi eklenemez",
+            ek={
+                "hatalar": [
+                    f"{manuel.YENI_KAPSAM_ALANI}: güncel üretimin kayıtlı özeti yok; yeni kapsam "
+                    "öğesi eklenemez"
+                ]
+            },
+        )
+    hatalar = manuel.kapsam_ogesi_hatalari(
+        ogeler, manuel.mevcut_kapsam_kimlikleri(session, req, ozet), req.kabul_kriterleri
+    )
+    if hatalar:
+        raise KodluHata(422, GECERSIZ_KOD, "Yeni kapsam öğeleri geçersiz", ek={"hatalar": hatalar})
+    return [dict(o) for o in ogeler]
 
 
 # --------------------------------------------------------------------- iş
@@ -549,6 +644,9 @@ def run_assist(
     rid = uuid.UUID(str(yuk["requirement_id"]))
     talimat = str(yuk.get("talimat") or "")
     form = yuk.get("mevcut_icerik") or None
+    # K8 ikinci tur: formda tanımlı (kaydedilmemiş) yeni kapsam öğeleri; başlatmada denetlendi.
+    form_ogeler = _ogeler(yuk.get("yeni_kapsam_ogeleri"))
+    form_kimlikleri = {str(o.get("id")) for o in form_ogeler}
     wf_id = ctx.workflow_id
     kayit = {"job_id": str(ctx.job_id)}
 
@@ -562,6 +660,9 @@ def run_assist(
         denetim = kayit_ozeti(s, req)
         # Model kayıt ucunun doğrulayacağı özetin kimliklerini görür (yoksa birleşik özet).
         birlesik = denetim if denetim is not None else ozet_modulu.merged_summary(s, req, guncel)
+        # Başlatmadan bu yana özet kalktıysa form öğeleri kayıtta da reddedilir: denetime girmez.
+        if denetim is None:
+            form_ogeler, form_kimlikleri = [], set()
         secenekler = secenek_modulu.kayitli(req.uretim_secenekleri) or {}
         messages = assist_messages(
             req,
@@ -575,13 +676,18 @@ def run_assist(
             test_verisi=testdata.ide_block(s),
             test_seviyesi=str(secenekler.get("test_seviyesi") or service.VARSAYILAN_TEST_SEVIYESI),
             acik_soru_yanitlari=acik_sorular.generation_input(s, req),
+            form_yeni_ogeler=form_ogeler,
+            kayit_ozeti_var=denetim is not None,
         )
         replay_key = service.replay_key_for(req)
         guard_hash = content_hash_of(req)
         kabul = list(req.kabul_kriterleri or [])
         mevcut = {f"U{tc.uretim_no}-{tc.sira_no}": dict(tc.icerik or {}) for tc in guncel}
         eslem, gizliler = testveri.gizli_eslemi(s), testveri.gizli_degerler(s)
-        kimlikler = manuel.mevcut_kapsam_kimlikleri(s, req, denetim)
+        # Kayıt ucunun çakışma kümesi + formdaki öğeler; denetim özeti form öğeleriyle (kayıtta
+        # ikisi aynı istekte gider: case form öğelerine atıf yapabilir).
+        kimlikler = manuel.mevcut_kapsam_kimlikleri(s, req, denetim) | form_kimlikleri
+        denetim_formlu = _ozet_yeni_ogelerle(denetim, form_ogeler)
 
     # AP Guard (v4.1 §5.4): gereksinim girdisi kararını okur (AP'ye gitmez).
     from tp_core.features.requirements import guard_girdi
@@ -601,7 +707,11 @@ def run_assist(
             workflow_id=wf_id,
             call_id=deterministic_call_id(ctx.job_id, PURPOSE),
             ek={"elle_case_yardimi": {"form_var": form is not None}},
-            output_check=_kural_denetimi(kabul, denetim) if rule_reask_enabled() else None,
+            output_check=(
+                _kural_denetimi(kabul, denetim_formlu, kimlikler, form_kimlikleri)
+                if rule_reask_enabled()
+                else None
+            ),
         )
     except ReplayNotFound as exc:
         _reddet(rid, "replay_miss", kayit, f"{type(exc).__name__}: {exc}")
@@ -617,7 +727,10 @@ def run_assist(
 
     cikti = result.output or {}
     taslak, maskeli = gizli_temizle(cikti.get("case"), eslem, gizliler)
-    yeni = _ogeler(atif.maskele_obje(cikti.get("yeni_kapsam_ogeleri"), gizliler))
+    # Formda zaten tanımlı öğeyi yeniden öneren cevap çiftlenmez (formdaki tanım kalır).
+    yeni = _form_disi(
+        _ogeler(atif.maskele_obje(cikti.get("yeni_kapsam_ogeleri"), gizliler)), form_kimlikleri
+    )
 
     with session_scope() as s:
         req = s.get(Requirement, rid)
@@ -625,12 +738,16 @@ def run_assist(
         uyarilar = draft_problems(
             taslak,
             kabul,
-            denetim,
+            denetim_formlu,
             mevcut,
             tekrar=tekrar,
             yeni_ogeler=yeni,
             mevcut_kimlikler=kimlikler,
         )
+        # Ö1: kayıt özeti yoksa kayıt yeni öğeyi reddeder (422); forma taşınmaz. Uyarı
+        # (`_yeni_oge_sorunlari`) kalır: kullanıcı neden alınmadığını görür.
+        if denetim is None:
+            yeni = []
         if maskeli:
             uyarilar.append(MASKELI_TASLAK_UYARISI)
         # Not ve uyarılar model/taslak metni taşır: bilinen gizli değerler maskelenir.

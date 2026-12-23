@@ -337,7 +337,11 @@ export const api = {
   caseYardimBaslat: async (reqId: string, g: CaseYardimGirdisi): Promise<CaseYardimBaslatYaniti> => ({
     job_id: kimlikAl(
       await istek<unknown>("POST", `/requirements/${yol(reqId)}/case-draft-assist`, {
-        govde: { talimat: g.talimat, ...(g.mevcut_icerik ? { mevcut_icerik: g.mevcut_icerik } : {}) },
+        govde: {
+          talimat: g.talimat,
+          ...(g.mevcut_icerik ? { mevcut_icerik: g.mevcut_icerik } : {}),
+          ...(g.yeni_kapsam_ogeleri?.length ? { yeni_kapsam_ogeleri: g.yeni_kapsam_ogeleri } : {}),
+        },
         kaynak: CASE_KAYNAGI,
       }),
     ),

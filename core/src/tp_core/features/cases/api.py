@@ -424,6 +424,9 @@ class AsistanYardimGirdisi(BaseModel):
     talimat: str = ""
     # Formun o anki hâli (eksik olabilir; şema denetimi yok, taslağın girdisidir).
     mevcut_icerik: dict[str, Any] | None = None
+    # K8 ikinci tur: formda tanımlı (kaydedilmemiş) yeni kapsam öğeleri; kayıt gövdesiyle aynı
+    # biçim. Denetim servis katmanında (`manuel.kapsam_ogesi_hatalari`; 422 `yardim_gecersiz`).
+    yeni_kapsam_ogeleri: list[Any] | None = Field(default=None, max_length=50)
 
 
 class AsistanYardimYaniti(BaseModel):
@@ -440,7 +443,12 @@ def case_draft_assist(
     requirement_id: uuid.UUID, body: AsistanYardimGirdisi, session: DbSession, user: ElleYazan
 ) -> AsistanYardimYaniti:
     sonuc = manuel_yardim.start_assist(
-        session, requirement_id, user, talimat=body.talimat, mevcut_icerik=body.mevcut_icerik
+        session,
+        requirement_id,
+        user,
+        talimat=body.talimat,
+        mevcut_icerik=body.mevcut_icerik,
+        yeni_kapsam_ogeleri=body.yeni_kapsam_ogeleri,
     )
     return AsistanYardimYaniti(job_id=sonuc["job_id"])
 

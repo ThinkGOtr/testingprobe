@@ -28,6 +28,8 @@ export const GEREKCE_EN_COK = 300;
 export const TANIM_EN_COK = 300;
 /** §4.4 K8: bir kayıtta en çok bu kadar yeni kapsam öğesi. */
 export const YENI_OGE_EN_COK = 5;
+/** Ö1: kayıt özeti yokken (özetsiz IDE üretimi) yeni kapsam öğesi eklenemez (core 422). */
+export const OZETSIZ_YENI_OGE_METNI = "Bu üretimin kapsam özeti yok; yeni kapsam öğesi eklenemez.";
 
 /** "Yeni case" yalnız bu durumlardaki gereksinimde açılır (K6; core aksi hâlde 409). */
 export const YENI_CASE_DURUMLARI: readonly GereksinimDurumu[] = ["cases_ready", "done"];
@@ -237,6 +239,33 @@ export function sonrakiKapsamKimligi(teknik: CaseTeknigi, gecerli: boolean, mevc
   return `${kok}${en + 1}`;
 }
 
+/**
+ * Yeni kapsam öğesinin çakışamayacağı kimlikler (core `manuel.mevcut_kapsam_kimlikleri` ile aynı küme):
+ * kayıt özetinin öğeleri + güncel setin birleşik özetinin öğeleri (`case-summary` kapsam matrisinin
+ * `oge` satırları; diğer üretim özetlerinin kimlikleri buradan gelir).
+ */
+export function cakisanKapsamKimlikleri(k: Pick<CaseKapsamOzeti, "kapsam_matrisi" | "kayit_ozeti" | "uretimler"> | null | undefined): string[] {
+  if (!k) return [];
+  const ozet = kayitOzeti(k);
+  const l = [...(ozet?.coverage_items ?? []).map((o) => o.id), ...(k.kapsam_matrisi ?? []).filter((s) => s.tur === "oge").map((s) => s.item)];
+  return [...new Set(l)];
+}
+
+/** Asistana gönderilebilecek form öğeleri: kimliği ve tanımı dolu olanlar (eksik öğe kayıt biçimine uymaz). */
+export function gonderilecekOgeler(l: readonly YeniKapsamOgesi[]): KapsamOgesi[] {
+  return l.map(yeniOgeTemizle).filter((o) => o.id && o.definition);
+}
+
+/**
+ * Asistanın önerdiği öğeler formdakilerle birleşir: aynı kimlikte formdaki tanım kalır (öğeyi kullanıcı
+ * tanımladı ya da önceki turda gözden geçirip tuttu; asistan formu girdi olarak gördü, aynı kimliği
+ * yeniden önermesi tanımı değiştirme yetkisi değildir). En çok `YENI_OGE_EN_COK`.
+ */
+export function ogeleriBirlestir(form: readonly YeniKapsamOgesi[], onerilen: readonly KapsamOgesi[]): YeniKapsamOgesi[] {
+  const var_ = new Set(form.map((o) => o.id.trim()));
+  return [...form, ...onerilen.filter((o) => !var_.has(o.id.trim())).map(yeniOgeFormu)].slice(0, YENI_OGE_EN_COK);
+}
+
 /** Gönderilecek yeni kapsam öğesi (formun `teknik` alanı çıkarılır, metinler kırpılır). */
 export function yeniOgeTemizle(o: YeniKapsamOgesi): KapsamOgesi {
   return { id: o.id.trim(), ac_ref: o.ac_ref?.trim() || null, definition: o.definition.trim(), valid: o.valid };
@@ -294,6 +323,8 @@ export function istemciHatalari(
   acler: readonly KabulKriteri[],
   ozet?: OzetKimlikleri | null,
   yeniOgeler: readonly YeniKapsamOgesi[] = [],
+  /** Çakışma kümesi (`cakisanKapsamKimlikleri`; core ile aynı). Verilmezse yalnız kayıt özeti. */
+  cakisan: readonly string[] = [],
 ): FormHatasi[] {
   const i = icerikTemizle(ham);
   const h: FormHatasi[] = [];
@@ -309,13 +340,16 @@ export function istemciHatalari(
 
   // Yeni kapsam öğeleri (K8).
   const ozetIdleri = new Set((ozet?.coverage_items ?? []).map((o) => o.id));
+  const cakisanIdler = new Set([...ozetIdleri, ...cakisan]);
   const yeniIdler = yeniOgeler.map((o) => o.id.trim());
+  // Ö1: kayıt özeti yoksa core yeni öğeyi reddeder (422); kayıt gitmez.
+  if (!ozet && yeniOgeler.length) ekle("yeni_kapsam_ogeleri", OZETSIZ_YENI_OGE_METNI);
   if (yeniOgeler.length > YENI_OGE_EN_COK) ekle("yeni_kapsam_ogeleri", `Bir kayıtta en çok ${YENI_OGE_EN_COK} yeni kapsam öğesi eklenir.`);
   yeniOgeler.forEach((o, n) => {
     const id = o.id.trim();
     if (!id) ekle("yeni_kapsam_ogeleri", `Öğe ${n + 1}: kimlik boş olamaz.`, { indeks: n, alt: "id" });
     else if (!KAPSAM_KIMLIGI.test(id)) ekle("yeni_kapsam_ogeleri", `Öğe ${n + 1}: kimlik biçimi geçersiz (${id}; ör. EP-V3, BV-2, DT-R4).`, { indeks: n, alt: "id" });
-    else if (ozetIdleri.has(id)) ekle("yeni_kapsam_ogeleri", `Öğe ${n + 1}: ${id} kapsam listesinde zaten var; sıradaki numarayı kullanın.`, { indeks: n, alt: "id" });
+    else if (cakisanIdler.has(id)) ekle("yeni_kapsam_ogeleri", `Öğe ${n + 1}: ${id} kapsam listesinde zaten var; sıradaki numarayı kullanın.`, { indeks: n, alt: "id" });
     else if (yeniIdler.indexOf(id) !== n) ekle("yeni_kapsam_ogeleri", `Öğe ${n + 1}: ${id} bu formda iki kez eklendi.`, { indeks: n, alt: "id" });
     const tanim = o.definition.trim();
     if (!tanim) ekle("yeni_kapsam_ogeleri", `Öğe ${n + 1}: tanım boş olamaz.`, { indeks: n, alt: "definition" });

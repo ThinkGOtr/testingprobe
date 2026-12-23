@@ -205,6 +205,121 @@ def test_tanimsiz_kapsam_ogesi_duzeltme_ister(
     assert "EP-V9" in json.dumps(provider.requests[-1].messages, ensure_ascii=False)
 
 
+def _ozetsiz(rid: uuid.UUID) -> None:
+    """Güncel üretimin kayıtlı özeti yok (özetsiz IDE üretimi gibi): `kayit_ozeti` None."""
+    with session_scope() as s:
+        s.scalars(select(CaseUretim).where(CaseUretim.requirement_id == rid)).one().ozet = {}
+
+
+def test_ozetsiz_uretimde_yeni_oge_donmez_uyari_kalir(
+    api: TestClient, engine: Engine, hazir
+) -> None:
+    """Ö1: kayıt özeti yoksa kayıt yeni öğeyi 422 ile reddeder; yardım öğeyi forma taşımaz,
+    uyarı kalır ve modele yeni öğe tanımlamaması söylenir."""
+    yeni = _taslak(title="Doğru parola", technique=["EP"], covers=["EP-V9"])
+    rid, provider, _ = hazir(_cikti(yeni, "Yeni öğe önerildi.", [YENI_OGE]))
+    _ozetsiz(rid)
+    r = api.post(_yol(rid), json={"talimat": TALIMAT})
+    assert r.status_code == 202, r.text
+    (is_,) = run_jobs(engine)
+    assert is_.durum == "done", is_
+    sonuc = api.get(_yol(rid, r.json()["job_id"])).json()
+    assert sonuc["yeni_kapsam_ogeleri"] == []
+    assert any(
+        u.startswith("yeni_kapsam_ogeleri: güncel üretimin kayıtlı özeti yok")
+        for u in sonuc["uyarilar"]
+    ), sonuc["uyarilar"]
+    girdi = provider.requests[-1].messages[0]["content"]
+    assert "kayıtlı kapsam özeti yok: yeni kapsam öğesi tanımlama" in girdi
+
+
+def test_ozetsiz_uretimde_form_ogesi_422(api: TestClient, hazir) -> None:
+    rid, _, _ = hazir()
+    _ozetsiz(rid)
+    r = api.post(
+        _yol(rid),
+        json={"talimat": TALIMAT, "mevcut_icerik": _taslak(), "yeni_kapsam_ogeleri": [YENI_OGE]},
+    )
+    assert r.status_code == 422, r.text
+    govde = r.json()
+    assert govde["kod"] == "yardim_gecersiz"
+    assert govde["hatalar"][0].startswith("yeni_kapsam_ogeleri: güncel üretimin kayıtlı özeti yok")
+
+
+@pytest.mark.parametrize(
+    ("ogeler", "beklenen"),
+    [
+        ([{**YENI_OGE, "id": "EP-I1"}], "yeni_kapsam_ogeleri[0].id: mevcut kapsam öğesiyle"),
+        ([{**YENI_OGE, "id": "XX-1"}], "yeni_kapsam_ogeleri[0].id: geçersiz kimlik deseni"),
+        ([{**YENI_OGE, "ac_ref": "AC9"}], "yeni_kapsam_ogeleri[0].ac_ref: gereksinimde olmayan"),
+        ([YENI_OGE, YENI_OGE], "yeni_kapsam_ogeleri[1].id: mevcut kapsam öğesiyle"),
+        ([{**YENI_OGE, "kaynak": "manuel"}], "yeni_kapsam_ogeleri[0]: Additional properties"),
+    ],
+)
+def test_form_ogeleri_kayitla_ayni_denetim_422(
+    api: TestClient, hazir, ogeler: list, beklenen: str
+) -> None:
+    rid, _, _ = hazir()
+    r = api.post(
+        _yol(rid),
+        json={"talimat": TALIMAT, "mevcut_icerik": _taslak(), "yeni_kapsam_ogeleri": ogeler},
+    )
+    assert r.status_code == 422, r.text
+    govde = r.json()
+    assert govde["kod"] == "yardim_gecersiz" and govde["detail"]
+    assert any(h.startswith(beklenen) for h in govde["hatalar"]), govde["hatalar"]
+
+
+def test_ikinci_turda_form_ogeleri_modele_gider_ve_ciftlenmez(
+    api: TestClient, engine: Engine, hazir, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ö2: formdaki yeni öğeler modele form bloğunda gider, denetimde tanımlı sayılır; model aynı
+    kimliği yeniden önerirse çiftlenmez (formdaki tanım kalır) ve düzeltme istenmez."""
+    form_oge = {**YENI_OGE, "definition": "Doğru parola (kullanıcı tanımı)"}
+    ikinci = {"id": "EP-V10", "ac_ref": "AC1", "definition": "Büyük harfli parola", "valid": True}
+    taslak = _taslak(title="Doğru parola", technique=["EP"], covers=["EP-V9", "EP-V10"])
+    rid, provider, _ = hazir(_cikti(taslak, "EP-V10 önerildi.", [YENI_OGE, ikinci]))
+    monkeypatch.setenv("TP_KURAL_YENIDEN_ISTEME", "on")
+    form = _taslak(title="Doğru parola", technique=["EP"], covers=["EP-V9"])
+    r = api.post(
+        _yol(rid),
+        json={
+            "talimat": "Büyük harf varyantı ekle",
+            "mevcut_icerik": form,
+            "yeni_kapsam_ogeleri": [form_oge],
+        },
+    )
+    assert r.status_code == 202, r.text
+    (is_,) = run_jobs(engine)
+    assert is_.durum == "done", is_
+    sonuc = api.get(_yol(rid, r.json()["job_id"])).json()
+    assert sonuc["uyarilar"] == [], sonuc["uyarilar"]
+    assert sonuc["yeni_kapsam_ogeleri"] == [ikinci]
+    assert len(provider.requests) == 2  # üretim + yardım; düzeltme istenmedi
+    girdi = provider.requests[-1].messages[0]["content"]
+    assert "Bu formda tanımlanan yeni kapsam öğeleri" in girdi
+    blok = girdi[girdi.index("Bu formda tanımlanan") :]
+    assert 'source="jira:TPD-4:form"' in blok and "kullanıcı tanımı" in blok
+    assert _sayilar()[1] == 1  # özet yazılmadı
+
+
+def test_ikinci_turda_tanimsiz_covers_form_ogesiyle_tanimli(
+    api: TestClient, engine: Engine, hazir
+) -> None:
+    """Form öğesine atıf (model yeni öğe döndürmese de) tanımlı sayılır; form öğesi olmadan
+    aynı atıf uyarıdır."""
+    taslak = _taslak(title="Doğru parola", technique=["EP"], covers=["EP-V9"])
+    rid, _, _ = hazir(_cikti(taslak), _cikti(taslak))
+    govde = {"talimat": "Adımı netleştir", "mevcut_icerik": taslak}
+    r1 = api.post(_yol(rid), json={**govde, "yeni_kapsam_ogeleri": [YENI_OGE]})
+    run_jobs(engine)
+    assert api.get(_yol(rid, r1.json()["job_id"])).json()["uyarilar"] == []
+    r2 = api.post(_yol(rid), json=govde)
+    run_jobs(engine)
+    uyarilar = api.get(_yol(rid, r2.json()["job_id"])).json()["uyarilar"]
+    assert any(u.startswith("covers:") and "EP-V9" in u for u in uyarilar), uyarilar
+
+
 def test_tekrar_icerik_hashiyle_bulunur(api: TestClient, engine: Engine, hazir) -> None:
     """Mevcut case'in aynısı (model `AI-generated` ile döndürür): içerik hash'iyle tekrar."""
     rid, _, _ = hazir(_cikti(case_icerik()))
@@ -599,3 +714,25 @@ def test_mesaj_kurucusu_bloklari() -> None:
         assert f'source="{kaynak}{ek}"' in m.content
     assert m.content.index(":talimat") > m.content.index(":mevcut-set")
     assert "Test seviyesi: SYSTEM" in m.content
+
+
+def test_mesajda_ozet_kaynak_alani_gitmez() -> None:
+    """Elle eklenen öğenin `kaynak` işareti model şemasında yok: modele gitmez (derinleştirme
+    gibi); form öğeleri ayrı form bloğunda, özet yoksa yeni öğe yasağı satırı."""
+    req = SimpleNamespace(
+        id=uuid.uuid4(),
+        jira_key=None,
+        baslik="Bayi girişi",
+        aciklama="Bayi giriş yapar.",
+        kabul_kriterleri=["AC1: Giriş yapılır."],
+        po_cevaplari=[],
+    )
+    ozet = {"coverage_items": [{"id": "EG-1", "definition": "elle", "kaynak": "manuel"}]}
+    (m,) = manuel_yardim.assist_messages(req, [], [], ozet, talimat="t")
+    assert "EG-1" in m.content and '"kaynak"' not in m.content
+    assert "Bu formda tanımlanan" not in m.content and "kayıtlı kapsam özeti yok" not in m.content
+    (m2,) = manuel_yardim.assist_messages(
+        req, [], [], ozet, talimat="t", form_yeni_ogeler=[YENI_OGE], kayit_ozeti_var=False
+    )
+    assert "Bu formda tanımlanan" in m2.content and "Doğru parola" in m2.content
+    assert "kayıtlı kapsam özeti yok" in m2.content
