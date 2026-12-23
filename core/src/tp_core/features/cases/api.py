@@ -16,6 +16,8 @@
 | GET  | `/requirements/{id}/generation-options` | `case.analysis_read` — kayıtlı seçenekler + katalog (K5) |
 | POST | `/requirements/{id}/deepen` (GET: son durum, `case.analysis_read`) | `case.generate` — derinleştirme (P5/P6) |
 | POST | `/requirements/{id}/cases` (`ElleCaseGirdisi`) | `case.create` — 015 elle case (201: `serialize_cases` öğesi; 422 `hatalar`; 409) |
+| POST | `/requirements/{id}/case-draft-assist` (`AsistanYardimGirdisi`; 202) | `case.create` — elle case formuna asistan taslağı (015; hiçbir şey kaydetmez) |
+| GET  | `/requirements/{id}/case-draft-assist/{job_id}` | `case.create` — yalnız işi başlatan kullanıcı (değilse 404) |
 
 Açık sorular (`acik_sorular.router`), P8 review (`review.router`) ve P9 denetim
 (`denetim_akisi.router`) uçlarının izinleri kendi modüllerindedir.
@@ -38,6 +40,7 @@ from tp_core.features.cases import (
     denetim_akisi,
     gherkin,
     manuel,
+    manuel_yardim,
     review,
     service,
     toplu,
@@ -63,6 +66,7 @@ Karar = Annotated[Principal, Depends(izin("case.decide"))]
 Analiz = Annotated[Principal, Depends(izin("case.analysis_read"))]
 # 015 elle case ekleme (K3): yalnız Test Uzmanı.
 ElleYazan = Annotated[Principal, Depends(izin("case.create"))]
+ElleCase = ElleYazan  # asistan yardımı uçları aynı izni kullanır
 
 
 class IsYaniti(BaseModel):
@@ -396,3 +400,42 @@ def deepen(
 @router.get("/requirements/{requirement_id}/deepen")
 def deepen_status(requirement_id: uuid.UUID, session: DbSession, _user: Analiz) -> dict[str, Any]:
     return deepen_modulu.deepening_status(session, requirement_id)
+
+
+# ------------------------------------------------------------------ 015 elle case: asistan yardımı
+
+
+class AsistanYardimGirdisi(BaseModel):
+    """`POST /requirements/{id}/case-draft-assist` (specs/015 §4.3)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    talimat: str = Field(min_length=1, max_length=manuel_yardim.MAX_TALIMAT)
+    # Formun o anki hâli (eksik olabilir; şema denetimi yok, taslağın girdisidir).
+    mevcut_icerik: dict[str, Any] | None = None
+
+
+class AsistanYardimYaniti(BaseModel):
+    job_id: uuid.UUID
+    durum: Literal["started"] = "started"
+
+
+@router.post(
+    "/requirements/{requirement_id}/case-draft-assist",
+    response_model=AsistanYardimYaniti,
+    status_code=202,
+)
+def case_draft_assist(
+    requirement_id: uuid.UUID, body: AsistanYardimGirdisi, session: DbSession, user: ElleCase
+) -> AsistanYardimYaniti:
+    sonuc = manuel_yardim.start_assist(
+        session, requirement_id, user, talimat=body.talimat, mevcut_icerik=body.mevcut_icerik
+    )
+    return AsistanYardimYaniti(job_id=sonuc["job_id"])
+
+
+@router.get("/requirements/{requirement_id}/case-draft-assist/{job_id}")
+def case_draft_assist_status(
+    requirement_id: uuid.UUID, job_id: uuid.UUID, session: DbSession, user: ElleCase
+) -> dict[str, Any]:
+    return manuel_yardim.assist_status(session, requirement_id, job_id, user)

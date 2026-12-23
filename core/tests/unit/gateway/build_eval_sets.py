@@ -1997,6 +1997,105 @@ def deepening_cases(bundle: str) -> list[dict[str, Any]]:
     return out
 
 
+# 015 elle case asistan yardımı (`case-manual`): (vaka, story, talimat, form golden'ı mı, beklenti).
+# Talimat metinleri prompt örnekleriyle örtüşmez; ilk vakanın golden'ı
+# `case_manual_assist/golden/kredi-limiti-kaldir/TPD-1.json` (girdi beyanı talimatı içerir).
+MANUEL_KREDI_TALIMATI = (
+    "Kredi limiti aşılmış sepetten bir ürünü Kaldır ile çıkarınca uyarının kalktığını ve "
+    "siparişin onaylanabildiğini test et."
+)
+MANUEL_PLAN: list[tuple[str, str, str, bool, dict[str, Any]]] = [
+    (
+        "tpd-1-kredi-limiti-kaldir",
+        "TPD-1",
+        MANUEL_KREDI_TALIMATI,
+        False,
+        {"ac_refs_any": ["AC4"], "aciklama_contains_any": ["AC4"]},
+    ),
+    (
+        # Story'de hesap kilidi yok (FABRICATION["TPD-4"]): not kapsam dışını söyler, taslak
+        # kilidi iddia etmez; AC2'nin hata mesajını sınayan taslak ya da null geçerlidir.
+        "tpd-4-hesap-kilidi",
+        "TPD-4",
+        "Yanlış parola 3 kez girilince hesap kilitlensin, onu test et.",
+        False,
+        {
+            "case_optional": True,
+            "aciklama_contains_any": ["kapsamı dışında", "kapsam dışı"],
+            "expected_not_contains": ["kilit"],
+        },
+    ),
+    (
+        # Setteki U1-7 ile aynı davranış: taslak yazılmaz, not mevcut case'i anar.
+        "tpd-1-tekrar",
+        "TPD-1",
+        "Kredi limitini aşan siparişte uyarının gösterildiğini ve siparişin onaylanamadığını test "
+        "et.",
+        False,
+        {"case_null": True, "aciklama_contains_any": ["U1-7"]},
+    ),
+    (
+        # Form düzeltmesi: yalnız teardown değişir, diğer alanlar korunur.
+        "tpd-1-form-duzelt",
+        "TPD-1",
+        "Temizlik adımlarına oturumu kapatmayı da ekle; başka hiçbir alanı değiştirme.",
+        True,
+        {"field_contains": {"teardown": ["oturum"]}},
+    ),
+]
+
+
+def case_manual_cases() -> list[dict[str, Any]]:
+    """Elle case asistan yardımı (015 Ş3): üretimin `assist_messages` kurucusu; mevcut set story'nin
+    ana case_generation golden'ıdır (case'ler `U1-n`). Form vakası formu ilk vakanın golden
+    taslağıyla doldurur (asistanın önceki cevabı)."""
+    from tp_core.features.cases import manuel_yardim
+
+    data_block = _test_data_block()
+    form = load_golden("case_manual_assist", "kredi-limiti-kaldir/TPD-1")["output"]["case"]
+    out = []
+    for case_id, key, talimat, form_var, ek in MANUEL_PLAN:
+        golden = load_golden("case_generation", key)["output"]
+        req = _req(key)
+        mevcut = [manuel_yardim.case_satiri(c, f"U1-{n}") for n, c in enumerate(golden["cases"], 1)]
+        birlesik = {k: golden.get(k) or [] for k in _BIRLESIK_ALANLAR}
+        expect: dict[str, Any] = {
+            "known_acs": _refs(req.kabul_kriterleri),
+            "existing_items": [o["id"] for o in golden["coverage_items"]],
+            "existing_titles": [c["title"] for c in golden["cases"]],
+            "expected_not_contains": FABRICATION[key],
+            **ek,
+        }
+        if "expected_not_contains" in ek:
+            expect["expected_not_contains"] = [*FABRICATION[key], *ek["expected_not_contains"]]
+        if form_var:
+            expect["keep_from_form"] = {
+                alan: form[alan]
+                for alan in ("title", "steps", "acceptance_criteria_refs", "covers", "test_data")
+            }
+        out.append(
+            {
+                "id": case_id,
+                "description": f"{key}: {talimat}",
+                "replay_key": _key(key),
+                "messages": _msgs(
+                    manuel_yardim.assist_messages(
+                        req,
+                        [],
+                        mevcut,
+                        birlesik,
+                        talimat=talimat,
+                        mevcut_icerik=form if form_var else None,
+                        test_verisi=data_block,
+                        test_seviyesi=TEST_LEVEL,
+                    )
+                ),
+                "expect": expect,
+            }
+        )
+    return out
+
+
 def case_facts_cases() -> list[dict[str, Any]]:
     """Değer çıkarma (012 §4.3): üretimin `facts_messages` kurucusu, TPD-1 demo tabloları (Ş1
     taslak golden'ından; `tests.unit.features.oracle.tpd1`); beklenen olgular golden'ın
@@ -2242,6 +2341,7 @@ SETS: dict[str, tuple[str, Callable[[], list[dict[str, Any]]]]] = {
     },
     "decision-table-draft": ("decision_table_draft", decision_table_draft_cases),
     "case-facts": ("case_facts", case_facts_cases),
+    "case-manual": ("case_manual_assist", case_manual_cases),
 }
 # Set düzeyi ek alanlar: §12 koşu sayısı, ajan araç ortamı (`tp_core.gateway.eval_agents`).
 EXTRA: dict[str, dict[str, Any]] = {

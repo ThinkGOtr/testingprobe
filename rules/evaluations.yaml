@@ -325,3 +325,10 @@ bundles:
       rehber-duzeltme/, ai-sinir-hatasi/) elle hazırlandı; alıntılar deterministik doğrulamadan geçer.
       Değerlendirme seti: rules/evaluation/case-facts.json. Canlı değerlendirme yapılmadı; onaylı istisna
       yok.'
+  case-manual:
+    version: 1
+    status: pending
+    note: '015 Ş3: elle case formu asistan yardımı paketi v1 (Test Uzmanının talimatından tek v3 case
+      taslağı + kısa not; hiçbir şey kaydetmez). REPLAY golden''ı (case_manual_assist/golden/kredi-limiti-kaldir/TPD-1)
+      elle hazırlandı; taslak content_errors ile deterministik denetlenir. Değerlendirme seti:
+      rules/evaluation/case-manual.json. Canlı değerlendirme yapılmadı; onaylı istisna yok.'

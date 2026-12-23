@@ -77,6 +77,7 @@ def _bekleyen_isi_hemen(engine: Engine) -> None:
 IS_AMACI = {
     "cases.generate": "case_generation",
     "cases.deepen": "case_deepening",
+    "cases.manual_assist": "case_manual_assist",
     "cases.review": "case_review",
     "cases.audit": "case_audit",
     "model.generate": "design_model",
