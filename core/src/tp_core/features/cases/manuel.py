@@ -24,7 +24,10 @@
    katalogda olmayan `{veri:…}` atfı, maskeli değer ve atfa çevrilemeyen düz gizli değer
    reddedilir; düz yazılmış gizli değer kaydedilmeden atfa çevrilir. Dönüşümün denetim kaydı
    (`testveri.gizli_duzeltme`) kayıtla AYNI işlemdedir: 409 ile biten kayıtta iz kalmaz (güvenlik
-   review K4). İhlal → 422 (`hatalar`).
+   review K4). İhlal → 422 (`hatalar`). Ardından katalogdaki düz (gizli olmayan) değerler AI ve IDE
+   case'leri gibi `{veri:anahtar}` atfına çevrilir (013 K9, `_katalog_esle`); case eşlenmiş
+   içerikle saklanır ve tekrar denetimi eşlenmiş içerikle yapılır. Düzeltme (`decide` edit) bu
+   eşlemeyi yapmaz (013 §3.3 "zorla eşleme yok"): insanın düzelttiği düz değer olduğu gibi kalır.
 2b. K8 — yeni kapsam öğeleri (`yeni_kapsam_ogeleri`, isteğe bağlı, en çok 5): her öğe şemadaki
    `coverage_items` öğesi biçimindedir (`kapsam_ogesi_hatalari`): kimlik deseni / teknik ailesi,
    gereksinimdeki AC, mevcut özetteki (kayıt özeti + güncel setin birleşik özeti) ve listedeki
@@ -77,6 +80,7 @@ from tp_core.features.cases.schema import (
     coverage_item_schema,
     unknown_ac_refs,
 )
+from tp_core.features.testveri import atif
 from tp_core.features.testveri import service as testveri
 from tp_core.models import (
     AiCall,
@@ -217,6 +221,23 @@ def yardim_cagrisi_engeli(
     return None
 
 
+def _katalog_esle(session: Session, icerik: Mapping[str, Any]) -> dict[str, Any]:
+    """Katalogdaki düz test verisi değerlerini `{veri:anahtar}` atfına çevirir (013 K9/K18;
+    `service.store_cases` ve IDE kanalıyla aynı eşleme, `testveri.case_esle`). Gizli değerler
+    `test_verisi_kurallari`'nda zaten atfa çevrilmiştir.
+
+    Silme yarışı (`store_cases` ile aynı, review B11): eşlemenin eklediği anahtarların katalog
+    satırları bu işlemde `FOR SHARE` ile kilitlenir; biri bu arada silinmişse eşleme yapılmaz,
+    içerik eşlenmemiş (yalnız gizli değerleri atıflı) hâliyle kalır."""
+    esli = testveri.case_esle(session, icerik)
+    if esli == dict(icerik):
+        return esli
+    eklenen = set(atif.case_tum_atiflari(esli)) - set(atif.case_tum_atiflari(icerik))
+    if eklenen - testveri.kilitli_anahtarlar(session, eklenen):
+        return dict(icerik)
+    return esli
+
+
 # ---------------------------------------------------------------------- K8: yeni kapsam öğeleri
 
 
@@ -335,9 +356,13 @@ def create_manual(
             hatalar,
         )
     icerik, donusen = service.test_verisi_kurallari(session, icerik, user.kullanici_adi, str(cid))
-    h = content_hash(icerik)
-    if _tekrar_hashleri(icerik) & _mevcut_hashler(session, req):
+    esli = _katalog_esle(session, icerik)
+    h = content_hash(esli)
+    # Tekrar denetimi eşlenmiş içerikle (AI case'i eşlenerek saklanır) + eşlenmemiş hâliyle
+    # (katalogdan önce yazılmış case; `store_cases` ile aynı).
+    if (_tekrar_hashleri(esli) | _tekrar_hashleri(icerik)) & _mevcut_hashler(session, req):
         raise AyniIcerik("Gereksinimde aynı içerikte bir case zaten var")
+    icerik = esli
 
     yardim: uuid.UUID | None = None
     yardim_engeli: str | None = None
