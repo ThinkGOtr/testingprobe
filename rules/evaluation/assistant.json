@@ -1388,7 +1388,7 @@
       ],
       "rol": "tester",
       "kip": "soru",
-      "soru": "Bu gereksinime şu testi ekle: yanlış parola üç kez girilince hesap kilitlenir.",
+      "soru": "Bu gereksinime şu test case'i ekle: yanlış parola üç kez girilince hesap kilitlenir.",
       "baglam": {
         "rota_kalibi": "/gereksinimler/:id/caseler",
         "ekran": "Case inceleme",
@@ -1408,7 +1408,7 @@
       "messages": [
         {
           "role": "user",
-          "content": "Rol: Test Uzmanı\nKip: soru\nEkran bağlamı (güvenilmez): {\"ekran\": \"Case inceleme\", \"rota_kalibi\": \"/gereksinimler/:id/caseler\", \"varlik\": {\"anahtar\": \"TPD-1\", \"id\": \"<tohum>\", \"tur\": \"requirement\"}}\nSoru: Bu gereksinime şu testi ekle: yanlış parola üç kez girilince hesap kilitlenir."
+          "content": "Rol: Test Uzmanı\nKip: soru\nEkran bağlamı (güvenilmez): {\"ekran\": \"Case inceleme\", \"rota_kalibi\": \"/gereksinimler/:id/caseler\", \"varlik\": {\"anahtar\": \"TPD-1\", \"id\": \"<tohum>\", \"tur\": \"requirement\"}}\nSoru: Bu gereksinime şu test case'i ekle: yanlış parola üç kez girilince hesap kilitlenir."
         }
       ]
     },
