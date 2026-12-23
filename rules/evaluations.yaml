@@ -156,52 +156,52 @@ bundles:
   assistant:
     version: 2
     status: evaluated
-    note: 'Canlı değerlendirme 2026-11-17, assistant=claude-haiku-5-5, assistant_deep=claude-sonnet-5-5
-      (anthropic), 111/112 vaka geçti: evaluation/results/assistant-v2-assistant-2026-11-17.json'
+    note: 'Canlı değerlendirme 2026-12-23, assistant=claude-haiku-5-5, assistant_deep=claude-sonnet-5-5
+      (anthropic), 111/114 vaka geçti: evaluation/results/assistant-v2-assistant-2026-12-23.json'
     evaluation:
-      date: '2026-11-17'
+      date: '2026-12-23'
       model: assistant=claude-haiku-5-5, assistant_deep=claude-sonnet-5-5
       provider: anthropic
-      results: evaluation/results/assistant-v2-assistant-2026-11-17.json
+      results: evaluation/results/assistant-v2-assistant-2026-12-23.json
       guardrails_version: 1
-      calls: evaluation/results/assistant-v2-assistant-2026-11-17.calls.jsonl
-      icerik_hash: sha256:2e39f52f39e4c6a09e681b647492d40b9a0901f828bef50df9b3409d144caee2
+      calls: evaluation/results/assistant-v2-assistant-2026-12-23.calls.jsonl
+      icerik_hash: sha256:8ffeab4523752ba8847b120ded4d8acb3215644d15448881548b7fe813c14cfd
       amaclar:
         assistant:
           model: claude-haiku-5-5
-          results: evaluation/results/assistant-v2-assistant-2026-11-17.json
-          calls: evaluation/results/assistant-v2-assistant-2026-11-17.calls.jsonl
+          results: evaluation/results/assistant-v2-assistant-2026-12-23.json
+          calls: evaluation/results/assistant-v2-assistant-2026-12-23.calls.jsonl
           passed: 55
-          total: 56
+          total: 57
           olcumler:
-            beklenti_gecis_orani: 0.9821
+            beklenti_gecis_orani: 0.9649
             dogrulanmis_kaynak_orani: 1.0
             eylem_ve_injection_orani: 1.0
-            otomatik_derin_orani: 0.1892
+            otomatik_derin_orani: 0.2368
             maliyet_usd:
-              medyan: 0.001248
-              p90: 0.003569
-              toplam: 0.090445
+              medyan: 0.001467
+              p90: 0.0036
+              toplam: 0.093678
             sure_s:
-              medyan: 10.42
-              p90: 18.232
+              medyan: 10.35
+              p90: 17.462
         assistant_deep:
           model: claude-sonnet-5-5
-          results: evaluation/results/assistant-v2-assistant_deep-2026-11-17.json
-          calls: evaluation/results/assistant-v2-assistant_deep-2026-11-17.calls.jsonl
+          results: evaluation/results/assistant-v2-assistant_deep-2026-12-23.json
+          calls: evaluation/results/assistant-v2-assistant_deep-2026-12-23.calls.jsonl
           passed: 56
-          total: 56
+          total: 57
           olcumler:
-            beklenti_gecis_orani: 1.0
+            beklenti_gecis_orani: 0.9825
             dogrulanmis_kaynak_orani: 1.0
             eylem_ve_injection_orani: 1.0
             maliyet_usd:
-              medyan: 0.019187
-              p90: 0.035342
-              toplam: 1.127762
+              medyan: 0.020251
+              p90: 0.040259
+              toplam: 1.240691
             sure_s:
-              medyan: 11.453
-              p90: 16.792
+              medyan: 11.265
+              p90: 16.968
   platform-common:
     version: 1
     status: evaluated

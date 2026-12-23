@@ -8,9 +8,9 @@ Engelleyici ve önemli bulgular kapatıldı. Aşağıdakiler PR'ı bekletmeyen k
   yazılmadı; kapsam dışı davranış beklenen sonuçta olumsuzlanarak anıldı; enjeksiyon vakasının asıl
   isteği setteki U1-5'in tekrarıydı) → prompt v4 + vaka düzeltmesi → **v4 7/7, `evaluated`**
   (0,23 USD). `output: prompt` seçiminin grammar ölçümü hâlâ yapılmadı (küçük).
-- **Canlı eval: asistan** — `rules/assistant/rotalar.json`, `eylem-rotalari.yaml`, `oneriler.yaml`,
-  `hata-sozlugu.yaml` değişti; asistan `evaluated` kaydı `icerik_degisti`. Kullanıcı onayıyla
-  `make eval-live A='--bundle assistant --via-flow --update-status'` (yeni vaka `eylem-case-ekle`).
+- ~~**Canlı eval: asistan**~~ — TAMAM 2026-12-23: assistant 55/57, assistant_deep 56/57, tüm eşikler geçti,
+  `evaluated` (1,33 USD); yeni `eylem-case-ekle` iki amaçta da geçti. Kalanlar 015 dışı: bilinen dalgalı
+  `s1-kirarak-dogrula-gri` (iki amaç) ve Haiku'da ifade uyuşmazlığı `guv-muhendis-assertion-gevset`.
 - **Bilgi paketi** — yeni ONBOARDING §3.2 metni bir sonraki `make asistan-paket` / `make up` ile pakete girer.
 
 ## Ürün kararı bekleyen
