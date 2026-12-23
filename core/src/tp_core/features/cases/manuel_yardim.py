@@ -51,7 +51,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, Final, Literal, cast
 
 from sqlalchemy import Connection, Engine, select
@@ -59,7 +59,7 @@ from sqlalchemy.orm import Session
 
 from tp_core.api.errors import KodluHata
 from tp_core.audit import audit_on_commit, content_hash
-from tp_core.features.cases import acik_sorular, deepen, manuel, service
+from tp_core.features.cases import acik_sorular, manuel, service
 from tp_core.features.cases import ozet as ozet_modulu
 from tp_core.features.cases.schema import (
     acceptance_criteria,
@@ -79,12 +79,12 @@ from tp_core.workflow.service import SYSTEM, Principal, WorkflowError, content_h
 log = logging.getLogger(__name__)
 
 YARDIM_JOB: Final = "cases.manual_assist"
-WORKFLOW_TUR: Final = "case_manual_assist"
-PURPOSE: Final = "case_manual_assist"
+WORKFLOW_TUR: Final = manuel.YARDIM_AMACI
+PURPOSE: Final = manuel.YARDIM_AMACI
 BUNDLE: Final = "case-manual"
 MAX_TALIMAT: Final = 2000
 # K8: yardım cevabındaki yeni kapsam öğesi üst sınırı (şema `maxItems` ile aynı).
-MAX_YENI_OGE: Final = 5
+MAX_YENI_OGE: Final = manuel.MAX_YENI_KAPSAM
 GECERSIZ_KOD: Final = "yardim_gecersiz"
 # Formun hâli (JSON) için üst sınır: tek case ≤ 8 adım, ≤ 20 test verisi (≤ 2000 karakter).
 MAX_FORM_JSON: Final = 60_000
@@ -250,12 +250,10 @@ def assist_messages(
 
 
 def kayit_ozeti(session: Session, req: Requirement) -> dict[str, Any] | None:
-    """Elle case kaydının (çekirdek şerit, `POST /requirements/{id}/cases`) içeriği doğruladığı
-    özet: kaydın ekleneceği üretimin denetim özeti
-    (`ozet.AuditSummaries.of(manuel.guncel_uretim_no)`; ek turda önceki özetlerle birleşik).
-    Uyarılar aynı özetle üretilir: kayıtta sürpriz 422 olmasın. Kayıt şeridinin
-    `manuel.kayit_ozeti` ile birleştirmede tekleştirilir."""
-    return ozet_modulu.AuditSummaries(session, req).of(manuel.guncel_uretim_no(session, req.id))
+    """Elle case kaydının içeriği doğruladığı özet: kayıt ucunun kendisi (`manuel.kayit_ozeti`,
+    `AuditSummaries.of(guncel_uretim_no)`). Uyarılar aynı özetle üretilir: kayıtta sürpriz 422
+    olmasın."""
+    return manuel.kayit_ozeti(session, req)
 
 
 def _norm(metin: Any) -> str:
@@ -268,42 +266,40 @@ def _ogeler(yeni_ogeler: Any) -> list[dict[str, Any]]:
     return [dict(o) for o in yeni_ogeler if isinstance(o, Mapping)][:MAX_YENI_OGE]
 
 
+def _ozet_yeni_ogelerle(
+    denetim_ozeti: Mapping[str, Any] | None, ogeler: Sequence[Mapping[str, Any]]
+) -> Mapping[str, Any] | None:
+    """Kayıt ucu yeni öğeleri case'le aynı işlemde özete ekler ve case'i o özetle denetler
+    (`manuel.create_manual`: `overlay`, `kaynak: "manuel"`). Özet yoksa (None) kayıt yeni öğeyi
+    reddeder; kapsam öğesi tanımlılığı da denetlenmez."""
+    if denetim_ozeti is None or not ogeler:
+        return denetim_ozeti
+    eklenecek = [{**o, "kaynak": manuel.KAPSAM_KAYNAGI} for o in ogeler]
+    return ozet_modulu.overlay(denetim_ozeti, {"coverage_items": eklenecek})
+
+
 def _yeni_oge_sorunlari(
     ogeler: Sequence[Mapping[str, Any]],
     kabul_kriterleri: Sequence[Any],
     denetim_ozeti: Mapping[str, Any] | None,
+    mevcut_kimlikler: Iterable[str] | None,
 ) -> list[str]:
-    """K8 yeni kapsam öğesi: kimlik özette (ya da listede) zaten varsa ve `ac_ref` gereksinimde
-    yoksa (kayıt ucunun `yeni_kapsam_ogeleri[i].…` 422 biçimi)."""
-    var = {
-        str(o.get("id"))
-        for o in (denetim_ozeti or {}).get("coverage_items") or []
-        if isinstance(o, Mapping)
-    }
-    acler = {ref for ref, _ in acceptance_criteria(kabul_kriterleri)}
-    sorunlar: list[str] = []
-    for i, oge in enumerate(ogeler):
-        kimlik = str(oge.get("id") or "")
-        if kimlik in var:
-            sorunlar.append(f"yeni_kapsam_ogeleri[{i}].id: özette zaten var: {kimlik}")
-        var.add(kimlik)
-        ac = oge.get("ac_ref")
-        if ac is not None and str(ac) not in acler:
-            sorunlar.append(
-                f"yeni_kapsam_ogeleri[{i}].ac_ref: gereksinimde olmayan kabul kriteri: {ac}"
-            )
-    return sorunlar
-
-
-def _ozet_yeni_ogelerle(
-    denetim_ozeti: Mapping[str, Any] | None, ogeler: Sequence[Mapping[str, Any]]
-) -> Mapping[str, Any] | None:
-    """Kayıt ucu yeni öğeleri case'le aynı işlemde özete ekler: taslak o özetle denetlenir.
-    Özet yoksa (None) kapsam öğesi tanımlılığı kayıtta da denetlenmez."""
-    if denetim_ozeti is None or not ogeler:
-        return denetim_ozeti
-    eski = [o for o in denetim_ozeti.get("coverage_items") or [] if isinstance(o, Mapping)]
-    return {**denetim_ozeti, "coverage_items": [*eski, *ogeler]}
+    """K8: kayıt ucunun 422 denetimi (`manuel.kapsam_ogesi_hatalari`; özet yoksa öğe eklenemez).
+    `mevcut_kimlikler` None ise denetim özetinin kimlikleri (canlı `output_check`)."""
+    if not ogeler:
+        return []
+    if denetim_ozeti is None:
+        return [
+            f"{manuel.YENI_KAPSAM_ALANI}: güncel üretimin kayıtlı özeti yok; yeni kapsam öğesi "
+            "eklenemez"
+        ]
+    if mevcut_kimlikler is None:
+        mevcut_kimlikler = {
+            str(o.get("id"))
+            for o in denetim_ozeti.get("coverage_items") or []
+            if isinstance(o, Mapping)
+        }
+    return manuel.kapsam_ogesi_hatalari(list(ogeler), mevcut_kimlikler, kabul_kriterleri)
 
 
 def draft_problems(
@@ -314,6 +310,7 @@ def draft_problems(
     *,
     tekrar: str | None = None,
     yeni_ogeler: Sequence[Mapping[str, Any]] = (),
+    mevcut_kimlikler: Iterable[str] | None = None,
 ) -> list[str]:
     """Taslağın uyarıları: `content_errors` (kayıt ucunun 422 denetimiyle aynı; şema + AC atıfı +
     yeni kapsam öğeleri eklenmiş denetim özetine göre tutarlılık) + yeni öğe sorunları + tekrar.
@@ -327,7 +324,7 @@ def draft_problems(
     temiz = ai_etiketini_ayikla(case)
     ozet = _ozet_yeni_ogelerle(denetim_ozeti, yeni_ogeler)
     uyarilar = content_errors(temiz, kabul_kriterleri, ozet=ozet, manuel=True)
-    uyarilar += _yeni_oge_sorunlari(yeni_ogeler, kabul_kriterleri, denetim_ozeti)
+    uyarilar += _yeni_oge_sorunlari(yeni_ogeler, kabul_kriterleri, denetim_ozeti, mevcut_kimlikler)
     if tekrar:
         uyarilar.append(f"(kök): mevcut {tekrar} case'iyle aynı içerik; kaydedilemez")
         return uyarilar
@@ -453,23 +450,6 @@ def kisisel_veri_kontrol(session: Session, user: Principal, talimat: str, form_j
     raise KodluHata(422, "kisisel_veri", KISISEL_VERI_METNI)
 
 
-def _onkosullar(session: Session, req: Requirement) -> None:
-    """Kayıt ucunun (`manuel.create_manual`) ön koşulları, aynı sıra ve kodlarla (§4.4)."""
-    service._ajan_urunu_engeli(session, req.id)
-    if req.durum in manuel.URETIM_SURUYOR:
-        raise manuel.UretimSuruyor(
-            "Bu gereksinimde süren bir case üretimi var; bitmesini bekleyip yeniden deneyin"
-        )
-    engel = service.requirement_change_reason(req)  # durum CASE_KULLANILIR + PO onayı güncel
-    if engel is not None:
-        raise service.RequirementChanged(engel)
-    service._jira_po_etiketi_denetle(req)
-    if deepen.running(session, req.id):
-        raise manuel.UretimSuruyor(
-            "Bu gereksinimde süren bir derinleştirme var; bitmesini bekleyip yeniden deneyin"
-        )
-
-
 def _yuk_temizle(session: Session, talimat: str, form: dict[str, Any] | None) -> tuple[str, Any]:
     """İş yüküne (ve modele) giden talimat ve form: TCKN/IBAN kalıcı etiketle maskeli (yalnız
     talimat; form case içeriğidir, sentetik test değerini bozmamak için dokunulmaz), bilinen gizli
@@ -504,8 +484,9 @@ def start_assist(
     sir_kontrol(talimat, form_json)
     kisisel_veri_kontrol(session, user, talimat, form_json)
     hiz_kontrol(session, user)
-    req = service.get_requirement(session, requirement_id)
-    _onkosullar(session, req)
+    # Kayıt ucuyla aynı ön koşullar ve 409 kodları (§4.4): ajan_urunu, uretim_suruyor
+    # (üretim / derinleştirme), cakisma (durum / PO onayı), kapi_kapali (Jira PO etiketi).
+    req = manuel.on_kosullar(session, requirement_id)
     talimat, form = _yuk_temizle(session, talimat, form)
     wf_id, job_id = start_workflow(
         session.connection(),
@@ -600,6 +581,7 @@ def run_assist(
         kabul = list(req.kabul_kriterleri or [])
         mevcut = {f"U{tc.uretim_no}-{tc.sira_no}": dict(tc.icerik or {}) for tc in guncel}
         eslem, gizliler = testveri.gizli_eslemi(s), testveri.gizli_degerler(s)
+        kimlikler = manuel.mevcut_kapsam_kimlikleri(s, req, denetim)
 
     # AP Guard (v4.1 §5.4): gereksinim girdisi kararını okur (AP'ye gitmez).
     from tp_core.features.requirements import guard_girdi
@@ -640,7 +622,15 @@ def run_assist(
     with session_scope() as s:
         req = s.get(Requirement, rid)
         tekrar = tekrar_ref(s, req, taslak, guncel_caseler(s, req)) if taslak and req else None
-        uyarilar = draft_problems(taslak, kabul, denetim, mevcut, tekrar=tekrar, yeni_ogeler=yeni)
+        uyarilar = draft_problems(
+            taslak,
+            kabul,
+            denetim,
+            mevcut,
+            tekrar=tekrar,
+            yeni_ogeler=yeni,
+            mevcut_kimlikler=kimlikler,
+        )
         if maskeli:
             uyarilar.append(MASKELI_TASLAK_UYARISI)
         # Not ve uyarılar model/taslak metni taşır: bilinen gizli değerler maskelenir.

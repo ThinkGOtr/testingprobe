@@ -185,7 +185,7 @@ def test_uyarilar_taslakla_birlikte_doner(api: TestClient, engine: Engine, hazir
     assert sonuc["yeni_kapsam_ogeleri"] == [YENI_OGE, cakisan]
     uyarilar = sonuc["uyarilar"]
     assert not any(u.startswith("covers:") for u in uyarilar), uyarilar
-    assert "yeni_kapsam_ogeleri[1].id: özette zaten var: EP-I1" in uyarilar
+    assert "yeni_kapsam_ogeleri[1].id: mevcut kapsam öğesiyle çakışıyor: EP-I1" in uyarilar
     assert any(u.startswith("title: mevcut U1-2") for u in uyarilar)
 
 
