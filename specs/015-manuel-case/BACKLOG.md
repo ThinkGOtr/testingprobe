@@ -4,7 +4,7 @@ Engelleyici ve önemli bulgular kapatıldı. Aşağıdakiler PR'ı bekletmeyen k
 
 ## Kapıda bekleyen (main öncesi)
 
-- **Canlı eval: `case-manual`** — `rules/evaluations.yaml` kaydı `pending` (v2, 7 vaka). Anayasa X gereği
+- **Canlı eval: `case-manual`** — `rules/evaluations.yaml` kaydı `pending` (v3, 7 vaka). Anayasa X gereği
   main'e geçiş kapısı. Ücretli model çağrısı: kullanıcı onayıyla `make eval-live A='--bundle case-manual --update-status'`.
   `output: prompt` seçimi grammar ölçümü yapılmadan verildi; canlı turda ölçülmeli.
 - **Canlı eval: asistan** — `rules/assistant/rotalar.json`, `eylem-rotalari.yaml`, `oneriler.yaml`,
