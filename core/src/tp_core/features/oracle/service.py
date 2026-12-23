@@ -552,17 +552,19 @@ def gereksinim_kontrolu_kuyruga_al(
     )
 
 
-def uretim_sonrasi(session: Session, requirement_id: uuid.UUID) -> uuid.UUID | None:
-    """Case yazımı kancası (`cases.service.store_cases`; portal üretimi, IDE/MCP taslakları):
-    gereksinimin geçerli (onaylı, bayat olmayan) bir karar tablosu varsa case'leri için kontrol
-    işlerini açar; yoksa iş açılmaz (kontrol edilecek bir şey yok).
+def uretim_sonrasi(
+    session: Session, requirement_id: uuid.UUID, neden: str = "case_uretildi"
+) -> uuid.UUID | None:
+    """Case yazımı kancası (`cases.service.store_cases`; portal üretimi, IDE/MCP taslakları; 015
+    elle case `neden="manuel"`): gereksinimin geçerli (onaylı, bayat olmayan) bir karar tablosu
+    varsa case'leri için kontrol işlerini açar; yoksa iş açılmaz (kontrol edilecek bir şey yok).
 
     Tablosu olmayan gereksinimde kontrol kaydı da olmaz; ilk tablo onaylanınca Ş1'in
     `oracle.check_requirement` işi tüm case'leri (kapsamayanlar `kapsam_disi`) kaydeder.
     """
     if not gecerli_tablolar(session, requirement_id):
         return None
-    return gereksinim_kontrolu_kuyruga_al(session, requirement_id, "case_uretildi")
+    return gereksinim_kontrolu_kuyruga_al(session, requirement_id, neden)
 
 
 def karar_sonrasi(session: Session, tc: TestCase) -> uuid.UUID | None:

@@ -338,13 +338,15 @@ def case_kalitesi(session: Session, requirement_id: uuid.UUID | None = None) -> 
     for rid, no, kanal, surum in uretim_satirlari:
         uretim_surumu[(rid, no)] = _surum_etiketi(surum, kanal)
         son_uretim[rid] = max(son_uretim.get(rid, no), no)
+    # Sürüm başına case sayısı yalnız modelin ürettiği case'ler (015 review Ö4): elle case ve
+    # metamorfik türetme (`ai_generated=False`) üretimin numarasını taşısa da sürümün çıktısı değil.
     case_sayisi: dict[tuple[uuid.UUID, int], int] = {
         (rid, no): int(n)
         for rid, no, n in session.execute(
             _filtre(
-                select(TestCase.requirement_id, TestCase.uretim_no, func.count()).group_by(
-                    TestCase.requirement_id, TestCase.uretim_no
-                ),
+                select(TestCase.requirement_id, TestCase.uretim_no, func.count())
+                .where(TestCase.ai_generated.is_(True))
+                .group_by(TestCase.requirement_id, TestCase.uretim_no),
                 TestCase.requirement_id,
             )
         ).all()
