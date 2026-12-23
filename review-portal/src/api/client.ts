@@ -327,7 +327,8 @@ export const api = {
     caseUyarla(
       nesne(
         await istek<unknown>("POST", `/requirements/${yol(reqId)}/cases`, {
-          govde: { icerik: g.icerik, yardim_call_id: g.yardim_call_id ?? null },
+          // §4.4 K8: yeni kapsam öğeleri yalnız varsa gönderilir (eski core alanı tanımaz).
+          govde: { icerik: g.icerik, yardim_call_id: g.yardim_call_id ?? null, ...(g.yeni_kapsam_ogeleri?.length ? { yeni_kapsam_ogeleri: g.yeni_kapsam_ogeleri } : {}) },
           kaynak: CASE_KAYNAGI,
         }),
       ),

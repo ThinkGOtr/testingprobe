@@ -83,7 +83,7 @@ import { musteriCiScriptleri } from "./musteriCi";
 import { algilananDil, csharpCiktisi, JAVA_KONTROL_ACIKLAMASI, javaAdimlari, javaWebCiktisi, javaYerelGecti, kodDilleriYaniti, kurulumPrSifirla, kurulumPrYaniti, mockDilDurumu, pythonCiktisi } from "./diller";
 import { asistanMockSifirla, asistanRotalari } from "./asistan";
 import { modelUretimiBaslat, onayliModel, tasarimModeliRotalari, type ModelBaglami } from "./tasarimModeli";
-import { manuelCaseRotalari, manuelCaseSifirla } from "./manuelCase";
+import { kayitOzetiHesapla, manuelCaseRotalari, manuelCaseSifirla } from "./manuelCase";
 import { derinlestirmeRotalari, PLATFORM_REPLAY_MISS, platformGoldenAdi, platformGoldeni, uretimGovdesiniDogrula } from "./derinlestirme";
 import { AJAN_URUNU_CASE_YOK, ajanMockSifirla, ajanProbeRotalari, ajanUrunuBagli } from "./ajanProbe";
 import { guardGorunumu, guardMockSifirla, guardRotalari, mockApDurumu } from "./guard";
@@ -1408,6 +1408,8 @@ function caseSummary(rid: string) {
   return cikti({
     ...o,
     kapsam_matrisi: o.kapsam_matrisi.map(({ kapsayanlar, ...satir }) => ({ ...satir, covered_by_cases: kapsayanlar ?? [] })),
+    // 015 §4.4: elle kaydın / asistan yardımının doğrulama özeti (normalize_ozet biçimi; üretim no taşımaz).
+    kayit_ozeti: ((k) => (k ? { ...k, uretim_no: undefined, kanal: undefined, tur: undefined } : null))(kayitOzetiHesapla(veri, rid)),
   });
 }
 
@@ -2865,6 +2867,7 @@ const ROTALAR: Rota[] = [
     gereksinimOlayi,
     caseCikti,
     yardimHatasi: () => mockSenaryosu("case-yardim-hata"),
+    ajanUrunu: ajanUrunuBagli,
   }),
   ["GET", /^\/cases$/, (_m, q) => caseListesi(q)],
   ["POST", /^\/cases\/([^/]+)\/decision$/, (m, _q, g) => tekliKarar(decodeURIComponent(m[1]), g)],

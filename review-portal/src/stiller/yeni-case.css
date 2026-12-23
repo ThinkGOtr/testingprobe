@@ -5,6 +5,8 @@
 }
 .yeni-case-ust h3 {
   margin: 0 0 var(--space-1);
+  /* Açılışta başlığa verilen odak çerçevesi tüm satırı değil yalnız başlığı çevreler. */
+  width: fit-content;
 }
 .yeni-case-ust h3:focus {
   outline: none;
@@ -62,6 +64,68 @@
 }
 .yeni-case-alan-hata {
   margin: var(--space-0) 0 0;
+}
+/* Kimlikler (AC1, EP-V12, S3) dar ekranda ortadan kırılmaz. */
+.yeni-case .mono {
+  white-space: nowrap;
+}
+.yeni-case input.mono {
+  white-space: normal;
+}
+.yeni-case-acler label {
+  overflow-wrap: anywhere;
+}
+.yeni-case-talimat {
+  overflow-wrap: anywhere;
+}
+/* Kapsam öğeleri tekniğe göre gruplu. */
+.yeni-case-gruplar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.yeni-case-grup-baslik {
+  margin: 0 0 var(--space-0);
+  font-weight: 600;
+}
+.yeni-case-yeni-ogeler {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.yeni-case-oge {
+  align-self: stretch;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2);
+  margin: 0;
+}
+.yeni-case-oge legend {
+  font-weight: 600;
+  padding: 0 var(--space-1);
+}
+.yeni-case-oge-satir {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--space-2);
+}
+.yeni-case-oge-gecersiz {
+  display: block;
+  margin: var(--space-1) 0;
+}
+.yeni-case-ek {
+  border-top: 1px solid var(--border-soft);
+  padding-top: var(--space-2);
+}
+.yeni-case-ek > summary {
+  cursor: pointer;
+  font-weight: 600;
+  width: fit-content;
+}
+.yeni-case-ek[open] > summary {
+  margin-bottom: var(--space-2);
 }
 @media (max-width: 960px) {
   .yeni-case-izgara {

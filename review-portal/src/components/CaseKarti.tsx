@@ -669,11 +669,14 @@ export function CaseKarti({
 
       <footer className="case-alt">
         <span className="soluk kucuk">
-          {/* u2 N11: AI çıktısı olmayan case'te (ilişkiden türetilen, elle) "AI 0 ms" yazılmaz. */}
+          {/* u2 N11: AI çıktısı olmayan case'te (ilişkiden türetilen, elle) "AI 0 ms" yazılmaz. 015 Ö6: elle case
+              asistan yardımıyla yazıldıysa model çağrısı vardır; "model çağrısı yok" yalnız gerçekten yoksa. */}
           {!tc.ai_generated
-            ? tc.kanal !== "manuel" && tc.icerik.tags?.includes("metamorfik")
-              ? "İlişkiden türetildi (model çağrısı yok)"
-              : "Elle yazıldı (model çağrısı yok)"
+            ? tc.kanal === "manuel"
+              ? elleYaziMetni(tc)
+              : tc.icerik.tags?.includes("metamorfik")
+                ? "İlişkiden türetildi (model çağrısı yok)"
+                : "Elle yazıldı (model çağrısı yok)"
             : tc.mode === "replay" || tc.mode === "replay_miss"
               ? "AI: REPLAY — ölçülmedi"
               : `AI ${sure(tc.ai_sure_ms)}`}
@@ -983,6 +986,9 @@ export function DerinlestirmeRozeti({ tur, uretimNo }: { tur?: string; uretimNo?
   );
 }
 
+/** 015 Ö6: elle case'in kaynak metni (`yardim_ile`: asistan yardımıyla yazıldı). */
+export const elleYaziMetni = (tc: Pick<TestCase, "yardim_ile">) => (tc.yardim_ile ? "Elle yazıldı · asistan yardımıyla" : "Elle yazıldı");
+
 /**
  * Case özellikleri listesi (UX-12): tür, risk (yalnız eski case; v3'te risk yok), kabul kriterleri,
  * kaynak; v3 case'te teknik, kapsam, doğrulama noktası, test seviyesi, platform, standartlar.
@@ -1022,7 +1028,7 @@ function CaseOzellikleri({ tc, uretimTuru, children }: { tc: TestCase; uretimTur
             {tc.kanal === "ide" && <span title="Claude Code (MCP submit_draft_cases) kanalından geldi">Claude Code</span>}
             {tc.kanal === "manuel" && (
               <Cip ton="bilgi" title="Test Uzmanı portaldan elle ekledi; AI ölçümlerine girmez" testId="elle-yazildi-rozeti">
-                Elle yazıldı
+                {elleYaziMetni(tc)}
               </Cip>
             )}
             <ReplayRozeti mode={tc.mode} />
