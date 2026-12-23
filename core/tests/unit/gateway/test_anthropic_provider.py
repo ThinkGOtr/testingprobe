@@ -157,7 +157,7 @@ def test_large_purposes_use_prompt_output_mode() -> None:
     from tp_core.gateway.config import load_model_table
 
     tablo = load_model_table(REAL_RULES)
-    for amac in ("case_generation", "design_model", "case_deepening"):
+    for amac in ("case_generation", "design_model", "case_deepening", "case_manual_assist"):
         assert tablo.purpose(amac).params.get("output") == "prompt", amac
 
 

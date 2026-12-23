@@ -77,6 +77,8 @@ IZINLER: Final[dict[str, frozenset[str]]] = {
     "requirement.po_reject_free_text": _r(PO),
     "baseline.manage": _r(PO),
     "case.generate": _r(TESTER),
+    # 015 K3: elle case ekleme ve formdaki asistan yardımı yalnız Test Uzmanı (specs/015 §4.3).
+    "case.create": _r(TESTER),
     "case.decide": _r(TESTER),
     "case.approve": _r(ANALYST),
     "case.publish": _r(TESTER),

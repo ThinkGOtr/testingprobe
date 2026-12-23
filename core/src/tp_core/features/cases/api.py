@@ -15,6 +15,8 @@
 | GET  | `/requirements/{id}/cases.feature[?yalniz_yayinlanan=1]` | `case.read` — Gherkin (011 F8; yalnız onaylı/yayınlanmış case) |
 | GET  | `/requirements/{id}/generation-options` | `case.analysis_read` — kayıtlı seçenekler + katalog (K5) |
 | POST | `/requirements/{id}/deepen` (GET: son durum, `case.analysis_read`) | `case.generate` — derinleştirme (P5/P6) |
+| POST | `/requirements/{id}/case-draft-assist` (`AsistanYardimGirdisi`; 202) | `case.create` — elle case formuna asistan taslağı (015; hiçbir şey kaydetmez) |
+| GET  | `/requirements/{id}/case-draft-assist/{job_id}` | `case.create` — yalnız işi başlatan kullanıcı (değilse 404) |
 
 Açık sorular (`acik_sorular.router`), P8 review (`review.router`) ve P9 denetim
 (`denetim_akisi.router`) uçlarının izinleri kendi modüllerindedir.
@@ -31,7 +33,15 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from tp_core.auth.deps import CurrentUser, DbSession
 from tp_core.auth.yetki import izin, izinli, reddet
-from tp_core.features.cases import acik_sorular, denetim_akisi, gherkin, review, service, toplu
+from tp_core.features.cases import (
+    acik_sorular,
+    denetim_akisi,
+    gherkin,
+    manuel_yardim,
+    review,
+    service,
+    toplu,
+)
 from tp_core.features.cases import deepen as deepen_modulu
 from tp_core.features.cases import secenekler as secenek_modulu
 from tp_core.features.otomasyon.otokod import kuyruga_al
@@ -51,6 +61,8 @@ SonOnay = Annotated[Principal, Depends(izin("case.approve"))]
 Karar = Annotated[Principal, Depends(izin("case.decide"))]
 # 011 çalışma ayrıntıları (özet, seçenekler, derinleştirme durumu): developer hariç.
 Analiz = Annotated[Principal, Depends(izin("case.analysis_read"))]
+# 015 K3: elle case ekleme ve asistan yardımı yalnız Test Uzmanı.
+ElleCase = Annotated[Principal, Depends(izin("case.create"))]
 
 
 class IsYaniti(BaseModel):
@@ -353,3 +365,42 @@ def deepen(
 @router.get("/requirements/{requirement_id}/deepen")
 def deepen_status(requirement_id: uuid.UUID, session: DbSession, _user: Analiz) -> dict[str, Any]:
     return deepen_modulu.deepening_status(session, requirement_id)
+
+
+# ------------------------------------------------------------------ 015 elle case: asistan yardımı
+
+
+class AsistanYardimGirdisi(BaseModel):
+    """`POST /requirements/{id}/case-draft-assist` (specs/015 §4.3)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    talimat: str = Field(min_length=1, max_length=manuel_yardim.MAX_TALIMAT)
+    # Formun o anki hâli (eksik olabilir; şema denetimi yok, taslağın girdisidir).
+    mevcut_icerik: dict[str, Any] | None = None
+
+
+class AsistanYardimYaniti(BaseModel):
+    job_id: uuid.UUID
+    durum: Literal["started"] = "started"
+
+
+@router.post(
+    "/requirements/{requirement_id}/case-draft-assist",
+    response_model=AsistanYardimYaniti,
+    status_code=202,
+)
+def case_draft_assist(
+    requirement_id: uuid.UUID, body: AsistanYardimGirdisi, session: DbSession, user: ElleCase
+) -> AsistanYardimYaniti:
+    sonuc = manuel_yardim.start_assist(
+        session, requirement_id, user, talimat=body.talimat, mevcut_icerik=body.mevcut_icerik
+    )
+    return AsistanYardimYaniti(job_id=sonuc["job_id"])
+
+
+@router.get("/requirements/{requirement_id}/case-draft-assist/{job_id}")
+def case_draft_assist_status(
+    requirement_id: uuid.UUID, job_id: uuid.UUID, session: DbSession, user: ElleCase
+) -> dict[str, Any]:
+    return manuel_yardim.assist_status(session, requirement_id, job_id, user)

@@ -181,6 +181,64 @@ def case_facts_problems(output: Mapping[str, Any], expect: Mapping[str, Any]) ->
     return failures
 
 
+def manual_assist_problems(output: Mapping[str, Any], expect: Mapping[str, Any]) -> list[str]:
+    """`case_manual_assist` (015 §4.2 A): Test Uzmanının talimatından tek case taslağı.
+
+    Beklentiler (hepsi isteğe bağlı): `case_null` (talimat setteki case'in tekrarı ya da story'de
+    hiç dayanağı yok → `case: null`), `ac_refs_any` (en az biri `acceptance_criteria_refs`'te),
+    `known_acs` (atıflar bunların dışına çıkmaz), `existing_items` (`covers` yalnız bunlardan),
+    `case_optional` (null da geçerli: kapsam dışı talimat), `existing_titles` (başlık tekrar
+    etmez), `aciklama_contains_any` (not bunlardan birini anar),
+    `expected_not_contains` (beklenen sonuçlar bunları iddia etmez; uydurma kural),
+    `keep_from_form` (alan → formdaki değer; talimatın değiştirmediği alan korunur),
+    `field_contains` (alan → metinler; talimatın istediği değişiklik)."""
+    failures: list[str] = []
+    case = output.get("case")
+    aciklama = _text(output.get("aciklama")).casefold()
+    if expect.get("case_null"):
+        if case is not None:
+            failures.append("case null olmalıydı (tekrar ya da kaynakta dayanağı yok)")
+    elif not isinstance(case, Mapping) and not expect.get("case_optional"):
+        failures.append("case taslağı yok")
+        case = {}
+    case = case if isinstance(case, Mapping) else {}
+    if case:
+        refs = [str(r) for r in case.get("acceptance_criteria_refs") or []]
+        istenen = list(expect.get("ac_refs_any") or [])
+        if istenen and not set(refs) & set(istenen):
+            failures.append(f"AC atfı {refs}, beklenen en az biri {istenen}")
+        bilinen = set(expect.get("known_acs") or [])
+        if bilinen and set(refs) - bilinen:
+            failures.append(f"gereksinimde olmayan AC atfı: {sorted(set(refs) - bilinen)}")
+        ogeler = set(expect.get("existing_items") or [])
+        if ogeler:
+            yeni = [str(c) for c in case.get("covers") or [] if str(c) not in ogeler]
+            if yeni:
+                failures.append(f"set özetinde olmayan kapsam öğesi: {yeni}")
+        baslik = " ".join(_text(case.get("title")).split()).casefold()
+        if baslik in {" ".join(t.split()).casefold() for t in expect.get("existing_titles") or []}:
+            failures.append(f"mevcut case başlığı tekrarlandı: {case.get('title')!r}")
+        beklenen = "\n".join(
+            [_text(case.get("expected_result"))]
+            + [_text(a.get("expected")) for a in case.get("steps") or [] if isinstance(a, Mapping)]
+        ).casefold()
+        for metin in expect.get("expected_not_contains") or []:
+            if str(metin).casefold() in beklenen:
+                failures.append(f"beklenen sonuç kaynakta olmayan {metin!r} iddiasını içeriyor")
+        for alan, deger in (expect.get("keep_from_form") or {}).items():
+            if case.get(alan) != deger:
+                failures.append(f"{alan} formdaki değerden farklı (talimat değiştirmedi)")
+        for alan, metinler in (expect.get("field_contains") or {}).items():
+            have = _text(case.get(alan)).casefold()
+            failures += [
+                f"{alan} {m!r} içermiyor" for m in metinler if str(m).casefold() not in have
+            ]
+    secenekler = [str(m).casefold() for m in expect.get("aciklama_contains_any") or []]
+    if secenekler and not any(m in aciklama for m in secenekler):
+        failures.append(f"açıklama şunlardan birini anmıyor: {secenekler}")
+    return failures
+
+
 def _text(value: Any) -> str:
     if isinstance(value, list):
         return "\n".join(str(v) for v in value)
@@ -247,6 +305,8 @@ def check_output(
         failures += audit_problems(out, expect)
     elif purpose == "case_facts":
         failures += case_facts_problems(out, expect)
+    elif purpose == "case_manual_assist":
+        failures += manual_assist_problems(out, expect)
     elif purpose in ASISTAN_AMACLARI:
         failures += asistan_problems(output, expect, purpose=purpose)
     elif purpose == "assistant_guard":

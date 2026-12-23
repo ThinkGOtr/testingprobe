@@ -27,6 +27,8 @@ PURPOSES = {
     "decision_table_draft": "decision-table-draft",
     # 012 test kalite doğrulama: case değer çıkarma (karar tablosu kontrolü).
     "case_facts": "case-facts",
+    # 015 elle case formu asistan yardımı (ANALIZ §4.2 A).
+    "case_manual_assist": "case-manual",
 }
 
 

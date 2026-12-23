@@ -1,0 +1,124 @@
+{
+  "kind": "call",
+  "purpose": "case_manual_assist",
+  "golden": "kredi-limiti-kaldir/TPD-1",
+  "note": "Elle case asistan yardımı golden'ı (015 Ş3). Elle hazırlandı (model çıktısı değil). Mevcut set olarak TPD-1 ana case_generation golden'ı varsayılır: taslak mevcut EP-I2 (limit aşımı) ve EP-V6 (limit içi) öğelerine bağlıdır, yeni kapsam öğesi yoktur; limiti aşan sepetten ürün kaldırma geçişi mevcut case'lerde yoktur (tekrar değil). Tutarlar demo fiyatlarından: P-004 30,00 TL, P-002 15,00 TL (kampanyasız); 2.100,00 TL > 2.000,00 TL (bayi1 limiti), kaldırma sonrası 1.800,00 TL ≥ 750,00 TL (AC3 minimum) ve ≤ limit. Girdi beyanı story bloğunu ve talimat bloğunu denetler (mevcut set ve form blokları değişkendir; beyana girmez). Senaryo dizinindedir: amaçta ana golden yoktur, her talimat kendi senaryo dizinindedir (`manuel_yardim`, replay anahtarı story golden adı).",
+  "input_match": {
+    "sources": [
+      "jira:TPD-1",
+      "jira:TPD-1:talimat"
+    ],
+    "acceptance_criteria": [
+      "AC1: Bayi katalogda bir ürün için \"Sepete ekle\" butonuna bastığında ürün sepete eklenir ve sepet sayacı artar.",
+      "AC2: Kampanyalı üründe her 6 adette 1 adet bedava verilir: bayi 5 adet öder, 1 adet bedava alır (6 adette 1, 12 adette 2 bedava).",
+      "AC3: Kampanyasız siparişlerde minimum sipariş tutarı 750,00 TL'dir; altında \"Minimum sipariş tutarı 750,00 TL\" uyarısı gösterilir ve onay butonu pasif olur.",
+      "AC4: Sipariş tutarı bayinin kredi limitini aşarsa \"Kredi limiti aşıldı\" uyarısı gösterilir ve sipariş onaylanamaz.",
+      "AC5: Sipariş onaylandığında sipariş numarası gösterilir ve sipariş, sipariş geçmişinde listelenir.",
+      "AC6: Kampanyalı siparişlerde minimum sipariş tutarı şartı aranmaz."
+    ],
+    "contains": [
+      "Bayi, katalogdan ürünleri sepete ekleyip kampanya indirimiyle siparişini onaylayabilmelidir.",
+      "Kredi limiti aşılmış sepetten bir ürünü Kaldır ile çıkarınca uyarının kalktığını ve siparişin onaylanabildiğini test et."
+    ]
+  },
+  "output": {
+    "case": {
+      "title": "Kredi limiti aşılan sepetten ürün kaldırılınca uyarı kalkar ve sipariş onaylanabilir",
+      "type": "positive",
+      "technique": [
+        "EP"
+      ],
+      "covers": [
+        "EP-I2",
+        "EP-V6"
+      ],
+      "priority": "P2",
+      "priority_rationale": "Sepeti azaltan bayi limit uyarısı kalkmazsa siparişini veremez, ancak sepeti boşaltıp yeniden kurabilir (geçici çözüm var); olasılık düşük, iş kritikliği orta.",
+      "acceptance_criteria_refs": [
+        "AC4"
+      ],
+      "platform": null,
+      "test_level": "SYSTEM",
+      "verification_point": "UI",
+      "requires_real_device": false,
+      "standard_refs": [],
+      "readiness": "ready",
+      "assumption_refs": [],
+      "open_question_refs": [],
+      "preconditions": [
+        "Sepet boş",
+        "bayi1 (Merkez Bayi) kredi limiti 2.000,00 TL",
+        "Sepette kampanyalı ürün yok"
+      ],
+      "test_data": [
+        {
+          "name": "bayi kullanıcısı (kredi limiti 2.000,00 TL)",
+          "value": "bayi1 / Demo123!",
+          "class": null,
+          "synthetic": true,
+          "is_attack_payload": false
+        },
+        {
+          "name": "limiti aşan kampanyasız sepet (2.100,00 TL)",
+          "value": "P-004 × 60; P-002 × 20",
+          "class": "EP-I2",
+          "synthetic": true,
+          "is_attack_payload": false
+        },
+        {
+          "name": "kaldırma sonrası sepet (1.800,00 TL)",
+          "value": "P-004 × 60",
+          "class": "EP-V6",
+          "synthetic": true,
+          "is_attack_payload": false
+        }
+      ],
+      "steps": [
+        {
+          "id": "S1",
+          "action": "Giriş sayfasını aç",
+          "data": null,
+          "expected": "Giriş formu görüntülenir"
+        },
+        {
+          "id": "S2",
+          "action": "Bayi kullanıcısıyla giriş yap",
+          "data": "bayi1 / Demo123!",
+          "expected": "Katalog sayfası \"Merkez Bayi\" oturumuyla görüntülenir"
+        },
+        {
+          "id": "S3",
+          "action": "\"Şeftalili Soğuk Çay 1L\" (P-004) kartında adedi 60 yapıp \"Sepete ekle\" butonuna bas",
+          "data": "P-004 × 60",
+          "expected": "Ürün sepete eklenir"
+        },
+        {
+          "id": "S4",
+          "action": "\"Limonata 330ml\" (P-002) kartında adedi 20 yapıp \"Sepete ekle\" butonuna bas",
+          "data": "P-002 × 20",
+          "expected": "Sepet sayacı 80 olur"
+        },
+        {
+          "id": "S5",
+          "action": "Üst menüden sepete git",
+          "data": null,
+          "expected": "Toplam 2.100,00 TL kredi limitini (2.000,00 TL) aşar; \"Kredi limiti aşıldı\" uyarısı görünür ve \"Siparişi onayla\" butonu pasiftir"
+        },
+        {
+          "id": "S6",
+          "action": "P-002 satırında \"Kaldır\" butonuna bas",
+          "data": null,
+          "expected": "P-002 satırı sepetten çıkar; toplam 1.800,00 TL olur, \"Kredi limiti aşıldı\" uyarısı görünmez ve \"Siparişi onayla\" butonu aktiftir"
+        }
+      ],
+      "expected_result": "Ürün kaldırılıp toplam 1.800,00 TL'ye inince \"Kredi limiti aşıldı\" uyarısı gösterilmez ve sipariş onaylanabilir",
+      "teardown": [
+        "Sepeti boşalt"
+      ],
+      "tags": [
+        "AI-generated"
+      ]
+    },
+    "aciklama": "AC4'e bağlı yeni bir case yazdım: limiti aşan kampanyasız sepette (2.100,00 TL) uyarı görülür, bir ürün kaldırılınca toplam 1.800,00 TL'ye iner ve uyarı kalkar. Mevcut EP-I2 ve EP-V6 kapsam öğelerini kullandım; mevcut set limit aşımını ve limit içi siparişi ayrı ayrı sınıyor, aşımdan sonra sepeti düzeltme geçişini sınamıyor. Tutarlar test verisindeki fiyatlardan hesaplandı."
+  }
+}

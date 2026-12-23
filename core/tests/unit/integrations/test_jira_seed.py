@@ -425,6 +425,10 @@ def _golden_specs() -> list[tuple[str, dict]]:
         # Platform eki golden'ları (011 F4) seçenek bloğunu da beyan eder: story şablonu değil.
         if "/platform-" in ad:
             continue
+        # Elle case asistan yardımı golden'ları (015) talimat bloğunu da beyan eder: story şablonu
+        # değil (story bloğu beyanı ana case_generation golden'ıyla aynıdır).
+        if ad.startswith("case_manual_assist/"):
+            continue
         if any(src.startswith("jira:") for src in spec.get("sources") or []):
             out.append((ad, spec))
     return out
