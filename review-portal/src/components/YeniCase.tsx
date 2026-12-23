@@ -6,6 +6,7 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type R
 import { api } from "../api/client";
 import { ApiError } from "../api/http";
 import {
+  CASE_HAZIRLIKLARI,
   CASE_ONCELIKLERI,
   CASE_TEKNIKLERI,
   CASE_TURLERI,
@@ -13,6 +14,7 @@ import {
   TEST_SEVIYELERI,
   type CaseTeknigi,
   type CaseTestVerisi,
+  type CaseUretimOzeti,
   type CaseYardimDurumu,
   type KabulKriteri,
   type TestAdimi,
@@ -58,7 +60,10 @@ export function YeniCaseBolumu({
   acler,
   kaydedildi,
   kapat,
+  ozet = null,
 }: {
+  /** Gereksinimin EN SON üretiminin özeti: kapsam öğesi / varsayım / açık soru seçicileri yalnız bunu sunar. */
+  ozet?: CaseUretimOzeti | null;
   requirementId: string;
   /** Gereksinimin kabul kriterleri (atıf seçimi; en az biri zorunlu, K7). */
   acler: readonly KabulKriteri[];
@@ -113,6 +118,7 @@ export function YeniCaseBolumu({
           kaydedildi={kaydedildi}
           vazgec={kapat}
           asistanTaslagi={uygulamaNo > 0}
+          ozet={ozet}
         />
       </div>
     </section>
@@ -131,7 +137,10 @@ function YeniCaseFormu({
   kaydedildi,
   vazgec,
   asistanTaslagi,
+  ozet,
 }: {
+  /** Gereksinimin en son üretiminin özeti (kimlik seçicileri); yoksa kapsam öğesi serbest metin. */
+  ozet: CaseUretimOzeti | null;
   kimlik: string;
   requirementId: string;
   acler: readonly KabulKriteri[];
@@ -183,7 +192,7 @@ function YeniCaseFormu({
 
   async function kaydet(ev: FormEvent) {
     ev.preventDefault();
-    const h = istemciHatalari(icerik, acler);
+    const h = istemciHatalari(icerik, acler, ozet);
     setIstemci(h);
     if (h.length) {
       islem.temizle();
@@ -234,6 +243,44 @@ function YeniCaseFormu({
       return { ...c, acceptance_criteria_refs: m.includes(ref) ? m.filter((x) => x !== ref) : acler.map((a) => a.ref).filter((x) => x === ref || m.includes(x)) };
     });
 
+  // 015: kapsam öğesi / varsayım / açık soru seçicileri yalnız gereksinimin EN SON üretiminin kimliklerini sunar
+  // (eski üretimin kimliği sunucuda 422). Formda listede olmayan kimlik (ör. asistan taslağından) ayrıca söylenir.
+  const ozetOgeleri = ozet?.coverage_items ?? [];
+  type ListeAlani = "covers" | "assumption_refs" | "open_question_refs";
+  const listeDegistir = (alan: ListeAlani, deger: string) =>
+    setIcerik((c) => {
+      const m = (c[alan] ?? []).filter((x) => x.trim());
+      return { ...c, [alan]: m.includes(deger) ? m.filter((x) => x !== deger) : [...m, deger] };
+    });
+  const tanimsiz = (alan: ListeAlani, bilinen: string[]) => {
+    const l = (icerik[alan] ?? []).map((x) => x.trim()).filter((x) => x && !bilinen.includes(x));
+    return l.length ? (
+      <p className="kucuk uyari-metin" data-testid={`yeni-case-tanimsiz-${alan}`}>
+        Son üretimde tanımlı değil (sunucu reddeder): <span className="mono">{l.join(", ")}</span>{" "}
+        <button type="button" className="baglanti-dugme" onClick={() => setIcerik((c) => ({ ...c, [alan]: (c[alan] ?? []).filter((x) => bilinen.includes(x.trim())) }))}>
+          Kaldır
+        </button>
+      </p>
+    ) : null;
+  };
+  const atifSecici = (alan: "assumption_refs" | "open_question_refs", baslik: string, secenekler: { id: string; metin: string }[]) => (
+    <div className="alan" role="group" aria-label={baslik}>
+      <span className="kucuk">{baslik}</span>
+      {secenekler.length === 0 ? (
+        <p className="soluk kucuk">Son üretimde kayıt yok.</p>
+      ) : (
+        <div className="yeni-case-acler">
+          {secenekler.map((o) => (
+            <label key={o.id}>
+              <input type="checkbox" checked={(icerik[alan] ?? []).includes(o.id)} onChange={() => listeDegistir(alan, o.id)} /> <strong className="mono">{o.id}</strong>{" "}
+              <span className="soluk">{o.metin}</span>
+            </label>
+          ))}
+        </div>
+      )}
+      {tanimsiz(alan, secenekler.map((o) => o.id))}
+    </div>
+  );
   const genel = hatalar.filter((h) => h.alan === null);
   const hazirDegil = (icerik.readiness ?? "ready") !== "ready";
 
@@ -378,41 +425,77 @@ function YeniCaseFormu({
         {alanMesaji("technique")}
       </fieldset>
 
-      <div className="alan">
-        <label htmlFor={id("covers")}>
-          Kapsadığı öğeler <span aria-hidden="true">*</span>
-        </label>
-        <input
-          id={id("covers")}
-          className="mono"
-          placeholder="EP-V1, BV-2"
-          value={(icerik.covers ?? []).join(",")}
-          onChange={(ev) => yaz("covers", ev.target.value.split(","))}
-          {...a11y("covers", `${id("covers")}-ipucu`)}
-        />
-        <span id={`${id("covers")}-ipucu`} className="soluk kucuk">
-          Virgülle ayırın. Kimlik öneki seçili teknikle uyumlu olmalı ({TEKNIK_ONEK_IPUCU}); tanımsız öğe sunucuda reddedilir.
-        </span>
-        {alanMesaji("covers")}
-      </div>
-
-      {(hazirDegil || (icerik.assumption_refs ?? []).length > 0 || (icerik.open_question_refs ?? []).length > 0 || alanHatalari("readiness").length > 0) && (
-        <div className="alan" id={id("readiness")} tabIndex={-1} data-testid="yeni-case-hazirlik">
-          <Uyari baslik={`Hazır olma durumu: ${CASE_HAZIRLIK[icerik.readiness ?? "ready"].etiket}`}>
-            {[...(icerik.assumption_refs ?? []), ...(icerik.open_question_refs ?? [])].length > 0 &&
-              `Atıflar: ${[...(icerik.assumption_refs ?? []), ...(icerik.open_question_refs ?? [])].join(", ")}. `}
-            Elle case çoğunlukla "Hazır" yazılır; açık soru ya da varsayım atfı sunucuda tanımlı olmalı.{" "}
-            <button
-              type="button"
-              className="dugme dugme-ikincil dugme-kucuk"
-              onClick={() => setIcerik((c) => ({ ...c, readiness: "ready", assumption_refs: [], open_question_refs: [] }))}
-            >
-              Hazır yap: atıfları boşalt
-            </button>
-          </Uyari>
-          {alanMesaji("readiness")}
+      {ozetOgeleri.length > 0 ? (
+        <fieldset className="alan" id={id("covers")} {...grup("covers", `${id("covers")}-ipucu`)}>
+          <legend>
+            Kapsadığı öğeler <span aria-hidden="true">*</span>
+          </legend>
+          <p id={`${id("covers")}-ipucu`} className="soluk kucuk">
+            Son üretimin (üretim {ozet!.uretim_no}) kapsam öğeleri; önek seçili teknikle uyumlu olmalı ({TEKNIK_ONEK_IPUCU}).
+          </p>
+          <div className="yeni-case-acler">
+            {ozetOgeleri.map((o) => (
+              <label key={o.id}>
+                <input type="checkbox" checked={(icerik.covers ?? []).includes(o.id)} onChange={() => listeDegistir("covers", o.id)} /> <strong className="mono">{o.id}</strong>{" "}
+                <span className="soluk">{o.definition}</span>
+              </label>
+            ))}
+          </div>
+          {tanimsiz("covers", ozetOgeleri.map((o) => o.id))}
+          {alanMesaji("covers")}
+        </fieldset>
+      ) : (
+        <div className="alan">
+          <label htmlFor={id("covers")}>
+            Kapsadığı öğeler <span aria-hidden="true">*</span>
+          </label>
+          <input
+            id={id("covers")}
+            className="mono"
+            placeholder="EP-V1, BV-2"
+            value={(icerik.covers ?? []).join(",")}
+            onChange={(ev) => yaz("covers", ev.target.value.split(","))}
+            {...a11y("covers", `${id("covers")}-ipucu`)}
+          />
+          <span id={`${id("covers")}-ipucu`} className="soluk kucuk">
+            Virgülle ayırın. Kimlik öneki seçili teknikle uyumlu olmalı ({TEKNIK_ONEK_IPUCU}); tanımsız öğe sunucuda reddedilir.
+          </span>
+          {alanMesaji("covers")}
         </div>
       )}
+
+      <fieldset className="alan" id={id("readiness")} {...grup("readiness", `${id("readiness")}-ipucu`)} data-testid="yeni-case-hazirlik">
+        <legend>Hazır olma durumu</legend>
+        <div className="alan">
+          <label htmlFor={`${id("readiness")}-durum`}>Durum</label>
+          <select
+            id={`${id("readiness")}-durum`}
+            value={icerik.readiness ?? "ready"}
+            onChange={(ev) => yaz("readiness", ev.target.value as TestCaseIcerik["readiness"])}
+          >
+            {CASE_HAZIRLIKLARI.map((k) => (
+              <option key={k} value={k}>
+                {CASE_HAZIRLIK[k].etiket}
+              </option>
+            ))}
+          </select>
+        </div>
+        <p id={`${id("readiness")}-ipucu`} className="soluk kucuk">
+          Elle case çoğunlukla "Hazır" yazılır. Varsayıma bağlı ya da soru bekleyen case yalnız son üretimin varsayım / açık sorularına atıf yapabilir.
+        </p>
+        {icerik.readiness === "assumption_dependent" && atifSecici("assumption_refs", "Varsayım atıfları", (ozet?.assumptions ?? []).map((a) => ({ id: a.id, metin: a.statement })))}
+        {icerik.readiness === "blocked" && atifSecici("open_question_refs", "Açık soru atıfları", (ozet?.open_questions ?? []).map((q) => ({ id: q.id, metin: q.question })))}
+        {(icerik.readiness === "ready" && ((icerik.assumption_refs ?? []).length > 0 || (icerik.open_question_refs ?? []).length > 0)) || hazirDegil ? (
+          <button
+            type="button"
+            className="dugme dugme-ikincil dugme-kucuk"
+            onClick={() => setIcerik((c) => ({ ...c, readiness: "ready", assumption_refs: [], open_question_refs: [] }))}
+          >
+            Hazır yap: atıfları boşalt
+          </button>
+        ) : null}
+        {alanMesaji("readiness")}
+      </fieldset>
 
       <div className="alan">
         <label htmlFor={id("preconditions")}>Ön koşullar (her satır bir ön koşul)</label>

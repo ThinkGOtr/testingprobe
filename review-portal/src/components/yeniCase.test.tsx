@@ -14,7 +14,7 @@ import { ayar, mockVerisi } from "../api/mock/handlers";
 import { MANUEL_DURUM_HATASI } from "../api/mock/manuelCase";
 import type { TestCaseIcerik } from "../api/types";
 import { OturumProvider } from "../auth";
-import { bosIcerik, caseYardimDurumuUyarla, formBosMu, icerikTemizle, istemciHatalari, sunucuHatalari, taslagiFormaCevir } from "../lib/yeniCase";
+import { bosIcerik, caseYardimDurumuUyarla, formBosMu, icerikTemizle, istemciHatalari, sonUretimOzeti, sunucuHatalari, taslagiFormaCevir } from "../lib/yeniCase";
 import { oturumAc } from "../test/yardimci";
 import { BildirimProvider } from "./Bildirim";
 import { caseYardimAyari } from "./YeniCase";
@@ -49,8 +49,11 @@ async function formuDoldur(u: UserEvent) {
   const f = within(form());
   await u.type(f.getByLabelText(/^Başlık/), "Geçersiz kuponla sipariş reddedilir");
   await u.click(f.getByRole("checkbox", { name: /^AC1\b/ }));
-  await u.click(f.getByRole("checkbox", { name: /^EP\b/ }));
-  await u.type(f.getByLabelText(/^Kapsadığı öğeler/), "EP-I1");
+  await u.click(within(f.getByRole("group", { name: /^Test tasarım teknikleri/ })).getByRole("checkbox", { name: /^EP\b/ }));
+  // Son üretimin özeti varsa kapsam öğesi listeden seçilir (çekirdek notu 4), yoksa yazılır.
+  const kapsam = f.queryByRole("group", { name: /^Kapsadığı öğeler/ });
+  if (kapsam) await u.click(within(kapsam).getAllByRole("checkbox", { name: /^EP-/ })[0]);
+  else await u.type(f.getByLabelText(/^Kapsadığı öğeler/), "EP-I1");
   await u.type(f.getByLabelText("S1 eylem"), "Geçersiz kupon kodu girin");
   await u.type(f.getByLabelText("S1 beklenen"), "Hata mesajı görünür");
   await u.type(f.getByLabelText("Beklenen sonuç"), "Sipariş oluşmaz");
@@ -365,6 +368,56 @@ describe("Asistana anlat", () => {
   });
 });
 
+describe("son üretimin kimlikleri (çekirdek notu 4)", () => {
+  /** v3 gereksinime daha yeni bir üretim (no 2) eklenir: seçiciler yalnız onun kimliklerini sunar. */
+  function yeniUretimEkle() {
+    const v = mockVerisi();
+    const eski = v.caseUretimleri![V3_GEREKSINIM_ID][0];
+    v.caseUretimleri![V3_GEREKSINIM_ID].push({
+      ...JSON.parse(JSON.stringify(eski)),
+      uretim_no: 2,
+      coverage_items: [{ id: "EP-V9", ac_ref: "AC1", definition: "Yeni üretimin öğesi", valid: true }],
+      assumptions: [{ id: "A9", statement: "Yeni varsayım", owner: "PO" }],
+      open_questions: [],
+    });
+  }
+
+  it("kapsam öğesi ve varsayım seçicileri yalnız en son üretimi sunar", async () => {
+    yeniUretimEkle();
+    await oturumAc("testci");
+    uygulama(`/gereksinimler/${V3_GEREKSINIM_ID}/caseler?yeni=1`);
+    const u = userEvent.setup();
+    const kapsam = await screen.findByRole("group", { name: /^Kapsadığı öğeler/ });
+    expect(within(kapsam).getByRole("checkbox", { name: /EP-V9/ })).toBeInTheDocument();
+    expect(within(kapsam).queryByRole("checkbox", { name: /EP-V1/ })).toBeNull();
+    await u.selectOptions(within(form()).getByLabelText("Durum"), "assumption_dependent");
+    const varsayim = within(form()).getByRole("group", { name: "Varsayım atıfları" });
+    expect(within(varsayim).getByRole("checkbox", { name: /A9/ })).toBeInTheDocument();
+    expect(within(varsayim).queryByRole("checkbox", { name: /^A1\b/ })).toBeNull();
+  });
+
+  it("mock: eski üretimin kapsam öğesi 422 (covers), son üretiminki kabul", async () => {
+    yeniUretimEkle();
+    await oturumAc("testci");
+    const ac = mockVerisi().gereksinimler.find((g) => g.id === V3_GEREKSINIM_ID)!.kabul_kriterleri[0].ref;
+    const icerik = (kapsam: string): TestCaseIcerik => ({
+      ...bosIcerik(),
+      title: `Not ${kapsam}`,
+      acceptance_criteria_refs: [ac],
+      technique: ["EP"],
+      covers: [kapsam],
+      steps: [{ id: "S1", action: "x", data: null, expected: "y" }],
+      expected_result: "z",
+    });
+    const e = (await api.caseOlustur(V3_GEREKSINIM_ID, { icerik: icerik("EP-V1") }).catch((x: unknown) => x)) as ApiError;
+    expect(e.status).toBe(422);
+    expect(e.kod).toBe("case_gecersiz");
+    expect(e.hatalar).toEqual(expect.arrayContaining([expect.stringMatching(/^covers: Kapsam öğesi tanımlı değil: EP-V1/)]));
+    expect(istemciHatalari(icerik("EP-V1"), [{ ref: ac, metin: "" }], sonUretimOzeti(mockVerisi().caseUretimleri![V3_GEREKSINIM_ID]))[0]).toMatchObject({ alan: "covers" });
+    await expect(api.caseOlustur(V3_GEREKSINIM_ID, { icerik: icerik("EP-V9") })).resolves.toMatchObject({ kanal: "manuel", ai_generated: false, mode: null });
+  });
+});
+
 describe("lib/yeniCase kuralları", () => {
   const AC = [
     { ref: "AC1", metin: "a" },
@@ -432,7 +485,7 @@ describe("mock uçları (sözleşme §4.3)", () => {
     await expect(api.caseOlustur("req-tpd-1", { icerik: bosIcerik() })).rejects.toMatchObject({ status: 403 });
     await api.logout();
     await oturumAc("testci");
-    await expect(api.caseOlustur("req-ft-1", { icerik: bosIcerik() })).rejects.toMatchObject({ status: 409, message: MANUEL_DURUM_HATASI });
+    await expect(api.caseOlustur("req-ft-1", { icerik: bosIcerik() })).rejects.toMatchObject({ status: 409, message: MANUEL_DURUM_HATASI, kod: "kapi_kapali" });
     const y = await api.caseYardimBaslat("req-tpd-1", { talimat: "deneme" });
     expect(y.durum).toBe("started");
     await api.logout();
@@ -457,6 +510,7 @@ describe("mock uçları (sözleşme §4.3)", () => {
     };
     const tc = await api.caseOlustur("req-tpd-1", { icerik, yardim_call_id: null });
     expect(tc).toMatchObject({ kanal: "manuel", ai_generated: false, durum: "draft" });
-    await expect(api.caseOlustur("req-tpd-1", { icerik })).rejects.toMatchObject({ status: 409 });
+    await expect(api.caseOlustur("req-tpd-1", { icerik })).rejects.toMatchObject({ status: 409, kod: "ayni_icerik" });
+    expect(tc.mode).toBeNull();
   });
 });
