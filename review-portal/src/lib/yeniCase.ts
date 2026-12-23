@@ -1,7 +1,7 @@
 // 015 elle case ekleme (specs/015-manuel-case/ANALIZ.md §4.1–§4.3): "Yeni case" formunun ve
 // "Asistana anlat" yardımının saf kuralları. Form v3 içerikle çalışır; nihai doğrulama sunucudadır
 // (`content_errors`, 422 `hatalar: ["alan: mesaj"]`). Asistan formu doldurur, kaydı kullanıcı yapar.
-import type { CaseYardimDurumu, CaseTestVerisi, GereksinimDurumu, KabulKriteri, TestAdimi, TestCaseIcerik } from "../api/types";
+import type { CaseUretimOzeti, CaseYardimDurumu, CaseTestVerisi, GereksinimDurumu, KabulKriteri, TestAdimi, TestCaseIcerik } from "../api/types";
 import { caseIcerikUyarla } from "../api/uyum";
 import { TEKNIK_ONEKI } from "./tasarimModeli";
 
@@ -141,7 +141,12 @@ export function icerikTemizle(i: TestCaseIcerik): TestCaseIcerik {
  * Kaydetmeden önceki istemci denetimi (sunucu `content_errors`'ın özeti; asıl karar sunucuda).
  * `acler`: gereksinimin kabul kriterleri (atıf bunlardan biri olmalı, K7).
  */
-export function istemciHatalari(ham: TestCaseIcerik, acler: readonly KabulKriteri[]): FormHatasi[] {
+export function istemciHatalari(
+  ham: TestCaseIcerik,
+  acler: readonly KabulKriteri[],
+  /** Gereksinimin EN SON üretiminin özeti: kapsam öğesi ve atıflar yalnız bunun kimlikleri olabilir (eskisi 422). */
+  ozet?: Pick<CaseUretimOzeti, "coverage_items" | "open_questions" | "assumptions"> | null,
+): FormHatasi[] {
   const i = icerikTemizle(ham);
   const h: FormHatasi[] = [];
   const ekle = (alan: FormAlani | null, mesaj: string) => h.push({ alan, mesaj });
@@ -162,6 +167,14 @@ export function istemciHatalari(ham: TestCaseIcerik, acler: readonly KabulKriter
       return onek && !covers.some((c) => c.startsWith(onek));
     });
     if (eksikOnek.length) ekle("covers", `Seçili teknik için kapsam öğesi yok: ${eksikOnek.map((t) => `${t} → ${(TEKNIK_ONEKI as Record<string, string>)[t]}…`).join(", ")}.`);
+  }
+  if (ozet) {
+    const ogeler = new Set(ozet.coverage_items.map((o) => o.id));
+    const yok = covers.filter((c) => !ogeler.has(c));
+    if (ogeler.size && yok.length) ekle("covers", `Son üretimde tanımlı olmayan kapsam öğesi: ${yok.join(", ")}.`);
+    const tanimli = new Set([...ozet.assumptions.map((a) => a.id), ...ozet.open_questions.map((q) => q.id)]);
+    const atifYok = [...(i.assumption_refs ?? []), ...(i.open_question_refs ?? [])].filter((r) => !tanimli.has(r));
+    if (atifYok.length) ekle("readiness", `Son üretimde tanımlı olmayan atıf: ${atifYok.join(", ")}.`);
   }
   if (i.steps.length === 0) ekle("steps", "En az bir adım ekleyin.");
   const bosEylem = i.steps.filter((s) => !s.action).map((s) => s.id);
@@ -233,4 +246,10 @@ export function caseYardimDurumuUyarla(ham: unknown): CaseYardimDurumu {
     ai_call_id: metinYaDaNull(h.ai_call_id),
     hata: metinYaDaNull(h.hata) ?? (durum === "failed" && !(YARDIM_DURUMLARI as readonly string[]).includes(h.durum as string) ? "Asistan yanıtı okunamadı." : null),
   };
+}
+
+/** Gereksinimin EN SON üretiminin özeti (en büyük `uretim_no`); üretim yoksa null. */
+export function sonUretimOzeti(uretimler: readonly CaseUretimOzeti[] | null | undefined): CaseUretimOzeti | null {
+  if (!uretimler?.length) return null;
+  return uretimler.reduce((a, b) => (b.uretim_no > a.uretim_no ? b : a));
 }

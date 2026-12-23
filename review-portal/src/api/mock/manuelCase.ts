@@ -2,15 +2,15 @@
 //   POST /requirements/{id}/cases                       → elle case (taslak, kanal=manuel, ai_generated=false)
 //   POST /requirements/{id}/case-draft-assist           → 202 {job_id, durum: "started"}; hiçbir şey kaydetmez
 //   GET  /requirements/{id}/case-draft-assist/{job_id}  → running | done | failed (yalnız işi başlatan kullanıcı)
+// Kimlik denetimi (kapsam öğesi, varsayım, açık soru) yalnız EN SON üretimin özetine göredir (core: eskisi 422).
 // Model çağrısı yoktur: taslak talimattan ve gereksinimin kabul kriterlerinden deterministik kurulur;
 // birkaç adım (`arkaPlan`) `running` kalır. `case-yardim-hata` senaryosunda iş `failed` biter.
 import { ApiError } from "../http";
-import type { CaseYardimDurumu, GereksinimDetay, Kullanici, TestCase, TestCaseIcerik } from "../types";
+import type { CaseUretimOzeti, CaseYardimDurumu, GereksinimDetay, Kullanici, TestCase, TestCaseIcerik } from "../types";
 import type { Izin } from "../../lib/yetki";
 import { tutarlilikSorunlari } from "../../lib/caseV3";
-import { TALIMAT_EN_COK, yeniCaseAcilirMi } from "../../lib/yeniCase";
+import { sonUretimOzeti, TALIMAT_EN_COK, yeniCaseAcilirMi } from "../../lib/yeniCase";
 import { TEKNIK_ONEKI } from "../../lib/tasarimModeli";
-import { birlesikOzet } from "./caseV3";
 import { icerikHash, type MockVeri } from "./fixtures";
 import { mockOlayYayinla } from "./olaylar";
 
@@ -54,7 +54,7 @@ export function manuelCaseSifirla(): void {
 const dolu = (x: unknown): x is string => typeof x === "string" && x.trim() !== "";
 
 /** core `content_errors` karşılığı (mock): "alan: mesaj" listesi. */
-function icerikHatalari(i: TestCaseIcerik, g: GereksinimDetay, ozet: ReturnType<typeof birlesikOzet>): string[] {
+function icerikHatalari(i: TestCaseIcerik, g: GereksinimDetay, ozet: CaseUretimOzeti | null): string[] {
   const h: string[] = [];
   if (!dolu(i.title)) h.push("title: Başlık boş olamaz.");
   else if (i.title.length > 120) h.push("title: Başlık en fazla 120 karakter.");
@@ -88,21 +88,21 @@ function icerikHatalari(i: TestCaseIcerik, g: GereksinimDetay, ozet: ReturnType<
 function elleCaseOlustur(b: ManuelCaseBaglami, rid: string, govde: unknown): Record<string, unknown> {
   const k = b.izinGerekli("case.create");
   const g = b.gereksinim(rid);
-  if (!yeniCaseAcilirMi(g.durum)) throw new ApiError(409, MANUEL_DURUM_HATASI, { kod: "cakisma" });
-  if (g.po?.durum !== "approved") throw new ApiError(409, MANUEL_PO_HATASI, { kod: "cakisma" });
+  if (!yeniCaseAcilirMi(g.durum)) throw new ApiError(409, MANUEL_DURUM_HATASI, { kod: "kapi_kapali" });
+  if (g.po?.durum !== "approved") throw new ApiError(409, MANUEL_PO_HATASI, { kod: "kapi_kapali" });
   const v = b.veri();
-  if (v.derinlestirmeler?.[rid]?.durum === "calisiyor") throw new ApiError(409, MANUEL_SUREN_IS_HATASI, { kod: "cakisma" });
+  if (v.derinlestirmeler?.[rid]?.durum === "calisiyor") throw new ApiError(409, MANUEL_SUREN_IS_HATASI, { kod: "uretim_suruyor" });
   const ham = (govde && typeof govde === "object" ? govde : {}) as { icerik?: unknown; yardim_call_id?: unknown };
-  if (!ham.icerik || typeof ham.icerik !== "object") throw new ApiError(422, "icerik zorunludur.", { hatalar: ["icerik: zorunlu alan."] });
+  if (!ham.icerik || typeof ham.icerik !== "object") throw new ApiError(422, "icerik zorunludur.", { hatalar: ["icerik: zorunlu alan."], kod: "case_gecersiz" });
   // `case_id` istemciden gelmez; gelirse yok sayılır (sunucu atar).
   const { case_id: _cid, ...icerik } = ham.icerik as TestCaseIcerik & { case_id?: unknown };
   void _cid;
   const tam: TestCaseIcerik = { ...icerik, tags: Array.isArray(icerik.tags) ? icerik.tags : [], preconditions: icerik.preconditions ?? [] };
-  const hatalar = icerikHatalari(tam, g, birlesikOzet(v.caseUretimleri?.[rid]));
-  if (hatalar.length) throw new ApiError(422, MANUEL_422, { hatalar, kod: "icerik_gecersiz" });
+  const hatalar = icerikHatalari(tam, g, sonUretimOzeti(v.caseUretimleri?.[rid]));
+  if (hatalar.length) throw new ApiError(422, MANUEL_422, { hatalar, kod: "case_gecersiz" });
   const hash = icerikHash(tam);
   const set = v.caseler.filter((c) => c.requirement_id === rid && c.durum !== "superseded" && !c.onceki_icerik);
-  if (set.some((c) => c.icerik_hash === hash)) throw new ApiError(409, MANUEL_AYNI_ICERIK, { kod: "cakisma" });
+  if (set.some((c) => c.icerik_hash === hash)) throw new ApiError(409, MANUEL_AYNI_ICERIK, { kod: "ayni_icerik" });
   const uretimNo = Math.max(1, ...set.map((c) => c.uretim_no ?? 1));
   const siraNo = Math.max(0, ...v.caseler.filter((c) => c.requirement_id === rid).map((c) => c.sira_no)) + 1;
   const tc: TestCase = {
@@ -163,7 +163,7 @@ function enYakinAc(talimat: string, g: GereksinimDetay): string[] {
  * varsa oradan (sunucu tanımsız öğeyi reddeder), yoksa teknik önekiyle. Takip talimatında mevcut içerik
  * korunur ve yalnız istenen yönde değiştirilir.
  */
-function taslakKur(talimat: string, mevcut: TestCaseIcerik | null, g: GereksinimDetay, ozet: ReturnType<typeof birlesikOzet>): { taslak: TestCaseIcerik; aciklama: string } {
+function taslakKur(talimat: string, mevcut: TestCaseIcerik | null, g: GereksinimDetay, ozet: CaseUretimOzeti | null): { taslak: TestCaseIcerik; aciklama: string } {
   const t = talimat.toLocaleLowerCase("tr-TR");
   const sinir = /sınır|limit|en az|en çok|üst|alt/.test(t);
   const negatif = /negatif|yanlış|hatalı|geçersiz|kilitlen|reddedil|başarısız/.test(t);
@@ -249,7 +249,7 @@ function yardimBaslat(b: ManuelCaseBaglami, rid: string, govde: unknown): { job_
         b.denetimEkle("ai_call", rid, "Elle case yardımı başarısız (örnek veri)", "core-worker");
         return;
       }
-      const ozet = birlesikOzet(b.veri().caseUretimleri?.[rid]);
+      const ozet = sonUretimOzeti(b.veri().caseUretimleri?.[rid]);
       const { taslak, aciklama } = taslakKur(talimat, mevcut, g, ozet);
       Object.assign(is_, {
         durum: "done",

@@ -134,8 +134,6 @@ const OLAY_ETIKETI: Record<string, string> = {
   "cases.deepen_failed": "Case derinleştirme başarısız",
   "cases.deepen_rejected": "Case derinleştirme reddedildi",
   "case.reopen": "Case taslağa alındı",
-  // 015: Test Uzmanı portaldan elle case ekledi (asistan yardımı kaydetmez; kaydı kullanıcı yapar).
-  "case.manual_created": "Elle case eklendi",
   "case.po_yaniti_kaynak": "PO yanıtı case'e kaynak oldu",
   "design_model.generated": "Tasarım modeli üretildi",
   "design_model.invalidated": "Tasarım modeli geçersiz oldu",
