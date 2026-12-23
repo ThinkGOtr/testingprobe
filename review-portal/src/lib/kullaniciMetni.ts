@@ -135,6 +135,7 @@ const OLAY_ETIKETI: Record<string, string> = {
   "cases.deepen_rejected": "Case derinleştirme reddedildi",
   "case.reopen": "Case taslağa alındı",
   "case.po_yaniti_kaynak": "PO yanıtı case'e kaynak oldu",
+  "case.manual_created": "Elle case eklendi",
   "design_model.generated": "Tasarım modeli üretildi",
   "design_model.invalidated": "Tasarım modeli geçersiz oldu",
   "publish.requested": "Case yayını istendi",

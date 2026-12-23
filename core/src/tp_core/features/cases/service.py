@@ -571,12 +571,21 @@ def generation_messages(
 
 
 KORUNAN_DURUMLAR = ("approved", "published")
+# Yeniden üretimde karar bekleyen taslağı KORUNAN kanallar: IDE taslağı ve Test Uzmanının elle
+# yazdığı case (015) bir insanın bilinçli katkısıdır; portal üretimi onları sessizce geçersiz
+# kılmaz.
+KORUNAN_TASLAK_KANALLARI = ("ide", "manuel")
+
+
+def korunan_taslak(tc: TestCase) -> bool:
+    """Case yeniden üretimde korunan (karar bekleyen IDE / elle yazılmış) bir taslak mı?"""
+    return tc.durum == "draft" and tc.kanal in KORUNAN_TASLAK_KANALLARI
 
 
 def preserved_set(
     session: Session, req: Requirement
 ) -> tuple[list[TestCase], dict[str, Any], list[str]]:
-    """Yeniden üretimde KORUNACAK v3 case'ler (onaylı/yayınlı + karar bekleyen IDE taslağı),
+    """Yeniden üretimde KORUNACAK v3 case'ler (onaylı/yayınlı + karar bekleyen IDE / elle taslak),
     onların birleşik özeti ve kimlikleri (kapsam öğesi, soru, varsayım, `covers`; sıralı)."""
     from tp_core.features.cases import ozet as ozet_modulu
     from tp_core.features.cases.deepen import existing_ids
@@ -584,7 +593,7 @@ def preserved_set(
     korunan = [
         tc
         for tc in ozet_modulu.current_cases(session, req, include_legacy=False)
-        if tc.durum in KORUNAN_DURUMLAR or (tc.kanal == "ide" and tc.durum == "draft")
+        if tc.durum in KORUNAN_DURUMLAR or korunan_taslak(tc)
     ]
     if not korunan:
         return [], normalize_ozet(None), []
@@ -1053,11 +1062,13 @@ def _old_content_warning(session: Session, req: Requirement) -> tuple[list[str],
 
 def _supersede_previous(
     session: Session, req: Requirement, uretim_no: int, aktor: str
-) -> tuple[int, int]:
-    """Önceki portal üretimlerinin taslak/ret case'lerini `superseded` yapar; (sayı, korunan IDE).
+) -> tuple[int, dict[str, int]]:
+    """Önceki portal üretimlerinin taslak/ret case'lerini `superseded` yapar; (sayı, kanal başına
+    korunan taslak sayısı).
 
-    IDE'den (Claude Code) gelen ve henüz karar verilmemiş taslaklar KORUNUR: onlar bir insanın
-    bilinçli katkısıdır, portal üretimi onları sessizce geçersiz kılmaz (Test Uzmanı karar verir).
+    IDE'den (Claude Code) gelen ve Test Uzmanının elle yazdığı (015, `manuel`), henüz karar
+    verilmemiş taslaklar KORUNUR: onlar bir insanın bilinçli katkısıdır, portal üretimi onları
+    sessizce geçersiz kılmaz (Test Uzmanı karar verir).
     """
     eskiler = session.scalars(
         select(TestCase).where(
@@ -1066,11 +1077,11 @@ def _supersede_previous(
             TestCase.durum.in_(("draft", "rejected")),
         )
     ).all()
-    korunan = 0
+    korunan: dict[str, int] = {k: 0 for k in KORUNAN_TASLAK_KANALLARI}
     n = 0
     for tc in eskiler:
-        if tc.kanal == "ide" and tc.durum == "draft":
-            korunan += 1
+        if korunan_taslak(tc):
+            korunan[tc.kanal] += 1
             continue
         transition(session, tc, "superseded", aktor, tc.durum, sebep=f"yeniden üretim #{uretim_no}")
         n += 1
@@ -1218,7 +1229,8 @@ def run_generation(
         # Önce önceki üretimlerin taslak/ret case'leri bırakılır, sonra tekrar denetimi yalnızca
         # kalan (onaylı/yayınlı) case'lere karşı yapılır: aynı çıktıyla yeniden üretim (REPLAY'de
         # her zaman) taslakları silip sıfır case bırakmaz; aynı içerik yeni taslak olarak düşer.
-        superseded, korunan_ide = _supersede_previous(s, req, uretim_no, "system")
+        superseded, korunan = _supersede_previous(s, req, uretim_no, "system")
+        korunan_ide, korunan_manuel = korunan["ide"], korunan["manuel"]
         eklenen, tekrar = store_cases(
             s,
             req,
@@ -1263,6 +1275,11 @@ def run_generation(
         if korunan_ide:
             uyarilar.append(
                 f"IDE'den (Claude Code) gelen {korunan_ide} taslak korundu; yeni üretimle "
+                "birlikte karar bekliyor."
+            )
+        if korunan_manuel:
+            uyarilar.append(
+                f"Test Uzmanının elle yazdığı {korunan_manuel} taslak korundu; yeni üretimle "
                 "birlikte karar bekliyor."
             )
         if tutarsiz:
@@ -1324,6 +1341,7 @@ def run_generation(
                 "tekrar_sira": tekrar,
                 "superseded": superseded,
                 "korunan_ide_taslak": korunan_ide,
+                "korunan_manuel_taslak": korunan_manuel,
                 "ai_call_id": result.call_id,
                 "mode": result.mode,
                 "bilinmeyen_ac": {str(k): v for k, v in bilinmeyen.items()},
@@ -1359,6 +1377,7 @@ def run_generation(
             "tekrar": tekrar,
             "superseded": superseded,
             "korunan_ide_taslak": korunan_ide,
+            "korunan_manuel_taslak": korunan_manuel,
             "mode": result.mode,
             "ai_call_id": str(result.call_id),
             "bilinmeyen_ac": {str(k): v for k, v in bilinmeyen.items()},
@@ -2830,7 +2849,9 @@ def requirement_metrics(session: Session, requirement_id: uuid.UUID) -> dict[str
                 mesafeler.append(float(m))
         if metrics.first_decision_accepted(ilk.karar, ilk.duzeltme_olculeri):
             kabul += 1
-    call_ids = {c.ai_call_id for c in cases if c.ai_call_id}
+    # AI süresi/maliyeti yalnız AI üretiminin çağrıları (015: elle case'in bağlı olduğu asistan
+    # yardımı çağrısı AI üretim metriğine girmez; kartta kendi maliyetiyle görünür).
+    call_ids = {c.ai_call_id for c in cases if c.ai_call_id and c.ai_generated}
     ai = _ai_totals(session, call_ids)
     modlar = (
         dict(

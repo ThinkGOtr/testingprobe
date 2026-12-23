@@ -15,6 +15,7 @@
 | GET  | `/requirements/{id}/cases.feature[?yalniz_yayinlanan=1]` | `case.read` — Gherkin (011 F8; yalnız onaylı/yayınlanmış case) |
 | GET  | `/requirements/{id}/generation-options` | `case.analysis_read` — kayıtlı seçenekler + katalog (K5) |
 | POST | `/requirements/{id}/deepen` (GET: son durum, `case.analysis_read`) | `case.generate` — derinleştirme (P5/P6) |
+| POST | `/requirements/{id}/cases` (`ElleCaseGirdisi`) | `case.create` — 015 elle case (201: `serialize_cases` öğesi; 422 `hatalar`; 409) |
 
 Açık sorular (`acik_sorular.router`), P8 review (`review.router`) ve P9 denetim
 (`denetim_akisi.router`) uçlarının izinleri kendi modüllerindedir.
@@ -29,9 +30,18 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from tp_core.api.errors import KodluHata
 from tp_core.auth.deps import CurrentUser, DbSession
 from tp_core.auth.yetki import izin, izinli, reddet
-from tp_core.features.cases import acik_sorular, denetim_akisi, gherkin, review, service, toplu
+from tp_core.features.cases import (
+    acik_sorular,
+    denetim_akisi,
+    gherkin,
+    manuel,
+    review,
+    service,
+    toplu,
+)
 from tp_core.features.cases import deepen as deepen_modulu
 from tp_core.features.cases import secenekler as secenek_modulu
 from tp_core.features.otomasyon.otokod import kuyruga_al
@@ -51,6 +61,8 @@ SonOnay = Annotated[Principal, Depends(izin("case.approve"))]
 Karar = Annotated[Principal, Depends(izin("case.decide"))]
 # 011 çalışma ayrıntıları (özet, seçenekler, derinleştirme durumu): developer hariç.
 Analiz = Annotated[Principal, Depends(izin("case.analysis_read"))]
+# 015 elle case ekleme (K3): yalnız Test Uzmanı.
+ElleYazan = Annotated[Principal, Depends(izin("case.create"))]
 
 
 class IsYaniti(BaseModel):
@@ -171,6 +183,37 @@ def generate_cases(
         kip=kip,
         asama=sonuc.get("asama", "case"),
     )
+
+
+class ElleCaseGirdisi(BaseModel):
+    """`POST /requirements/{id}/cases` (015 §4.3). `icerik` tam v3 case'tir; içindeki `case_id` /
+    `id` yok sayılır (kimliği sunucu atar). `yardim_call_id`: içerik asistan yardımından geldiyse
+    son yardımın `ai_call` kimliği (bu kullanıcının bu gereksinimdeki yardımı değilse bağlanmaz)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    icerik: dict[str, Any]
+    yardim_call_id: uuid.UUID | None = None
+
+
+@router.post("/requirements/{requirement_id}/cases", status_code=201)
+def create_case(
+    requirement_id: uuid.UUID, body: ElleCaseGirdisi, session: DbSession, user: ElleYazan
+) -> dict[str, Any]:
+    try:
+        tc = manuel.create_manual(
+            session, requirement_id, body.icerik, user, yardim_call_id=body.yardim_call_id
+        )
+    except service.InvalidCaseContent as exc:
+        # Sözleşme (015 §4.3): 422 gövdesi alan bazlı `hatalar` listesini taşır.
+        hatalar = (
+            [f"{k}: {v}" for k, v in exc.hatalar.items()]
+            if isinstance(exc.hatalar, dict)
+            else list(exc.hatalar)
+        )
+        raise KodluHata(422, "case_gecersiz", exc.mesaj, ek={"hatalar": hatalar}) from exc
+    session.flush()
+    return service.serialize_cases(session, [tc], user)[0]
 
 
 @router.get("/cases")
