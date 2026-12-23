@@ -10,11 +10,14 @@
 | POST | `/cases/bulk-decision` (`TopluKararGirdisi`) | karar başına: `case.decide` (accept: toplu kabul) / `case.approve` (approve: toplu son onay; üstte `otomatik_kod`); 011 K20 "Seçilenleri onayla" bu uçtadır |
 | POST | `/cases/{id}/assumption-verified` (`VarsayimDogrulandiGirdisi`) | `case.decide` — 011 K20; Test Uzmanının `edit`'i (draft → ready) |
 | GET  | `/requirements/{id}/case-metrics` | `case.read` — kabul oranı ve süreler (§12); developer: yalnız durum sayıları |
-| GET  | `/requirements/{id}/case-summary` | `case.analysis_read` — üretim özetleri + kapsam matrisi (011 §4.4) |
+| GET  | `/requirements/{id}/case-summary` | `case.analysis_read` — üretim özetleri + kapsam matrisi (011 §4.4) + `kayit_ozeti` (015 §4.4) |
 | POST | `/requirements/{id}/review-complete` | `case.approve` |
 | GET  | `/requirements/{id}/cases.feature[?yalniz_yayinlanan=1]` | `case.read` — Gherkin (011 F8; yalnız onaylı/yayınlanmış case) |
 | GET  | `/requirements/{id}/generation-options` | `case.analysis_read` — kayıtlı seçenekler + katalog (K5) |
 | POST | `/requirements/{id}/deepen` (GET: son durum, `case.analysis_read`) | `case.generate` — derinleştirme (P5/P6) |
+| POST | `/requirements/{id}/cases` (`ElleCaseGirdisi`) | `case.create` — 015 elle case (201: `serialize_cases` öğesi; 422 `{detail, kod, hatalar}`; 409 `kod`: `cakisma`, `uretim_suruyor`, `kapi_kapali`, `ajan_urunu`, `ayni_icerik`) |
+| POST | `/requirements/{id}/case-draft-assist` (`AsistanYardimGirdisi`; 202) | `case.create` — elle case formuna asistan taslağı (015; hiçbir şey kaydetmez) |
+| GET  | `/requirements/{id}/case-draft-assist/{job_id}` | `case.create` — yalnız işi başlatan kullanıcı (değilse 404) |
 
 Açık sorular (`acik_sorular.router`), P8 review (`review.router`) ve P9 denetim
 (`denetim_akisi.router`) uçlarının izinleri kendi modüllerindedir.
@@ -29,9 +32,19 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from tp_core.api.errors import KodluHata
 from tp_core.auth.deps import CurrentUser, DbSession
 from tp_core.auth.yetki import izin, izinli, reddet
-from tp_core.features.cases import acik_sorular, denetim_akisi, gherkin, review, service, toplu
+from tp_core.features.cases import (
+    acik_sorular,
+    denetim_akisi,
+    gherkin,
+    manuel,
+    manuel_yardim,
+    review,
+    service,
+    toplu,
+)
 from tp_core.features.cases import deepen as deepen_modulu
 from tp_core.features.cases import secenekler as secenek_modulu
 from tp_core.features.otomasyon.otokod import kuyruga_al
@@ -51,6 +64,9 @@ SonOnay = Annotated[Principal, Depends(izin("case.approve"))]
 Karar = Annotated[Principal, Depends(izin("case.decide"))]
 # 011 çalışma ayrıntıları (özet, seçenekler, derinleştirme durumu): developer hariç.
 Analiz = Annotated[Principal, Depends(izin("case.analysis_read"))]
+# 015 elle case ekleme (K3): yalnız Test Uzmanı.
+# Asistan yardımı uçları da aynı izni kullanır.
+ElleYazan = Annotated[Principal, Depends(izin("case.create"))]
 
 
 class IsYaniti(BaseModel):
@@ -171,6 +187,47 @@ def generate_cases(
         kip=kip,
         asama=sonuc.get("asama", "case"),
     )
+
+
+class ElleCaseGirdisi(BaseModel):
+    """`POST /requirements/{id}/cases` (015 §4.3, §4.4). `icerik` tam v3 case'tir; içindeki
+    `case_id` / `id` yok sayılır (kimliği sunucu atar). `yardim_call_id`: içerik asistan
+    yardımından geldiyse son yardımın `ai_call` kimliği (bu kullanıcının bu gereksinimdeki yardımı
+    değilse bağlanmaz). `yeni_kapsam_ogeleri` (K8): case'in tanımladığı yeni kapsam öğeleri
+    (`coverage_items` öğesi biçimi, en çok 5; denetim `manuel.kapsam_ogesi_hatalari`, 422
+    `hatalar`)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    icerik: dict[str, Any]
+    yardim_call_id: uuid.UUID | None = None
+    # Öğe biçimi serviste denetlenir: hata `yeni_kapsam_ogeleri[i].alan: mesaj` satırı olur.
+    yeni_kapsam_ogeleri: list[Any] | None = Field(default=None, max_length=50)
+
+
+@router.post("/requirements/{requirement_id}/cases", status_code=201)
+def create_case(
+    requirement_id: uuid.UUID, body: ElleCaseGirdisi, session: DbSession, user: ElleYazan
+) -> dict[str, Any]:
+    try:
+        tc = manuel.create_manual(
+            session,
+            requirement_id,
+            body.icerik,
+            user,
+            yardim_call_id=body.yardim_call_id,
+            yeni_kapsam_ogeleri=body.yeni_kapsam_ogeleri,
+        )
+    except service.InvalidCaseContent as exc:
+        # Sözleşme (015 §4.3, §4.4): 422 gövdesi `{detail, kod, hatalar}`.
+        hatalar = (
+            [f"{k}: {v}" for k, v in exc.hatalar.items()]
+            if isinstance(exc.hatalar, dict)
+            else list(exc.hatalar)
+        )
+        raise KodluHata(422, "case_gecersiz", exc.mesaj, ek={"hatalar": hatalar}) from exc
+    session.flush()
+    return service.serialize_cases(session, [tc], user)[0]
 
 
 @router.get("/cases")
@@ -353,3 +410,51 @@ def deepen(
 @router.get("/requirements/{requirement_id}/deepen")
 def deepen_status(requirement_id: uuid.UUID, session: DbSession, _user: Analiz) -> dict[str, Any]:
     return deepen_modulu.deepening_status(session, requirement_id)
+
+
+# ------------------------------------------------------------------ 015 elle case: asistan yardımı
+
+
+class AsistanYardimGirdisi(BaseModel):
+    """`POST /requirements/{id}/case-draft-assist` (specs/015 §4.3)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Uzunluk servis katmanında denetlenir: 422 gövdesi `{detail, kod, hatalar}` (§4.4).
+    talimat: str = ""
+    # Formun o anki hâli (eksik olabilir; şema denetimi yok, taslağın girdisidir).
+    mevcut_icerik: dict[str, Any] | None = None
+    # K8 ikinci tur: formda tanımlı (kaydedilmemiş) yeni kapsam öğeleri; kayıt gövdesiyle aynı
+    # biçim. Denetim servis katmanında (`manuel.kapsam_ogesi_hatalari`; 422 `yardim_gecersiz`).
+    yeni_kapsam_ogeleri: list[Any] | None = Field(default=None, max_length=50)
+
+
+class AsistanYardimYaniti(BaseModel):
+    job_id: uuid.UUID
+    durum: Literal["started"] = "started"
+
+
+@router.post(
+    "/requirements/{requirement_id}/case-draft-assist",
+    response_model=AsistanYardimYaniti,
+    status_code=202,
+)
+def case_draft_assist(
+    requirement_id: uuid.UUID, body: AsistanYardimGirdisi, session: DbSession, user: ElleYazan
+) -> AsistanYardimYaniti:
+    sonuc = manuel_yardim.start_assist(
+        session,
+        requirement_id,
+        user,
+        talimat=body.talimat,
+        mevcut_icerik=body.mevcut_icerik,
+        yeni_kapsam_ogeleri=body.yeni_kapsam_ogeleri,
+    )
+    return AsistanYardimYaniti(job_id=sonuc["job_id"])
+
+
+@router.get("/requirements/{requirement_id}/case-draft-assist/{job_id}")
+def case_draft_assist_status(
+    requirement_id: uuid.UUID, job_id: uuid.UUID, session: DbSession, user: ElleYazan
+) -> dict[str, Any]:
+    return manuel_yardim.assist_status(session, requirement_id, job_id, user)

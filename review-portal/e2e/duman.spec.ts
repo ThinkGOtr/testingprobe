@@ -1258,6 +1258,39 @@ test("v3 case review (req-ft-2) axe: ciddi ihlal yok; özellik listesi definitio
   }
 });
 
+test("015 yeni case formu ve asistan taslağı axe: ciddi ihlal yok (geniş ve dar ekran); kayıt sonrası 'Elle yazıldı'", async ({ page }) => {
+  test.setTimeout(120_000);
+  const hatalar = konsolHatalariniTopla(page);
+  await girisYap(page, "testci");
+  for (const genislik of [1440, 390]) {
+    await page.setViewportSize({ width: genislik, height: 900 });
+    await page.goto("/gereksinimler/req-tpd-1/caseler?yeni=1");
+    const form = page.getByRole("form", { name: "Yeni case formu" });
+    await expect(form).toBeVisible();
+    const panel = page.getByTestId("case-asistani");
+    await panel.getByLabel("Talimat").fill("Yanlış kupon kodu girilince sipariş reddedilsin");
+    await panel.getByRole("button", { name: "Asistana gönder" }).click();
+    await expect(form.getByLabel(/^Başlık/)).toHaveValue("Yanlış kupon kodu girilince sipariş reddedilsin", { timeout: 15_000 });
+    // Hata özeti de denetlensin: başlık silinip kaydedilir.
+    await form.getByLabel(/^Başlık/).fill("");
+    await form.getByRole("button", { name: "Case'i kaydet" }).click();
+    await expect(page.getByTestId("yeni-case-hata-ozeti")).toBeVisible();
+    await fontlariBekle(page);
+    await page.screenshot({ path: `${EKRAN_DIZINI}/015-yeni-case-${genislik}.png`, fullPage: true });
+    const sonuc = await new AxeBuilder({ page }).include('[data-testid="yeni-case"]').withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
+    const ciddi = sonuc.violations
+      .filter((x) => x.impact === "serious" || x.impact === "critical")
+      .map((v) => `${genislik}px ${v.id} → ${v.nodes.map((n) => n.target.join(" ")).slice(0, 3).join(", ")}`);
+    expect(ciddi).toEqual([]);
+  }
+  const form = page.getByRole("form", { name: "Yeni case formu" });
+  await form.getByLabel(/^Başlık/).fill("Yanlış kupon kodu girilince sipariş reddedilir");
+  await form.getByRole("button", { name: "Case'i kaydet" }).click();
+  await expect(form).toHaveCount(0);
+  await expect(page.getByTestId("elle-yazildi-rozeti").first()).toBeVisible();
+  expect(hatalar).toEqual([]);
+});
+
 test("012 demo adım 2–3: PO ızgarada AI sınır hatasını görür → değişiklik iste → analist `< 750` → PO onaylar → AI'ın C6 hatası engellenir → Test Uzmanı istisnayla kabul eder", async ({ page }) => {
   const hatalar = konsolHatalariniTopla(page);
   await girisYap(page, "po");

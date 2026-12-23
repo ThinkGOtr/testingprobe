@@ -7,6 +7,7 @@
     {"kalip": "/gereksinimler", "ekran": "Gereksinimler", "varlik": null, "roller": null},
     {"kalip": "/gereksinimler/:id", "ekran": "Gereksinim detay", "varlik": "requirement", "roller": null},
     {"kalip": "/gereksinimler/:id/caseler", "ekran": "Case inceleme", "varlik": "requirement", "roller": null},
+    {"kalip": "/gereksinimler/:id/caseler/yeni", "ekran": "Yeni case", "varlik": "requirement", "roller": ["tester"]},
     {"kalip": "/gereksinimler/:id/yayin", "ekran": "Yayın", "varlik": "requirement", "roller": null},
     {"kalip": "/gereksinimler/:id/karar-tablolari", "ekran": "Karar tabloları", "varlik": "requirement", "roller": ["admin", "analyst", "developer", "engineer", "po", "tester"]},
     {"kalip": "/caseler", "ekran": "Test case'leri", "varlik": null, "roller": null},

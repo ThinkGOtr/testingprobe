@@ -18,6 +18,8 @@ export const ROTA_DESENLERI: readonly string[] = [
   "/gereksinimler",
   "/gereksinimler/:id",
   "/gereksinimler/:id/caseler",
+  // 015 elle case: case inceleme, yeni case formu açık (asistanın case ekle bağlantısı).
+  "/gereksinimler/:id/caseler/yeni",
   "/gereksinimler/:id/yayin",
   // 012 Ş7: karar tabloları ve metamorfik ilişkiler (specs/012 ANALIZ §7).
   "/gereksinimler/:id/karar-tablolari",

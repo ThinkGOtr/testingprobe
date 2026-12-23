@@ -571,7 +571,10 @@ export interface TestCase {
   requirement_id: string;
   jira_key: string | null;
   sira_no: number;
-  kanal: "portal" | "ide";
+  /** Case'in geldiği kanal: AI üretimi/derinleştirme (`portal`), Claude Code taslağı (`ide`), elle yazılan (`manuel`, 015). */
+  kanal: CaseKanali;
+  /** 015 §4.4: elle case asistan yardımıyla mı yazıldı (`ai_call_id` bir `case_manual_assist` çağrısı). Eski core'da yok. */
+  yardim_ile?: boolean;
   surum: number;
   icerik: TestCaseIcerik;
   durum: CaseDurumu;
@@ -1025,6 +1028,8 @@ export interface KapsamOgesi {
   definition: string;
   /** false: geçersiz bölüm / reddedilen sınır / yasak geçiş / hata koşulu (negatif kapsam kararı gerekir). */
   valid: boolean;
+  /** 015 K8: `manuel` = Test Uzmanının elle case kaydıyla eklediği öğe; yoksa üretimin kendi öğesi. */
+  kaynak?: string;
 }
 
 export type NegatifKarar = "tested" | "covered_by" | "out_of_scope";
@@ -1112,6 +1117,12 @@ export interface CaseKapsamOzeti {
   readiness_dagilimi: Record<string, number>;
   kapsanmayan: { item: string; tur?: "ac" | "oge"; tanim?: string; karar?: string | null; gerekce: string }[];
   uyarilar: string[];
+  /**
+   * 015 §4.4: elle kaydın ve asistan yardımının doğrulamada kullandığı özet (core
+   * `AuditSummaries.of(guncel_uretim_no)`; derinleştirme sonrası birleşik özet). `null`: güncel
+   * üretimin özeti yok (ör. özetsiz IDE taslağı); alan yoksa (eski core) portal son üretimin özetine düşer.
+   */
+  kayit_ozeti?: CaseUretimOzeti | null;
 }
 
 // ---------------------------------------------------------------- Yayın
@@ -2325,6 +2336,62 @@ export type DerinlestirmeTeknigi = "EP" | "BVA" | "DT" | "ST" | "PW" | "UC" | "E
 export interface DerinlestirmeGirdisi {
   tur: DerinlestirmeTuru;
   teknik?: DerinlestirmeTeknigi;
+}
+
+/** Case kanalı (015: `manuel` = Test Uzmanının portaldan elle eklediği case). */
+export type CaseKanali = "portal" | "ide" | "manuel";
+
+/**
+ * 015 elle case: `POST /requirements/{id}/cases` gövdesi (ANALIZ §4.3). `case_id` istemciden gelmez;
+ * `yardim_call_id` içerik asistan yardımından geldiyse son yardımın `ai_call` kimliğidir.
+ */
+export interface CaseOlusturGirdisi {
+  icerik: TestCaseIcerik;
+  yardim_call_id?: string | null;
+  /**
+   * §4.4 K8: case'le aynı işlemde güncel üretimin özetine `kaynak: "manuel"` ile eklenen yeni kapsam
+   * öğeleri (en çok 5; kimlik özettekilerle çakışamaz, 422 `yeni_kapsam_ogeleri[i].id`). Boşsa gönderilmez.
+   */
+  yeni_kapsam_ogeleri?: KapsamOgesi[];
+}
+
+/**
+ * 015 asistan yardımı: `POST /requirements/{id}/case-draft-assist` gövdesi (hiçbir şey kaydetmez).
+ * Hatalar (§4.4): 422 `yardim_gecersiz` (boş/uzun talimat, büyük form; `{detail, kod, hatalar}`),
+ * `kisisel_veri` (kart no), `sir_icerik`; 409 `cakisma` | `uretim_suruyor` | `kapi_kapali` | `ajan_urunu`;
+ * 429 `hiz_siniri`. Talimattaki TCKN/IBAN reddedilmez, `[TCKN maskelendi]` gibi etiketlenir. Taslakta
+ * gizli test verisi `{veri:<anahtar>}` atfı ya da atfa dönemezse `•••` olarak gelir (uyarıyla); `•••`
+ * kayıtta 422'dir, form alanı işaretler.
+ */
+export interface CaseYardimGirdisi {
+  /** En çok 2000 karakter. */
+  talimat: string;
+  /** Formun o anki hâli (takip talimatı bunu düzeltir); boş formda gönderilmez. */
+  mevcut_icerik?: TestCaseIcerik;
+  /** K8 ikinci tur: formda tanımlı (kaydedilmemiş) yeni kapsam öğeleri; kayıtla aynı biçim ve denetim (422 `yardim_gecersiz`). */
+  yeni_kapsam_ogeleri?: KapsamOgesi[];
+}
+
+/** `POST …/case-draft-assist` → 202. */
+export interface CaseYardimBaslatYaniti {
+  job_id: string;
+  durum: "started";
+}
+
+/** `GET …/case-draft-assist/{job_id}`: yalnız işi başlatan kullanıcı okur (değilse 404). */
+export interface CaseYardimDurumu {
+  durum: "running" | "done" | "failed";
+  /** v3 tek case (case_id yok); yalnız `done`'da dolu. */
+  taslak: TestCaseIcerik | null;
+  /** Asistanın kısa notu: ne yaptı / neyi varsaydı. */
+  aciklama: string | null;
+  /** `content_errors` çıktısı; taslak yine döner, kullanıcı formda düzeltir. */
+  uyarilar: string[];
+  ai_call_id: string | null;
+  /** Kullanıcıya gösterilecek hata metni (`failed`). */
+  hata: string | null;
+  /** §4.4: asistanın önerdiği yeni kapsam öğeleri (forma "yeni kapsam öğesi" olarak taşınır). */
+  yeni_kapsam_ogeleri?: KapsamOgesi[];
 }
 
 /** `POST /requirements/{id}/deepen` → 202. */

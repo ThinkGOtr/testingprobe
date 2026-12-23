@@ -126,6 +126,8 @@ export function Rotalar() {
         <Route path="gereksinimler" element={<Korumali yol="/gereksinimler"><Gereksinimler /></Korumali>} />
         <Route path="gereksinimler/:id" element={<Korumali yol="/gereksinimler/:id"><GereksinimDetay /></Korumali>} />
         <Route path="gereksinimler/:id/caseler" element={<Korumali yol="/gereksinimler/:id/caseler"><CaseReview /></Korumali>} />
+        {/* 015 elle case: aynı sayfa, "Yeni case" formu açık (asistanın "case ekle" bağlantısı; yalnız `case.create`). */}
+        <Route path="gereksinimler/:id/caseler/yeni" element={<Korumali yol="/gereksinimler/:id/caseler/yeni"><CaseReview yeniRotasi /></Korumali>} />
         {/* Yayın önizleme `publish.preview` (salt okunur); yayın düğmesi ayrıca `case.publish` ister. */}
         <Route path="gereksinimler/:id/yayin" element={<Korumali yol="/gereksinimler/:id/yayin"><Yayin /></Korumali>} />
         <Route path="gereksinimler/:id/karar-tablolari" element={<Korumali yol="/gereksinimler/:id/karar-tablolari"><KararTablolari /></Korumali>} />

@@ -35,17 +35,18 @@ import uuid
 from collections.abc import Sequence
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tp_core.audit import audit_on_commit, content_hash
 from tp_core.events.bus import publish_tx
-from tp_core.features.cases.schema import content_errors
+from tp_core.features.cases.schema import MANUEL_KANAL, content_errors
 from tp_core.features.cases.service import (
     CaseNotFound,
     RequirementChanged,
     get_requirement,
     requirement_change_reason,
+    sonraki_sira_no,
 )
 from tp_core.features.karar_tablosu.hatalar import IliskiGecersiz
 from tp_core.features.karar_tablosu.service import iliski_tablo_engeli
@@ -183,15 +184,6 @@ def kaynak_turet(
     )
 
 
-def _sonraki_sira(session: Session, requirement_id: uuid.UUID, uretim_no: int) -> int:
-    son = session.scalar(
-        select(func.max(TestCase.sira_no)).where(
-            TestCase.requirement_id == requirement_id, TestCase.uretim_no == uretim_no
-        )
-    )
-    return int(son or 0) + 1
-
-
 def _kaydet(
     session: Session,
     satir: MetamorfikTuretme | None,
@@ -260,7 +252,9 @@ def turet(
         sonuc = kaynak_turet(tc, _kontrol(session, tc), iliski)
         icerik = sonuc.icerik
         if icerik is not None:
-            hatalar = content_errors(icerik, req.kabul_kriterleri)
+            # Elle case'ten türetilen case kaynağın kanalını (`manuel`) alır: `AI-generated`
+            # istenmez.
+            hatalar = content_errors(icerik, req.kabul_kriterleri, manuel=tc.kanal == MANUEL_KANAL)
             if hatalar:
                 sonuc = yeniden_yazim.Sonuc(
                     "iliski_gecersiz",
@@ -276,7 +270,7 @@ def turet(
                 {"kaynak_case_id": str(tc.id), "sonuc": sonuc.sonuc, "neden": sonuc.neden}
             )
             continue
-        sira = _sonraki_sira(session, req.id, tc.uretim_no)
+        sira = sonraki_sira_no(session, req.id, tc.uretim_no)
         yeni = TestCase(
             id=case_id(req, sira, tc.uretim_no),
             requirement_id=req.id,
