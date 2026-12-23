@@ -571,7 +571,8 @@ export interface TestCase {
   requirement_id: string;
   jira_key: string | null;
   sira_no: number;
-  kanal: "portal" | "ide";
+  /** Case'in geldiği kanal: AI üretimi/derinleştirme (`portal`), Claude Code taslağı (`ide`), elle yazılan (`manuel`, 015). */
+  kanal: CaseKanali;
   surum: number;
   icerik: TestCaseIcerik;
   durum: CaseDurumu;
@@ -2325,6 +2326,46 @@ export type DerinlestirmeTeknigi = "EP" | "BVA" | "DT" | "ST" | "PW" | "UC" | "E
 export interface DerinlestirmeGirdisi {
   tur: DerinlestirmeTuru;
   teknik?: DerinlestirmeTeknigi;
+}
+
+/** Case kanalı (015: `manuel` = Test Uzmanının portaldan elle eklediği case). */
+export type CaseKanali = "portal" | "ide" | "manuel";
+
+/**
+ * 015 elle case: `POST /requirements/{id}/cases` gövdesi (ANALIZ §4.3). `case_id` istemciden gelmez;
+ * `yardim_call_id` içerik asistan yardımından geldiyse son yardımın `ai_call` kimliğidir.
+ */
+export interface CaseOlusturGirdisi {
+  icerik: TestCaseIcerik;
+  yardim_call_id?: string | null;
+}
+
+/** 015 asistan yardımı: `POST /requirements/{id}/case-draft-assist` gövdesi (hiçbir şey kaydetmez). */
+export interface CaseYardimGirdisi {
+  /** En çok 2000 karakter. */
+  talimat: string;
+  /** Formun o anki hâli (takip talimatı bunu düzeltir); boş formda gönderilmez. */
+  mevcut_icerik?: TestCaseIcerik;
+}
+
+/** `POST …/case-draft-assist` → 202. */
+export interface CaseYardimBaslatYaniti {
+  job_id: string;
+  durum: "started";
+}
+
+/** `GET …/case-draft-assist/{job_id}`: yalnız işi başlatan kullanıcı okur (değilse 404). */
+export interface CaseYardimDurumu {
+  durum: "running" | "done" | "failed";
+  /** v3 tek case (case_id yok); yalnız `done`'da dolu. */
+  taslak: TestCaseIcerik | null;
+  /** Asistanın kısa notu: ne yaptı / neyi varsaydı. */
+  aciklama: string | null;
+  /** `content_errors` çıktısı; taslak yine döner, kullanıcı formda düzeltir. */
+  uyarilar: string[];
+  ai_call_id: string | null;
+  /** Kullanıcıya gösterilecek hata metni (`failed`). */
+  hata: string | null;
 }
 
 /** `POST /requirements/{id}/deepen` → 202. */

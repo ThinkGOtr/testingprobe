@@ -671,7 +671,7 @@ export function CaseKarti({
         <span className="soluk kucuk">
           {/* u2 N11: AI çıktısı olmayan case'te (ilişkiden türetilen, elle) "AI 0 ms" yazılmaz. */}
           {!tc.ai_generated
-            ? tc.icerik.tags?.includes("metamorfik")
+            ? tc.kanal !== "manuel" && tc.icerik.tags?.includes("metamorfik")
               ? "İlişkiden türetildi (model çağrısı yok)"
               : "Elle yazıldı (model çağrısı yok)"
             : tc.mode === "replay" || tc.mode === "replay_miss"
@@ -991,7 +991,7 @@ function CaseOzellikleri({ tc, uretimTuru, children }: { tc: TestCase; uretimTur
   const i = tc.icerik;
   const eski = caseEski(tc);
   const r = eski && i.risk ? RISK[i.risk] : undefined;
-  const kaynakVar = tc.kanal === "ide" || tc.mode === "replay" || tc.mode === "replay_miss" || (!!uretimTuru && uretimTuru !== "uretim");
+  const kaynakVar = tc.kanal === "ide" || tc.kanal === "manuel" || tc.mode === "replay" || tc.mode === "replay_miss" || (!!uretimTuru && uretimTuru !== "uretim");
   return (
     <dl className="case-ozellik kucuk" data-testid="case-ozellikler">
       <div>
@@ -1020,6 +1020,11 @@ function CaseOzellikleri({ tc, uretimTuru, children }: { tc: TestCase; uretimTur
           <dd className="satir-ogeler">
             <DerinlestirmeRozeti tur={uretimTuru} uretimNo={tc.uretim_no} />
             {tc.kanal === "ide" && <span title="Claude Code (MCP submit_draft_cases) kanalından geldi">Claude Code</span>}
+            {tc.kanal === "manuel" && (
+              <Cip ton="bilgi" title="Test Uzmanı portaldan elle ekledi; AI ölçümlerine girmez" testId="elle-yazildi-rozeti">
+                Elle yazıldı
+              </Cip>
+            )}
             <ReplayRozeti mode={tc.mode} />
           </dd>
         </div>
@@ -1956,7 +1961,7 @@ function CaseDuzenleyici({
 }
 
 /** İçeriğe göre uzayan çok satırlı alan: uzun Türkçe adım metni kırpılmadan görünür. */
-function OtoMetin(props: TextareaHTMLAttributes<HTMLTextAreaElement> & { value: string }) {
+export function OtoMetin(props: TextareaHTMLAttributes<HTMLTextAreaElement> & { value: string }) {
   const ref = useRef<HTMLTextAreaElement | null>(null);
   useLayoutEffect(() => {
     const el = ref.current;

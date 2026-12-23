@@ -621,7 +621,7 @@ export function caseUyarla(c: Ham): TestCase {
     requirement_id: kimlik(c.requirement_id),
     jira_key: metinYaDaNull(c.jira_key),
     sira_no: sayi(c.sira_no),
-    kanal: c.kanal === "ide" ? "ide" : "portal",
+    kanal: c.kanal === "ide" || c.kanal === "manuel" ? c.kanal : "portal",
     surum: sayi(c.surum, 1),
     icerik,
     durum: metin(c.durum, "draft") as CaseDurumu,
