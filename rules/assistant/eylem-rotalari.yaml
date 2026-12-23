@@ -11,12 +11,17 @@
 #      biri eşleşirse kayıt seçilir; ifade boşlukla ayrılmış kök listesidir ve köklerin hepsi soruda
 #      bir kelime başında geçmelidir (sıra serbest; "koşu başlat" → "Yeni bir gece koşusu başlat").
 #      Soru ve kökler Türkçe küçük harfe çevrilir (I→ı, İ→i), boşluklar teke indirilir.
+#      `bitisik: true` olan kayıtta kökler bu sırayla ardışık kelimelerin başında geçmelidir
+#      ("case ekle" → "Elle case'i ekleyin"; "Eklediğim case" değil).
 #      `rota`'daki `:id` şu sırayla doldurulur: (a) ekran bağlamındaki varlık (ekranın türündeyse),
 #      (b) bu mesajın araç sonuçlarındaki tek kayıt rotası (`probe_get` `ekran_rotasi`; soruda Jira
 #      anahtarı varsa o anahtarın satırı), (c) olmazsa `liste` (ekranın liste rotası; null → bağlantı
 #      yok).
 #   2. Eşleşme yoksa: kullanıcının bulunduğu ekran (bağlamdaki `rota_kalibi`; `:id` bağlamdaki
 #      varlıkla).
+# `alt_ekran_oncelikli: true`: model kayıt ekranı verse de kuralın ekranı onun alt ekranıysa
+# (`/gereksinimler/<id>/caseler` → `.../caseler/yeni`) kuralınki geçer; diğer kayıtlarda modelin
+# kayıt ekranı aynen kalır.
 # Rolün açamadığı ekran (`rotalar.json` `roller`) bağlantı olmaz; `rota`/`liste` `rotalar.json`
 # kalıbı olmalıdır (kural testi).
 version: 1
@@ -25,10 +30,6 @@ eylemler:
     ifadeler: ["yayınla", "yayımla", "yayına al"]
     rota: /gereksinimler/:id/yayin
     liste: /gereksinimler
-  - id: case-ekle
-    ifadeler: ["case ekle", "test ekle", "case yaz", "elle case", "manuel case"]
-    rota: /gereksinimler/:id/caseler/yeni
-    liste: /gereksinimler
   - id: case-karari
     ifadeler: ["case onay", "case redd", "case karar"]
     rota: /gereksinimler/:id/caseler
@@ -36,6 +37,14 @@ eylemler:
   - id: case-uret
     ifadeler: ["case üret", "case oluştur"]
     rota: /gereksinimler/:id
+    liste: /gereksinimler
+  # 015 (K9): elle case formu. Karar, yayın ve üretim isteklerinden sonra ("Eklediğim case'i onayla"
+  # → case-karari; "Yeni case'ler üret" → case-uret); kökler bitişik ("Test verisi ekle" eşleşmez).
+  - id: case-ekle
+    ifadeler: ["case ekle", "yeni case", "elle case", "manuel case", "test case ekle"]
+    bitisik: true
+    alt_ekran_oncelikli: true
+    rota: /gereksinimler/:id/caseler/yeni
     liste: /gereksinimler
   - id: bulgu-karari
     ifadeler: ["bulgu kapat", "bulgu karar", "bulgu kabul", "bulgu redd"]

@@ -764,17 +764,20 @@ def _eylem_yonlendirmesi(b: SonIslemBaglami) -> list[dict[str, str]]:
 def _eylem_ekrani(model: list[dict[str, str]], b: SonIslemBaglami) -> list[dict[str, str]]:
     """Eylem reddinin ekranı: model yönlendirme vermediyse kuralın ekranı; modelinki kuralın kayıt
     ekranının yalnız listesiyse (ör. `/gereksinimler` ↔ `/gereksinimler/<id>`) kayıt ekranı onun
-    yerine geçer. Sorudaki ifade bir eylem kaydına uyduysa ve kuralın ekranı modelin verdiği ekranın
-    alt ekranıysa da (015: `/gereksinimler/<id>/caseler` ↔ `.../caseler/yeni`, "case ekle") kuralın
-    ekranı geçer. Diğer durumlarda modelin geçerli yönlendirmeleri aynen kalır."""
+    yerine geçer. Sorudaki ifadenin eylem kaydı `alt_ekran_oncelikli` ise ve kuralın ekranı modelin
+    verdiği kayıt ekranının alt ekranıysa da (015 `case-ekle`: `/gereksinimler/<id>/caseler` ↔
+    `.../caseler/yeni`) kuralın ekranı geçer. Diğer durumlarda modelin geçerli yönlendirmeleri aynen
+    kalır."""
     from tp_core.features.assistant import eylem_rotasi
 
-    if (
-        model
-        and not any("/" not in y["rota"].strip("/") for y in model)
-        and eylem_rotasi.eslesen(b.soru) is None
-    ):
-        return model
+    if model and not any("/" not in y["rota"].strip("/") for y in model):
+        try:
+            kayit = eylem_rotasi.eslesen(b.soru)
+        except Exception as exc:  # kural dosyası okunamazsa modelin yönlendirmesi kalır
+            log.warning("eylem kaydı seçilemedi (%s)", type(exc).__name__)
+            kayit = None
+        if kayit is None or not kayit.alt_ekran_oncelikli:
+            return model
     kural = _eylem_yonlendirmesi(b)
     if not model:
         return kural

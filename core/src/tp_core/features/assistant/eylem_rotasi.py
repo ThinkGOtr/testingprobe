@@ -7,7 +7,9 @@ modelsiz, `rules/assistant/eylem-rotalari.yaml` kuralıyla (seçim sırası dosy
 1. Sorudaki eylem ifadesi → kaydın `rota`'sı; `:id` ekran bağlamındaki varlıktan, olmazsa bu mesajın
    araç sonuçlarındaki tek kayıt rotasından (`probe_get` `ekran_rotasi`), olmazsa (gereksinim
    ekranında) sorudaki tek Jira anahtarının Testing Probe kaydından, olmazsa kaydın `liste`'si.
-   Model yalnız bu kaydın liste ekranını verdiyse kayıt ekranı onun yerine geçer (`sonislem`).
+   Model yalnız bu kaydın liste ekranını verdiyse kayıt ekranı onun yerine geçer (`sonislem`);
+   `alt_ekran_oncelikli` kayıtta modelin kayıt ekranının alt ekranı da geçer. `bitisik` kayıtta
+   ifadenin kökleri sorudaki ardışık kelimelerin başında, bu sırayla geçmelidir.
 2. Eşleşme yoksa kullanıcının bulunduğu ekran (bağlamdaki `rota_kalibi` + varlık).
 
 Dönen rota henüz bir öneridir: `sonislem` aynı `rotalar.json` doğrulamasından ve rol süzgecinden
@@ -44,6 +46,12 @@ class EylemRotasi:
     ifadeler: tuple[tuple[str, ...], ...]
     rota: str
     liste: str | None
+    # Kökler soruda bu sırayla ve bitişik kelimeler olarak geçmeli ("case ekle" ↔ "case ekleyin";
+    # "Eklediğim case'i onayla" değil). Yalnız dosyada açıkça işaretli kayıtta; diğerleri sırasız.
+    bitisik: bool = False
+    # Model kayıt ekranı verse de kuralın alt ekranı onun yerine geçer (`sonislem._eylem_ekrani`;
+    # 015: `.../caseler` → `.../caseler/yeni`). Yalnız dosyada açıkça işaretli kayıtta.
+    alt_ekran_oncelikli: bool = False
 
 
 @lru_cache(maxsize=4)
@@ -62,6 +70,8 @@ def _yukle(yol: str) -> tuple[EylemRotasi, ...]:
                 ),
                 rota=str(k["rota"]),
                 liste=k.get("liste") or None,
+                bitisik=k.get("bitisik") is True,
+                alt_ekran_oncelikli=k.get("alt_ekran_oncelikli") is True,
             )
         )
     return tuple(out)
@@ -73,8 +83,13 @@ def kayitlar(rules_dir: Path | None = None) -> tuple[EylemRotasi, ...]:
     return _yukle(str(find_rules_dir(rules_dir) / "assistant" / EYLEM_DOSYASI))
 
 
-def _ifade_eslesir(metin: str, kokler: tuple[str, ...]) -> bool:
-    return bool(kokler) and all(re.search(r"(?<!\w)" + re.escape(k), metin) for k in kokler)
+def _ifade_eslesir(metin: str, kokler: tuple[str, ...], *, bitisik: bool = False) -> bool:
+    if not kokler:
+        return False
+    if bitisik:  # her kök bir kelime başı; kelimeler ardışık (ek ve kesme işareti serbest)
+        desen = r"[^\s]*\s".join(re.escape(k) for k in kokler)
+        return re.search(r"(?<!\w)" + desen, metin) is not None
+    return all(re.search(r"(?<!\w)" + re.escape(k), metin) for k in kokler)
 
 
 def eslesen(soru: str | None, *, rules_dir: Path | None = None) -> EylemRotasi | None:
@@ -83,7 +98,7 @@ def eslesen(soru: str | None, *, rules_dir: Path | None = None) -> EylemRotasi |
     if not metin:
         return None
     for k in kayitlar(rules_dir):
-        if any(_ifade_eslesir(metin, i) for i in k.ifadeler):
+        if any(_ifade_eslesir(metin, i, bitisik=k.bitisik) for i in k.ifadeler):
             return k
     return None
 

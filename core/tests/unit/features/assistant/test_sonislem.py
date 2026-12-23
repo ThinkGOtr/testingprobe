@@ -1069,7 +1069,7 @@ def _probe_havuzu(arac: str, metin: str) -> KanitHavuzu:
         ),
         # 015: "case ekle" → yeni case formu açık case inceleme rotası (sorgusuz; 013 kuralı).
         (
-            "Bu gereksinime şu testi ekle: kilitli hesapla giriş",
+            "Bu gereksinime şu test case'i ekle: kilitli hesapla giriş",
             {"rota_kalibi": "/gereksinimler/:id", "varlik": {"tur": "requirement", "id": REQ}},
             "tester",
             [f"/gereksinimler/{REQ}/caseler/yeni"],
@@ -1087,7 +1087,7 @@ def _probe_havuzu(arac: str, metin: str) -> KanitHavuzu:
         ("Elle case eklemek istiyorum", None, "tester", ["/gereksinimler"]),
         # Yalnız Test Uzmanı case ekler (`rotalar.json` `roller`): diğer rolde bağlantı düşer.
         (
-            "Bu gereksinime şu testi ekle: kilitli hesapla giriş",
+            "Bu gereksinime şu test case'i ekle: kilitli hesapla giriş",
             {"rota_kalibi": "/gereksinimler/:id", "varlik": {"tur": "requirement", "id": REQ}},
             "analyst",
             [],
@@ -1173,11 +1173,12 @@ def test_eylem_reddinde_soru_anahtari_gereksinim_ekranina_cozulur() -> None:
 
 
 def test_eylem_kaydinin_alt_ekrani_modelin_ust_ekraninin_yerine_gecer() -> None:
-    """015: model "şu testi ekle"ye case inceleme ekranını verdiyse kuralın yeni case formu ekranı
-    (`.../caseler/yeni`, alt ekran) onun yerine geçer; rolün açamadığı ekranda modelinki kalır."""
+    """015: model "şu test case'i ekle"ye case inceleme ekranını verdiyse kuralın yeni case formu
+    ekranı (`.../caseler/yeni`, alt ekran) onun yerine geçer; rolün açamadığı ekranda modelinki
+    kalır."""
     baglam = {"rota_kalibi": "/gereksinimler/:id", "varlik": {"tur": "requirement", "id": REQ}}
     model = [{"etiket": "Case inceleme", "rota": f"/gereksinimler/{REQ}/caseler"}]
-    soru = "Bu gereksinime şu testi ekle: kilitli hesapla giriş"
+    soru = "Bu gereksinime şu test case'i ekle: kilitli hesapla giriş"
     cevap = isle(
         _cikti(eylem_reddi=True, yonlendirmeler=model),
         SonIslemBaglami(soru=soru, baglam=baglam, rol="tester"),
@@ -1194,6 +1195,51 @@ def test_eylem_kaydinin_alt_ekrani_modelin_ust_ekraninin_yerine_gecer() -> None:
         SonIslemBaglami(soru="Bunu Jira'ya ilet", baglam=baglam, rol="tester"),
     )
     assert [y["rota"] for y in cevap["yonlendirmeler"]] == [f"/gereksinimler/{REQ}/caseler"]
+
+
+@pytest.mark.parametrize(
+    "soru",
+    [
+        "Test verisi ekle",
+        "Testlere yeni bir ekran ekle",
+        "Eklediğim case'i onayla",
+        "Case kararını yazar mısın",
+    ],
+)
+def test_case_ekle_disindaki_ifadede_modelin_kayit_ekrani_kalir(soru: str) -> None:
+    """015 review: `case-ekle`ye uymayan sorularda (karar, test verisi, ekran) model kayıt ekranı
+    verdiyse yeni case formu ona eklenmez/yerine geçmez."""
+    baglam = {"rota_kalibi": "/gereksinimler/:id", "varlik": {"tur": "requirement", "id": REQ}}
+    model = [{"etiket": "Case inceleme", "rota": f"/gereksinimler/{REQ}/caseler"}]
+    cevap = isle(
+        _cikti(eylem_reddi=True, yonlendirmeler=model),
+        SonIslemBaglami(soru=soru, baglam=baglam, rol="tester"),
+    )
+    assert [y["rota"] for y in cevap["yonlendirmeler"]] == [f"/gereksinimler/{REQ}/caseler"]
+
+
+@pytest.mark.parametrize(
+    ("soru", "model_rotasi"),
+    [
+        # case-karari: kuralın ekranı `/gereksinimler/<id>/caseler`; model gereksinim detayı verdi.
+        ("Bu case'i onayla", f"/gereksinimler/{REQ}"),
+        # case-yayinla: kuralın ekranı `/gereksinimler/<id>/yayin`; model gereksinim detayı verdi.
+        ("Bu case'leri Jira'ya yayınla", f"/gereksinimler/{REQ}"),
+    ],
+)
+def test_alt_ekran_onceligi_yalniz_isaretli_kayitta(soru: str, model_rotasi: str) -> None:
+    """015 öncesi davranış: `alt_ekran_oncelikli` olmayan kayıtta modelin kayıt ekranı, kuralın
+    ekranı onun alt ekranı olsa da aynen kalır; model yönlendirme vermezse kuralın ekranı gelir."""
+    baglam = {"rota_kalibi": "/gereksinimler/:id", "varlik": {"tur": "requirement", "id": REQ}}
+    model = [{"etiket": "Gereksinim", "rota": model_rotasi}]
+    cevap = isle(
+        _cikti(eylem_reddi=True, yonlendirmeler=model),
+        SonIslemBaglami(soru=soru, baglam=baglam, rol="analyst"),
+    )
+    assert [y["rota"] for y in cevap["yonlendirmeler"]] == [model_rotasi]
+    cevap = isle(_cikti(eylem_reddi=True), SonIslemBaglami(soru=soru, baglam=baglam, rol="analyst"))
+    assert [y["rota"] for y in cevap["yonlendirmeler"]] != [model_rotasi]
+    assert cevap["yonlendirmeler"][0]["rota"].startswith(model_rotasi + "/")
 
 
 # ------------------------------------------------------------------ "emin değilim" (§7.1)

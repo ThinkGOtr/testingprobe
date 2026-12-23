@@ -106,8 +106,10 @@ aynı `content_errors` denetiminden geçer.
 - Asistanın önerdiği içerik değiştirilmeden kaydedilse de case `ai_generated=False` kalır;
   `ai_call_id` yardım çağrısına bağlanır (iz sürülebilir, AI doğruluk metriğine girmez).
 - Genel sohbet asistanına tek ekleme: `eylem-rotalari.yaml`'a `case-ekle` kaydı ("case ekle",
-  "test ekle" → `/gereksinimler/:id/caseler?yeni=1`). Sohbette "şu testi ekle" diyen kullanıcı
-  formun açık hâline yönlenir.
+  "yeni case", "elle case", "manuel case", "test case ekle"; kökler bitişik → K9 rotası
+  `/gereksinimler/:id/caseler/yeni`). Kayıt karar/yayın/üretim kayıtlarından sonra gelir; modelin
+  kayıt ekranının yerine alt ekranı koyma (`alt_ekran_oncelikli`) yalnız bu kayıtta. Sohbette "şu
+  test case'i ekle" diyen kullanıcı formun açık hâline yönlenir.
 
 **Seçenek (B): genel sohbet asistanı formu doldurur.** Sohbet cevabına yapılandırılmış
 `case_taslagi` alanı ve panelde "Forma aktar" düğmesi. Cevap şemasına, son işleme, çıktı güvenlik
