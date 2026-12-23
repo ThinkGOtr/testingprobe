@@ -48,6 +48,8 @@ export const IZINLER = {
   "case.decide": ["tester"],
   "case.approve": ["analyst"],
   "case.publish": ["tester"],
+  // 015 elle case ekleme ve forma gömülü asistan yardımı (K3: yalnız Test Uzmanı).
+  "case.create": ["tester"],
   // 2026-11-14: Geliştirici da kendi IDE token'ını üretir (yalnız `submit`; `publish` `case.publish` ister).
   "token.issue": ["tester", "developer"],
   "code.generate": ["engineer"],

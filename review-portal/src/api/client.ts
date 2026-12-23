@@ -99,6 +99,7 @@ import type {
 import { uretimSecenekleriYanitiUyarla } from "../lib/uretimSecenekleri";
 import { tur2Uyarla, type Tur2Bilgisi } from "../lib/tasarimModeli";
 import { derinlestirmeDurumuUyarla } from "../lib/derinlestirme";
+import { caseYardimDurumuUyarla } from "../lib/yeniCase";
 
 import type {
   TasarimModeliKaydi,
@@ -126,6 +127,10 @@ import type {
   TabloDegerlendirmesi,
   TabloOrnekleri,
   TestCaseIcerik,
+  CaseOlusturGirdisi,
+  CaseYardimBaslatYaniti,
+  CaseYardimDurumu,
+  CaseYardimGirdisi,
   TuretmeGirdisi,
   TuretmeYaniti,
 } from "./types";
@@ -313,6 +318,35 @@ export const api = {
    */
   varsayimDogrulandi: async (caseId: string, g: VarsayimDogrulamaGirdisi): Promise<TestCase> =>
     caseUyarla(nesne(await istek<unknown>("POST", `/cases/${yol(caseId)}/assumption-verified`, { govde: g, kaynak: CASE_KAYNAGI }))),
+  /**
+   * 015 elle case (`case.create`, Test Uzmanı): v3 içerik taslak olarak yazılır (`kanal="manuel"`,
+   * `ai_generated=false`). 422 → `ApiError.hatalar` ("alan: mesaj"), 409 → gereksinim uygun değil /
+   * süren üretim / aynı içerikte case var. Yanıt `GET /cases/{id}` biçimindedir.
+   */
+  caseOlustur: async (reqId: string, g: CaseOlusturGirdisi): Promise<TestCase> =>
+    caseUyarla(
+      nesne(
+        await istek<unknown>("POST", `/requirements/${yol(reqId)}/cases`, {
+          govde: { icerik: g.icerik, yardim_call_id: g.yardim_call_id ?? null },
+          kaynak: CASE_KAYNAGI,
+        }),
+      ),
+    ),
+  /** 015 asistan yardımı (`case.create`): tek case taslağı üreten iş başlatır (202); hiçbir şey kaydetmez. */
+  caseYardimBaslat: async (reqId: string, g: CaseYardimGirdisi): Promise<CaseYardimBaslatYaniti> => ({
+    job_id: kimlikAl(
+      await istek<unknown>("POST", `/requirements/${yol(reqId)}/case-draft-assist`, {
+        govde: { talimat: g.talimat, ...(g.mevcut_icerik ? { mevcut_icerik: g.mevcut_icerik } : {}) },
+        kaynak: CASE_KAYNAGI,
+      }),
+    ),
+    durum: "started",
+  }),
+  /** 015 asistan yardımının durumu; yalnız işi başlatan kullanıcı okur (değilse 404). */
+  caseYardimDurumu: async (reqId: string, jobId: string): Promise<CaseYardimDurumu> =>
+    caseYardimDurumuUyarla(
+      await istek<unknown>("GET", `/requirements/${yol(reqId)}/case-draft-assist/${yol(jobId)}`, { kaynak: CASE_KAYNAGI }),
+    ),
   /** §12 ölçümleri (kabul oranı ilk karara göre, AI + review süresi, maliyet). */
   caseMetrikleri: (requirementId: string) =>
     istek<CaseMetrikleri>("GET", `/requirements/${yol(requirementId)}/case-metrics`, { kaynak: CASE_KAYNAGI }),

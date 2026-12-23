@@ -82,6 +82,7 @@ import { musteriCiScriptleri } from "./musteriCi";
 import { algilananDil, csharpCiktisi, JAVA_KONTROL_ACIKLAMASI, javaAdimlari, javaWebCiktisi, javaYerelGecti, kodDilleriYaniti, kurulumPrSifirla, kurulumPrYaniti, mockDilDurumu, pythonCiktisi } from "./diller";
 import { asistanMockSifirla, asistanRotalari } from "./asistan";
 import { modelUretimiBaslat, onayliModel, tasarimModeliRotalari, type ModelBaglami } from "./tasarimModeli";
+import { manuelCaseRotalari, manuelCaseSifirla } from "./manuelCase";
 import { derinlestirmeRotalari, PLATFORM_REPLAY_MISS, platformGoldenAdi, platformGoldeni, uretimGovdesiniDogrula } from "./derinlestirme";
 import { AJAN_URUNU_CASE_YOK, ajanMockSifirla, ajanProbeRotalari, ajanUrunuBagli } from "./ajanProbe";
 import { guardGorunumu, guardMockSifirla, guardRotalari, mockApDurumu } from "./guard";
@@ -167,7 +168,9 @@ export type MockSenaryosu =
   /** v4.1 §4A.5: AP kurulu, asistan cevabı "Etkileşim skoru 72/100" taşır (api/mock/asistan.ts). */
   | "ap-skor"
   /** AP-S: ajan testi AP `inconclusive` döner → "Sonuçsuz" (api/mock/ajanProbe.ts). */
-  | "ajan-sonucsuz";
+  | "ajan-sonucsuz"
+  /** 015: elle case asistan yardımı `failed` biter (api/mock/manuelCase.ts). */
+  | "case-yardim-hata";
 
 /** `diller-acik`: müşteri CI örnek script'leri (scr-kt, scr-sw) ilk okumada veriye bir kez eklenir. */
 function musteriCiOrnekleriniEkle(): void {
@@ -246,6 +249,7 @@ export function mockSifirla(): void {
   oneriMockSifirla();
   kuleMockSifirla();
   otomasyonMockSifirla();
+  manuelCaseSifirla();
   ayarlarMockSifirla();
   mockProjeSifirla();
   goruntulemeKayitlari.clear();
@@ -2844,6 +2848,19 @@ const ROTALAR: Rota[] = [
     kaydet,
     denetimEkle,
     gereksinimOlayi,
+  }),
+  // 015 elle case ve asistan yardımı: api/mock/manuelCase.ts.
+  ...manuelCaseRotalari({
+    veri: () => veri,
+    izinGerekli,
+    gereksinim: (id) => bul(veri.gereksinimler, id, "Gereksinim"),
+    arkaPlan,
+    yeniId,
+    kaydet,
+    denetimEkle,
+    gereksinimOlayi,
+    caseCikti,
+    yardimHatasi: () => mockSenaryosu("case-yardim-hata"),
   }),
   ["GET", /^\/cases$/, (_m, q) => caseListesi(q)],
   ["POST", /^\/cases\/([^/]+)\/decision$/, (m, _q, g) => tekliKarar(decodeURIComponent(m[1]), g)],

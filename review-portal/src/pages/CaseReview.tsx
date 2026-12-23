@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import { Link, useLocation, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import { useOlay } from "../api/events";
 import type { AcikSorularYaniti } from "../api/acikSoruTipleri";
@@ -18,6 +18,11 @@ import { DenetimPaneli, gonderBirincilMi, ReviewPaneli } from "../components/Kal
 import { BeklentiDogruluguMetrigi, KaliteSaglayici, kararTablolariYolu } from "../components/kalite/oracle";
 import { KapsamPaneli } from "../components/KapsamPaneli";
 import { BosDurum, Cip, HataKutusu, IslemDugmesi, Kart, Metrik, ReplayRozeti, Uyari } from "../components/ui";
+import { useBildirim } from "../components/Bildirim";
+import { YeniCaseBolumu } from "../components/YeniCase";
+import { yeniCaseAcilirMi } from "../lib/yeniCase";
+import { gereksinimDurumu } from "../lib/etiketler";
+import { izinNedeni } from "../lib/yetki";
 import { DetaySayfasi, OzetKarti, type DetaySekmesi } from "../components/DetaySayfasi";
 import { MetaSatiri } from "../components/tasarim";
 import "../stiller/detay-case.css";
@@ -773,6 +778,51 @@ export function CaseReview() {
     if (acikSoruOn.veri !== undefined) setAcikSorular(acikSoruOn.veri);
   }, [acikSoruOn.veri]);
 
+  // 015 elle case: "Yeni case" yalnız Test Uzmanı (`case.create`) ve gereksinim `cases_ready` / `done` iken (K3, K6).
+  // Form açıklığı adreste durur (`?yeni=1`): asistanın "case ekle" bağlantısı formu açık getirir.
+  const caseEkleyebilir = useIzin("case.create");
+  const yeniAcilir = caseEkleyebilir && !kisitli && yeniCaseAcilirMi(g?.durum);
+  const [sorgu, setSorgu] = useSearchParams();
+  const yeniIstendi = sorgu.get("yeni") === "1";
+  const yeniAcik = yeniIstendi && yeniAcilir;
+  const navigate = useNavigate();
+  const bildir = useBildirim();
+  const YENI_DUGME_ID = "yeni-case-dugmesi";
+  const yeniFormu = (ac: boolean) =>
+    setSorgu(
+      (q) => {
+        const y = new URLSearchParams(q);
+        if (ac) y.set("yeni", "1");
+        else y.delete("yeni");
+        return y;
+      },
+      { replace: true },
+    );
+  const yeniKapat = () => {
+    yeniFormu(false);
+    requestAnimationFrame(() => document.getElementById(YENI_DUGME_ID)?.focus());
+  };
+  /** Kayıt sonrası: liste ve paneller tazelenir, form kapanır, yeni karta (`#case-<id>`) gidilir. */
+  const yeniKaydedildi = (tc: TestCase) => {
+    caseler.setVeri([...liste.filter((x) => x.id !== tc.id), tc]);
+    void caseler.yenile(true);
+    void metrik.yenile(true);
+    void gereksinim.yenile(true);
+    paneller();
+    bildir(`Case #${tc.sira_no} taslak olarak eklendi: ${tc.icerik.title}`);
+    const q = new URLSearchParams(search);
+    q.delete("yeni");
+    const qs = q.toString();
+    navigate({ search: qs ? `?${qs}` : "", hash: caseCapasi(tc.id) }, { replace: true });
+  };
+  /** `?yeni=1` ile gelen ama formu açamayan kullanıcıya neden (bağlantı asistandan gelebilir). */
+  const yeniEngeli =
+    !yeniIstendi || yeniAcilir || !g
+      ? null
+      : !caseEkleyebilir || kisitli
+        ? izinNedeni("case.create")
+        : `Yeni case yalnız "Case review aşamasında" ya da tamamlanmış gereksinime eklenir (şu an: ${gereksinimDurumu(g.durum).etiket}).`;
+
   const acMetinleri = useMemo(() => new Map((g?.kabul_kriterleri ?? []).map((a) => [a.ref, a.metin] as const)), [g]);
   const acikSoruSayisi = acikSorular?.sorular?.length ?? null;
   const caseVar = !!caseler.veri && liste.length > 0;
@@ -801,9 +851,22 @@ export function CaseReview() {
   const kararlarPaneli = (
     <>
       {/* Durum şeridi ve derinleştirme "göster" bağlantılarının hedefi (A1). */}
-      <h2 id={CASE_KARARLARI_ID} className="bolum-basligi-case">
-        Case kararları
-      </h2>
+      <div className="satir-ogeler bolum-basligi-satir">
+        <h2 id={CASE_KARARLARI_ID} className="bolum-basligi-case">
+          Case kararları
+        </h2>
+        {yeniAcilir && !yeniAcik && (
+          <IslemDugmesi izin="case.create" id={YENI_DUGME_ID} tur="ikincil" kucuk onClick={() => yeniFormu(true)}>
+            Yeni case
+          </IslemDugmesi>
+        )}
+      </div>
+      {yeniEngeli && (
+        <Uyari ton="bilgi" baslik="Yeni case formu açılamadı">
+          {yeniEngeli}
+        </Uyari>
+      )}
+      {yeniAcik && g && <YeniCaseBolumu requirementId={id} acler={g.kabul_kriterleri ?? []} kaydedildi={yeniKaydedildi} kapat={yeniKapat} />}
       {/* A2: süzgeç (URL ?filtre= / ?uretim= / ?hazirlik= / ?teknik=), toplu karar ve case kartları. */}
       <KaliteSaglayici requirementId={id}>
         <AcMetinleri.Provider value={acMetinleri}>
