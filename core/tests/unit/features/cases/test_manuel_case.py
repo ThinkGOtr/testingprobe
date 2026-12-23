@@ -702,6 +702,8 @@ def katalog(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> int:
 
 
 PAROLA_ATFI = "{veri:ortak.demo_parola}"
+BAYI1_ATFI = "{veri:bayi.bayi1.kullanici_adi}"
+URUN_ADI = "Portakal Gazozu 1L"
 
 
 def _adim_verisi(veri: str, title: str = "Elle: veri") -> dict[str, Any]:
@@ -737,7 +739,8 @@ def test_duz_gizli_deger_atfa_cevrilir_ve_kayitla_denetlenir(
     assert r.status_code == 201, r.text
     with session_scope() as s:
         tc = _tc(s, uuid.UUID(r.json()["id"]))
-        assert tc.icerik["steps"][1]["data"] == f"bayi1 / {PAROLA_ATFI}"
+        # Gizli değer atfa (denetimli), katalogdaki düz değer de atfa (013 K9; denetimsiz).
+        assert tc.icerik["steps"][1]["data"] == f"{BAYI1_ATFI} / {PAROLA_ATFI}"
         assert "Demo123!" not in str(tc.icerik)
     [(aktor, nesne, ozet)] = _denetim(engine, "testveri.gizli_duzeltme")
     assert aktor == hazir["testci"].kullanici_adi and nesne == f"test_case:{r.json()['id']}"
@@ -781,3 +784,52 @@ def test_gecerli_karar_tablosu_varken_oracle_isi_manuel_nedenle_acilir(
         is_ = s.get(Job, uuid.UUID(ikinci["oracle_job_id"]))
         assert is_ is not None and is_.tur == "oracle.check_requirement"
         assert is_.yuk == {"requirement_id": str(rid), "neden": "manuel"}
+
+
+# ------------------------------------------------------------------ katalog eşlemesi (013 K9)
+
+
+def test_duz_katalog_degeri_atfa_cevrilerek_saklanir(
+    api: TestClient, hazir: dict, engine: Engine, katalog: int
+) -> None:
+    """Elle case de AI / IDE case'i gibi katalog eşlemesinden geçer; hash eşlenmiş içerikten."""
+    r = _ekle(api, hazir["rid"], _adim_verisi(f"bayi2 sepetine {URUN_ADI}"))
+    assert r.status_code == 201, r.text
+    with session_scope() as s:
+        tc = _tc(s, uuid.UUID(r.json()["id"]))
+        veri = tc.icerik["steps"][1]["data"]
+        assert veri == "{veri:bayi.bayi2.kullanici_adi} sepetine {veri:urun.p_001.ad}", veri
+        assert URUN_ADI not in str(tc.icerik["steps"])
+        from tp_core.audit import content_hash
+
+        assert tc.icerik_hash == content_hash(tc.icerik) == r.json()["icerik_hash"]
+    # Düz gizli değer yoktu: dönüşüm denetimi yazılmaz (katalog eşlemesi denetimsiz, store_cases).
+    assert _denetim(engine, "testveri.gizli_duzeltme") == []
+
+
+def test_ayni_icerikli_ai_case_varken_duz_katalog_degerli_elle_case_409(
+    api: TestClient,
+    engine: Engine,
+    katalog: int,
+    make_user: MakeUser,
+    make_requirement: Any,
+    fake_gateway: Any,
+) -> None:
+    """AI case'i katalog atfına çevrilerek saklanır; aynı içeriği düz değerle yazan elle case
+    tekrar sayılır (tekrar denetimi eşlenmiş içerikle)."""
+    ai = _adim_verisi(f"bayi1 sepetine {URUN_ADI}", "Geçerli bilgilerle giriş")
+    ai["acceptance_criteria_refs"] = ["AC1"]
+    fake_gateway([text_response(uretim_cikti([ai]))])
+    rid = make_requirement()
+    login(api, make_user("tester"))
+    assert api.post(f"/requirements/{rid}/generate-cases").status_code == 202
+    run_jobs(engine)
+    with session_scope() as s:
+        [tc] = s.scalars(select(TestCase).where(TestCase.requirement_id == rid)).all()
+        assert "{veri:urun.p_001.ad}" in tc.icerik["steps"][1]["data"]
+        esli_adimlar = [dict(x) for x in tc.icerik["steps"]]
+    r = _ekle(api, rid, ai)
+    assert r.status_code == 409 and r.json()["kod"] == "ayni_icerik", r.text
+    # Eşlenmiş (atıflı) yazım da aynı içeriktir.
+    r = _ekle(api, rid, {**ai, "steps": esli_adimlar})
+    assert r.status_code == 409 and r.json()["kod"] == "ayni_icerik", r.text
