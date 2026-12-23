@@ -35,11 +35,14 @@ import {
   EK_ALANLAR,
   formBosMu,
   GEREKCE_EN_COK,
+  gonderilecekOgeler,
   gerekceOneriMi,
   icerikTemizle,
   istemciHatalari,
   kimlikTeknigi,
+  ogeleriBirlestir,
   ONCELIK_GEREKCE_ONERISI,
+  OZETSIZ_YENI_OGE_METNI,
   sonrakiKapsamKimligi,
   sunucuHatalari,
   TALIMAT_EN_COK,
@@ -48,7 +51,6 @@ import {
   teknikTuret,
   yardimBagiSurerMi,
   YENI_OGE_EN_COK,
-  yeniOgeFormu,
   yeniOgeTemizle,
   type FormAlani,
   type FormHatasi,
@@ -79,9 +81,12 @@ export function YeniCaseBolumu({
   kaydedildi,
   kapat,
   ozet = null,
+  cakisanKimlikler = [],
 }: {
   /** Kayıt özeti (§4.4 `kayit_ozeti`): kapsam öğesi / varsayım / açık soru seçicileri yalnız bunu sunar. */
   ozet?: CaseUretimOzeti | null;
+  /** Yeni kapsam öğesinin çakışamayacağı kimlikler (core `mevcut_kapsam_kimlikleri`; `cakisanKapsamKimlikleri`). */
+  cakisanKimlikler?: readonly string[];
   requirementId: string;
   /** Gereksinimin kabul kriterleri (atıf seçimi; en az biri zorunlu, K7). */
   acler: readonly KabulKriteri[];
@@ -109,16 +114,17 @@ export function YeniCaseBolumu({
       if (!d.taslak) return [];
       const { icerik: yeni, atilanAc } = taslagiFormaCevir(d.taslak, acler);
       setIcerik(yeni);
-      // Asistanın önerdiği yeni kapsam öğeleri formdakilere eklenir (aynı kimlik yinelenmez).
-      const onerilen = (d.yeni_kapsam_ogeleri ?? []).map(yeniOgeFormu);
-      if (onerilen.length) setYeniOgeler((l) => [...l, ...onerilen.filter((o) => !l.some((x) => x.id === o.id))].slice(0, YENI_OGE_EN_COK));
+      // Asistanın önerdiği yeni kapsam öğeleri formdakilerle birleşir; aynı kimlikte formdaki tanım kalır
+      // (`ogeleriBirlestir`). Ö1: kayıt özeti yoksa kayıt öğeyi reddeder: öneri forma alınmaz.
+      const onerilen = ozet ? (d.yeni_kapsam_ogeleri ?? []) : [];
+      if (onerilen.length) setYeniOgeler((l) => ogeleriBirlestir(l, onerilen));
       setYardim({ callId: d.ai_call_id, taslak: yeni });
       setUygulamaNo((n) => n + 1);
       // Odak forma (başlık alanı): kullanıcı taslağı gözden geçirmeye oradan başlar.
       requestAnimationFrame(() => (document.getElementById(alanKimligi(kimlik, "title")) as HTMLInputElement | null)?.focus());
       return atilanAc;
     },
-    [acler, kimlik],
+    [acler, kimlik, ozet],
   );
 
   return (
@@ -147,6 +153,7 @@ export function YeniCaseBolumu({
           kaydedildi={kaydedildi}
           vazgec={kapat}
           ozet={ozet}
+          cakisanKimlikler={cakisanKimlikler}
         />
       </div>
     </section>
@@ -167,9 +174,11 @@ function YeniCaseFormu({
   kaydedildi,
   vazgec,
   ozet,
+  cakisanKimlikler,
 }: {
   /** Kayıt özeti (kimlik seçicileri); yoksa kapsam öğesi serbest metin. */
   ozet: CaseUretimOzeti | null;
+  cakisanKimlikler: readonly string[];
   kimlik: string;
   requirementId: string;
   acler: readonly KabulKriteri[];
@@ -238,7 +247,7 @@ function YeniCaseFormu({
 
   async function kaydet(ev: FormEvent) {
     ev.preventDefault();
-    const h = istemciHatalari(icerik, acler, ozet, yeniOgeler);
+    const h = istemciHatalari(icerik, acler, ozet, yeniOgeler, cakisanKimlikler);
     setIstemci(h);
     if (h.length) {
       islem.temizle();
@@ -336,7 +345,7 @@ function YeniCaseFormu({
   };
 
   // Yeni kapsam öğesi (K8)
-  const digerKimlikler = (haric: number) => [...ozetOgeleri.map((o) => o.id), ...yeniOgeler.filter((_, j) => j !== haric).map((o) => o.id.trim())];
+  const digerKimlikler = (haric: number) => [...ozetOgeleri.map((o) => o.id), ...cakisanKimlikler, ...yeniOgeler.filter((_, j) => j !== haric).map((o) => o.id.trim())];
   const ogeEkle = () => {
     const n = yeniOgeler.length;
     const teknik: CaseTeknigi = turetilen[0] ?? "EP";
@@ -361,7 +370,7 @@ function YeniCaseFormu({
     const eski = yeniOgeler[n];
     setYeniOgeler((l) => l.filter((_, j) => j !== n));
     setIcerik((c) => ({ ...c, covers: (c.covers ?? []).filter((x) => x.trim() !== eski.id.trim()) }));
-    odakla(`${kimlik}-oge-ekle`);
+    odakla(ozet ? `${kimlik}-oge-ekle` : `${id("covers")}-serbest`);
   };
   const ogeHatalari = (n: number, alt: string) => hatalar.filter((h) => h.alan === "yeni_kapsam_ogeleri" && h.indeks === n && (h.alt ?? "id") === alt).map((h) => h.mesaj);
 
@@ -618,17 +627,26 @@ function YeniCaseFormu({
               </fieldset>
             );
           })}
-          <button
-            type="button"
-            id={`${kimlik}-oge-ekle`}
-            className="dugme dugme-ikincil dugme-kucuk"
-            disabled={yeniOgeler.length >= YENI_OGE_EN_COK}
-            title={yeniOgeler.length >= YENI_OGE_EN_COK ? `Bir kayıtta en çok ${YENI_OGE_EN_COK} yeni kapsam öğesi eklenir.` : undefined}
-            onClick={ogeEkle}
-          >
-            Yeni kapsam öğesi ekle
-          </button>
-          <p className="soluk kucuk">Listede olmayan senaryo için: öğe case'le birlikte kaydedilir ve bu üretimin kapsam listesine "elle eklendi" olarak girer.</p>
+          {ozet ? (
+            <>
+              <button
+                type="button"
+                id={`${kimlik}-oge-ekle`}
+                className="dugme dugme-ikincil dugme-kucuk"
+                disabled={yeniOgeler.length >= YENI_OGE_EN_COK}
+                title={yeniOgeler.length >= YENI_OGE_EN_COK ? `Bir kayıtta en çok ${YENI_OGE_EN_COK} yeni kapsam öğesi eklenir.` : undefined}
+                onClick={ogeEkle}
+              >
+                Yeni kapsam öğesi ekle
+              </button>
+              <p className="soluk kucuk">Listede olmayan senaryo için: öğe case'le birlikte kaydedilir ve bu üretimin kapsam listesine "elle eklendi" olarak girer.</p>
+            </>
+          ) : (
+            // Ö1: özetsiz üretimde (ör. özetsiz IDE taslağı) core yeni öğeyi reddeder; düğme gösterilmez.
+            <p className="soluk kucuk" data-testid="yeni-case-ozetsiz">
+              {OZETSIZ_YENI_OGE_METNI}
+            </p>
+          )}
           {alanMesaji("yeni_kapsam_ogeleri")}
         </div>
       </fieldset>
@@ -1004,7 +1022,16 @@ function CaseAsistani({
     const metin = talimat.trim();
     if (!metin || suruyor) return;
     const bos = formBosMu(icerik, yeniOgeler);
-    const y = await baslat.calistir(() => api.caseYardimBaslat(requirementId, { talimat: metin, ...(bos ? {} : { mevcut_icerik: icerikTemizle(icerik) }) }));
+    // Ö2: takip talimatında formda tanımlı (kimliği ve tanımı dolu) yeni kapsam öğeleri de gider; asistan
+    // onları mevcut öğe sayar, core denetimde tanımlı sayar ve aynı kimliği yeniden önermez.
+    const ogeler = bos ? [] : gonderilecekOgeler(yeniOgeler);
+    const y = await baslat.calistir(() =>
+      api.caseYardimBaslat(requirementId, {
+        talimat: metin,
+        ...(bos ? {} : { mevcut_icerik: icerikTemizle(icerik) }),
+        ...(ogeler.length ? { yeni_kapsam_ogeleri: ogeler } : {}),
+      }),
+    );
     if (!y) return;
     hataSayisi.current = 0;
     setTalimat("");

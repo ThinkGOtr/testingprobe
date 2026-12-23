@@ -2368,6 +2368,8 @@ export interface CaseYardimGirdisi {
   talimat: string;
   /** Formun o anki hâli (takip talimatı bunu düzeltir); boş formda gönderilmez. */
   mevcut_icerik?: TestCaseIcerik;
+  /** K8 ikinci tur: formda tanımlı (kaydedilmemiş) yeni kapsam öğeleri; kayıtla aynı biçim ve denetim (422 `yardim_gecersiz`). */
+  yeni_kapsam_ogeleri?: KapsamOgesi[];
 }
 
 /** `POST …/case-draft-assist` → 202. */

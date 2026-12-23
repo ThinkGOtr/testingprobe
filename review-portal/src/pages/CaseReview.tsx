@@ -20,7 +20,7 @@ import { KapsamPaneli } from "../components/KapsamPaneli";
 import { BosDurum, Cip, HataKutusu, IslemDugmesi, Kart, Metrik, ReplayRozeti, Uyari } from "../components/ui";
 import { useBildirim } from "../components/Bildirim";
 import { YeniCaseBolumu } from "../components/YeniCase";
-import { kayitOzeti, yeniCaseAcilirMi } from "../lib/yeniCase";
+import { cakisanKapsamKimlikleri, kayitOzeti, yeniCaseAcilirMi } from "../lib/yeniCase";
 import { gereksinimDurumu } from "../lib/etiketler";
 import { izinNedeni } from "../lib/yetki";
 import { DetaySayfasi, OzetKarti, type DetaySekmesi } from "../components/DetaySayfasi";
@@ -893,7 +893,7 @@ export function CaseReview({ yeniRotasi = false }: { yeniRotasi?: boolean } = {}
           {yeniEngeli}
         </Uyari>
       )}
-      {yeniAcik && g && <YeniCaseBolumu requirementId={id} acler={g.kabul_kriterleri ?? []} ozet={kayitOzeti(kapsam.veri)} kaydedildi={yeniKaydedildi} kapat={yeniKapat} />}
+      {yeniAcik && g && <YeniCaseBolumu requirementId={id} acler={g.kabul_kriterleri ?? []} ozet={kayitOzeti(kapsam.veri)} cakisanKimlikler={cakisanKapsamKimlikleri(kapsam.veri)} kaydedildi={yeniKaydedildi} kapat={yeniKapat} />}
       {/* A2: süzgeç (URL ?filtre= / ?uretim= / ?hazirlik= / ?teknik=), toplu karar ve case kartları. */}
       <KaliteSaglayici requirementId={id}>
         <AcMetinleri.Provider value={acMetinleri}>

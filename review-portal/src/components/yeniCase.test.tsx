@@ -11,19 +11,30 @@ import { api } from "../api/client";
 import { ApiError } from "../api/http";
 import { V3_GEREKSINIM_ID } from "../api/mock/caseV3";
 import { ayar, mockVerisi } from "../api/mock/handlers";
-import { kayitOzetiHesapla, MANUEL_DURUM_HATASI, manuelCaseAyar, YARDIM_KISISEL_METNI, YARDIM_SIR_METNI } from "../api/mock/manuelCase";
+import {
+  kayitOzetiHesapla,
+  MANUEL_DURUM_HATASI,
+  manuelCaseAyar,
+  OZETSIZ_YARDIM_HATASI,
+  OZETSIZ_YENI_OGE_HATASI,
+  YARDIM_KISISEL_METNI,
+  YARDIM_SIR_METNI,
+} from "../api/mock/manuelCase";
 import type { CaseMetrikleri, TestCase, TestCaseIcerik } from "../api/types";
 import { OturumProvider } from "../auth";
 import {
   aiEtiketiniAyikla,
   bosIcerik,
+  cakisanKapsamKimlikleri,
   caseYardimDurumuUyarla,
   formBosMu,
   hataMesajiCevir,
   icerikTemizle,
   istemciHatalari,
   kayitOzeti,
+  ogeleriBirlestir,
   ONCELIK_GEREKCE_ONERISI,
+  OZETSIZ_YENI_OGE_METNI,
   sonrakiKapsamKimligi,
   sonUretimOzeti,
   sunucuHatalari,
@@ -977,5 +988,157 @@ describe("mock hizası (§4.4)", () => {
     expect(d.uyarilar.every((x) => /^[\w/[\].()kö]+: /.test(x))).toBe(true);
     // V3 özetinde BV öğesi var: yeni öğe önerilmez.
     expect(d.yeni_kapsam_ogeleri).toEqual([]);
+  });
+});
+
+describe("K8 açıkları: özetsiz üretim (Ö1) ve ikinci tur yeni öğeler (Ö2)", () => {
+  const V3 = `/gereksinimler/${V3_GEREKSINIM_ID}/caseler`;
+  const acRef = () => mockVerisi().gereksinimler.find((g) => g.id === V3_GEREKSINIM_ID)!.kabul_kriterleri[0].ref;
+  const oge = { id: "EP-V7", ac_ref: "AC1", definition: "Kullanıcının tanımı", valid: true };
+  const icerik = (ek: Partial<TestCaseIcerik> = {}): TestCaseIcerik => ({
+    ...bosIcerik(),
+    title: "T",
+    acceptance_criteria_refs: ["AC1"],
+    technique: ["EP"],
+    covers: ["EP-V1"],
+    steps: [{ id: "S1", action: "x", data: null, expected: "y" }],
+    expected_result: "z",
+    ...ek,
+  });
+  /** req-tpd-1'in üretim özetleri silinir: `kayit_ozeti` null (özetsiz IDE üretimi gibi). */
+  const ozetsizYap = () => {
+    delete mockVerisi().caseUretimleri!["req-tpd-1"];
+  };
+  async function bitir(rid: string, jobId: string) {
+    let d = await api.caseYardimDurumu(rid, jobId);
+    for (let i = 0; i < 20 && d.durum === "running"; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+      d = await api.caseYardimDurumu(rid, jobId);
+    }
+    return d;
+  }
+
+  beforeEach(async () => {
+    await oturumAc("testci");
+  });
+
+  it("lib: özet yokken yeni öğe istemci denetiminde engellenir; çakışma kümesi core'unki; birleştirmede formdaki tanım kalır", () => {
+    const acler = [{ ref: "AC1", metin: "a" }];
+    const ogeForm = { ...oge, teknik: "EP" as const };
+    expect(istemciHatalari(icerik({ covers: ["EP-V7"] }), acler, null, [ogeForm]).map((h) => h.mesaj)).toContain(OZETSIZ_YENI_OGE_METNI);
+    const ozet = { coverage_items: [{ id: "EP-V1", ac_ref: "AC1", definition: "d", valid: true }], assumptions: [], open_questions: [] };
+    expect(istemciHatalari(icerik({ covers: ["EP-V7"] }), acler, ozet, [ogeForm])).toEqual([]);
+    // Diğer üretim özetindeki (birleşik özet / kapsam matrisi) kimlik de çakışır.
+    expect(istemciHatalari(icerik({ covers: ["EP-V7"] }), acler, ozet, [ogeForm], ["EP-V7"]).map((h) => h.mesaj)).toEqual([
+      "Öğe 1: EP-V7 kapsam listesinde zaten var; sıradaki numarayı kullanın.",
+    ]);
+    expect(
+      cakisanKapsamKimlikleri({
+        uretimler: [],
+        kayit_ozeti: { ...sonUretimOzeti([])!, ...ozet } as never,
+        kapsam_matrisi: [
+          { item: "AC1", tur: "ac", tanim: "", valid: null, covered_by: [], gerekce: null },
+          { item: "BV-3", tur: "oge", tanim: "", valid: true, covered_by: [], gerekce: null },
+        ],
+      }),
+    ).toEqual(["EP-V1", "BV-3"]);
+    expect(cakisanKapsamKimlikleri(null)).toEqual([]);
+    const birlesik = ogeleriBirlestir([ogeForm], [{ ...oge, definition: "Asistanın tanımı" }, { ...oge, id: "EP-V8" }]);
+    expect(birlesik.map((o) => [o.id, o.definition])).toEqual([
+      ["EP-V7", "Kullanıcının tanımı"],
+      ["EP-V8", "Kullanıcının tanımı"],
+    ]);
+  });
+
+  it("Ö1: özetsiz üretimde 'Yeni kapsam öğesi ekle' yok, açıklama satırı var; asistanın önerdiği öğe forma alınmaz", async () => {
+    ozetsizYap();
+    vi.spyOn(api, "caseYardimDurumu").mockResolvedValue({
+      durum: "done",
+      taslak: { ...bosIcerik(), title: "Kupon", covers: ["EP-I7"], acceptance_criteria_refs: ["AC1"], steps: [{ id: "S1", action: "a", data: null, expected: "b" }], expected_result: "c" },
+      aciklama: "Taslak.",
+      uyarilar: [OZETSIZ_YARDIM_HATASI],
+      ai_call_id: "aicall-x",
+      hata: null,
+      yeni_kapsam_ogeleri: [{ id: "EP-I7", ac_ref: "AC1", definition: "Önerilen", valid: false }],
+    });
+    uygulama(`${TPD1}?yeni=1`);
+    const u = userEvent.setup();
+    await screen.findByRole("form", { name: "Yeni case formu" });
+    expect(within(form()).queryByRole("button", { name: "Yeni kapsam öğesi ekle" })).toBeNull();
+    expect(within(form()).getByTestId("yeni-case-ozetsiz")).toHaveTextContent(OZETSIZ_YENI_OGE_METNI);
+    const panel = within(screen.getByTestId("case-asistani"));
+    await u.type(panel.getByLabelText("Talimat"), "Geçersiz kupon");
+    await u.click(panel.getByRole("button", { name: "Asistana gönder" }));
+    await waitFor(() => expect(within(form()).getByLabelText(/^Başlık/)).toHaveValue("Kupon"));
+    expect(screen.queryByTestId("yeni-kapsam-ogesi")).toBeNull();
+  });
+
+  it("Ö1 mock: özetsiz üretimde kayıt 422 `yeni_kapsam_ogeleri` (özet kurulmaz); yardım başlatma 422 `yardim_gecersiz`", async () => {
+    ozetsizYap();
+    await expect(api.caseOlustur("req-tpd-1", { icerik: icerik({ covers: ["EP-V7"] }), yeni_kapsam_ogeleri: [oge] })).rejects.toMatchObject({
+      status: 422,
+      kod: "case_gecersiz",
+      hatalar: [OZETSIZ_YENI_OGE_HATASI],
+    });
+    expect(mockVerisi().caseUretimleri?.["req-tpd-1"]).toBeUndefined();
+    await expect(api.caseYardimBaslat("req-tpd-1", { talimat: "x", mevcut_icerik: icerik(), yeni_kapsam_ogeleri: [oge] })).rejects.toMatchObject({
+      status: 422,
+      kod: "yardim_gecersiz",
+      hatalar: [OZETSIZ_YARDIM_HATASI],
+    });
+    // Yardım özetsiz üretimde yeni öğe önermez.
+    const y = await api.caseYardimBaslat("req-tpd-1", { talimat: "Sınır değer: 300 karakterlik not" });
+    expect((await bitir("req-tpd-1", y.job_id)).yeni_kapsam_ogeleri).toEqual([]);
+  });
+
+  it("Ö2 mock: formdaki öğeler kayıtla aynı denetim (çakışma 422 `yardim_gecersiz`); geçerli öğe tanımlı sayılır, yeniden önerilmez", async () => {
+    const mevcutId = kayitOzetiHesapla(mockVerisi(), V3_GEREKSINIM_ID)!.coverage_items[0].id;
+    await expect(
+      api.caseYardimBaslat(V3_GEREKSINIM_ID, { talimat: "x", mevcut_icerik: icerik(), yeni_kapsam_ogeleri: [{ ...oge, id: mevcutId, ac_ref: acRef() }] }),
+    ).rejects.toMatchObject({ status: 422, kod: "yardim_gecersiz", hatalar: [expect.stringMatching(/^yeni_kapsam_ogeleri\[0\]\.id: /)] });
+    const formOge = { ...oge, id: "EP-V9", ac_ref: acRef() };
+    const y = await api.caseYardimBaslat(V3_GEREKSINIM_ID, {
+      talimat: "Bir adım ekle",
+      mevcut_icerik: icerik({ acceptance_criteria_refs: [acRef()], covers: ["EP-V9"] }),
+      yeni_kapsam_ogeleri: [formOge],
+    });
+    const d = await bitir(V3_GEREKSINIM_ID, y.job_id);
+    expect(d.durum).toBe("done");
+    expect(d.yeni_kapsam_ogeleri).toEqual([]);
+    expect(d.uyarilar.filter((x) => x.startsWith("covers"))).toEqual([]);
+  });
+
+  it("Ö2: ikinci turda formdaki yeni öğeler gönderilir; cevaptaki aynı kimlik formdaki tanımı değiştirmez, yenisi eklenir", async () => {
+    const baslat = vi.spyOn(api, "caseYardimBaslat");
+    uygulama(`${V3}?yeni=1`);
+    const u = userEvent.setup();
+    await screen.findByRole("form", { name: "Yeni case formu" });
+    const f = within(form());
+    await u.type(f.getByLabelText(/^Başlık/), "Emoji notu");
+    await u.click(f.getAllByRole("checkbox", { name: new RegExp(`^${acRef()}\\b`) })[0]);
+    await u.click(f.getByRole("button", { name: "Yeni kapsam öğesi ekle" }));
+    await u.type(within(f.getByTestId("yeni-kapsam-ogesi")).getByLabelText(/^Tanım/), "Kullanıcının tanımı");
+    const kimlik = (within(f.getByTestId("yeni-kapsam-ogesi")).getByLabelText(/^Kimlik/) as HTMLInputElement).value;
+    vi.spyOn(api, "caseYardimDurumu").mockResolvedValue({
+      durum: "done",
+      taslak: { ...bosIcerik(), title: "Emoji notu", covers: [kimlik, "EP-V8"], acceptance_criteria_refs: [acRef()], steps: [{ id: "S1", action: "a", data: null, expected: "b" }], expected_result: "c" },
+      aciklama: "Düzelttim.",
+      uyarilar: [],
+      ai_call_id: "aicall-y",
+      hata: null,
+      yeni_kapsam_ogeleri: [
+        { id: kimlik, ac_ref: acRef(), definition: "Asistanın tanımı", valid: true },
+        { id: "EP-V8", ac_ref: acRef(), definition: "Asistanın yeni öğesi", valid: true },
+      ],
+    });
+    const panel = within(screen.getByTestId("case-asistani"));
+    await u.type(panel.getByLabelText("Talimat"), "Bir adım ekle");
+    await u.click(panel.getByRole("button", { name: "Formu asistanla düzelt" }));
+    expect(baslat.mock.calls[0][1].yeni_kapsam_ogeleri).toEqual([{ id: kimlik, ac_ref: acRef(), definition: "Kullanıcının tanımı", valid: true }]);
+    await u.click(await screen.findByRole("button", { name: "Forma uygula" }));
+    await waitFor(() => expect(screen.getAllByTestId("yeni-kapsam-ogesi")).toHaveLength(2));
+    const [ilk, ikinci] = screen.getAllByTestId("yeni-kapsam-ogesi");
+    expect(within(ilk).getByLabelText(/^Tanım/)).toHaveValue("Kullanıcının tanımı");
+    expect(within(ikinci).getByLabelText(/^Kimlik/)).toHaveValue("EP-V8");
   });
 });

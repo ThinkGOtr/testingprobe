@@ -176,6 +176,12 @@ Model amacı `case_manual_assist`, prompt paketi `rules/prompts/case-manual.md`,
   `kaynak: "manuel"` ile eklenir, case `covers` ile atıf yapabilir.
 - Asistan yardımı `taslak` yanında `yeni_kapsam_ogeleri` döndürebilir (aynı biçim); portal bunları
   forma "yeni kapsam öğesi" olarak taşır.
+- Özetsiz üretimde (`kayit_ozeti` null) yeni kapsam öğesi yoktur: kayıt 422, yardım öğe döndürmez
+  (uyarı kalır), portal "Yeni kapsam öğesi ekle"yi gizler ve asistan öğelerini forma almaz.
+- `POST …/case-draft-assist` gövdesine isteğe bağlı `yeni_kapsam_ogeleri` (formda tanımlı, kaydedilmemiş
+  öğeler; kayıtla aynı biçim ve denetim, hatada 422 `yardim_gecersiz` + `hatalar`). Öğeler modele form
+  bloğunda gider, denetimde tanımlı sayılır; model aynı kimliği yeniden önerirse çiftlenmez (formdaki
+  tanım kalır).
 - Serileştirmede `yardim_ile: bool` (case `ai_call_id`'si bir `case_manual_assist` çağrısı mı); kart
   "Elle yazıldı · asistan yardımıyla" der.
 - 409 kodları: gereksinim durumu/PO `cakisma`, süren üretim ya da derinleştirme `uretim_suruyor`,

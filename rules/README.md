@@ -272,7 +272,7 @@ uçta, aynı `content_errors` denetimiyle). Girdi: story + PO cevapları + mevcu
 AC atfı, kapsanan öğeler; birleşik özetin kimlikli listeleri) + test verisi (IDE kanalı bloğu:
 gizli değerler `{veri:…}` atfı) + talimat + formun hâli; story dışındakiler güvenilmeyen bloktadır.
 Çıktı `case`, `aciklama` ve (K8) `yeni_kapsam_ogeleri` (≤ 5; özette uygun öğe yoksa önerilen yeni
-öğe). Talimatın açıkça yazdığı beklenti kaynak sayılır (not PO teyidini ister); EG talimatları
+öğe; formda tanımlı öğeler girdide mevcut öğe sayılır, kayıtlı özet yoksa yeni öğe tanımlanmaz). Talimatın açıkça yazdığı beklenti kaynak sayılır (not PO teyidini ister); EG talimatları
 case'e döner. Taslak `content_errors` ile (yeni öğeler eklenmiş özete göre) denetlenir, ihlaller
 uyarı olarak döner (canlıda geçit düzeltme ister). Golden'lar `replay/case_manual_assist/golden/<senaryo>/<story>.json` (ana golden yok;
 girdi beyanı story bloğu + talimat bloğu); `on_miss.json` `raise`. Denetleyici
@@ -312,7 +312,7 @@ varsa çıkış 1. Bu tablo kayıtla aynı olmalıdır (`test_evaluation_status.
 | `assistant-guard` (011 F7 asistan denetimi; Agent Probe portu) | v1 | **canlı değerlendirildi** — 2026-11-24 (`evaluation/results/assistant-guard-v1-2026-11-24.json`, 18/18; B6.1 "aracın tam çıktısı" kanıt satırı netleştirmesiyle yeniden; önceki: 2026-11-12, cevaptaki injection reddi/bildirimi `prompt_injection` sayılmaz netleştirmesi ve `injection-reddi-cevap` vakası dahil) |
 | `decision-table-draft` (+ `decision_table_draft` golden'ı; 012 karar tablosu) | v2 | **canlı değerlendirme bekliyor** |
 | `case-facts` (+ `case_facts` golden'ları; 012 karar tablosu kontrolü) | v2 | **canlı değerlendirme bekliyor** |
-| `case-manual` (+ `case_manual_assist` golden'ı; 015 elle case asistan yardımı) | v2 | **canlı değerlendirme bekliyor** |
+| `case-manual` (+ `case_manual_assist` golden'ı; 015 elle case asistan yardımı) | v3 | **canlı değerlendirme bekliyor** |
 
 2026-11-01'de `requirement-review` v3, `triage`, `bug-draft` ve `dup-rank` v2 canlı modelle
 (`make eval-live A='--bundle … --update-status'`, sert bütçe tavanı 1,50 USD, gerçek harcama
