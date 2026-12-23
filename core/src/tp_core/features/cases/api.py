@@ -420,7 +420,8 @@ class AsistanYardimGirdisi(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    talimat: str = Field(min_length=1, max_length=manuel_yardim.MAX_TALIMAT)
+    # Uzunluk servis katmanında denetlenir: 422 gövdesi `{detail, kod, hatalar}` (§4.4).
+    talimat: str = ""
     # Formun o anki hâli (eksik olabilir; şema denetimi yok, taslağın girdisidir).
     mevcut_icerik: dict[str, Any] | None = None
 

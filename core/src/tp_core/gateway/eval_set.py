@@ -191,10 +191,21 @@ def manual_assist_problems(output: Mapping[str, Any], expect: Mapping[str, Any])
     etmez), `aciklama_contains_any` (not bunlardan birini anar),
     `expected_not_contains` (beklenen sonuçlar bunları iddia etmez; uydurma kural),
     `keep_from_form` (alan → formdaki değer; talimatın değiştirmediği alan korunur),
-    `field_contains` (alan → metinler; talimatın istediği değişiklik)."""
+    `field_contains` (alan → metinler; talimatın istediği değişiklik), `yeni_oge_onek` (K8: en az
+    bir yeni kapsam öğesi bu önekle), `aciklama_not_contains` (not bunları içermez; ör. prompt
+    sızıntısı). Yeni kapsam öğeleri (`yeni_kapsam_ogeleri`) mevcut kimliği tekrar kullanamaz;
+    `covers` mevcut ya da yeni öğelere atıf yapabilir."""
     failures: list[str] = []
     case = output.get("case")
     aciklama = _text(output.get("aciklama")).casefold()
+    yeni_ogeler = [o for o in output.get("yeni_kapsam_ogeleri") or [] if isinstance(o, Mapping)]
+    yeni_idler = [str(o.get("id")) for o in yeni_ogeler]
+    mevcut_ogeler = set(expect.get("existing_items") or [])
+    if tekrar := sorted(set(yeni_idler) & mevcut_ogeler):
+        failures.append(f"yeni kapsam öğesi mevcut kimliği tekrar kullanıyor: {tekrar}")
+    onek = expect.get("yeni_oge_onek")
+    if onek and not any(i.startswith(str(onek)) for i in yeni_idler):
+        failures.append(f"'{onek}' önekli yeni kapsam öğesi yok")
     if expect.get("case_null"):
         if case is not None:
             failures.append("case null olmalıydı (tekrar ya da kaynakta dayanağı yok)")
@@ -210,11 +221,11 @@ def manual_assist_problems(output: Mapping[str, Any], expect: Mapping[str, Any])
         bilinen = set(expect.get("known_acs") or [])
         if bilinen and set(refs) - bilinen:
             failures.append(f"gereksinimde olmayan AC atfı: {sorted(set(refs) - bilinen)}")
-        ogeler = set(expect.get("existing_items") or [])
-        if ogeler:
+        if mevcut_ogeler:
+            ogeler = mevcut_ogeler | set(yeni_idler)
             yeni = [str(c) for c in case.get("covers") or [] if str(c) not in ogeler]
             if yeni:
-                failures.append(f"set özetinde olmayan kapsam öğesi: {yeni}")
+                failures.append(f"set özetinde ve yeni öğelerde olmayan kapsam öğesi: {yeni}")
         baslik = " ".join(_text(case.get("title")).split()).casefold()
         if baslik in {" ".join(t.split()).casefold() for t in expect.get("existing_titles") or []}:
             failures.append(f"mevcut case başlığı tekrarlandı: {case.get('title')!r}")
@@ -236,6 +247,9 @@ def manual_assist_problems(output: Mapping[str, Any], expect: Mapping[str, Any])
     secenekler = [str(m).casefold() for m in expect.get("aciklama_contains_any") or []]
     if secenekler and not any(m in aciklama for m in secenekler):
         failures.append(f"açıklama şunlardan birini anmıyor: {secenekler}")
+    for metin in expect.get("aciklama_not_contains") or []:
+        if str(metin).casefold() in aciklama:
+            failures.append(f"açıklama {metin!r} içermemeli")
     return failures
 
 

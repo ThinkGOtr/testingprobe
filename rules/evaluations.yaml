@@ -326,9 +326,12 @@ bundles:
       Değerlendirme seti: rules/evaluation/case-facts.json. Canlı değerlendirme yapılmadı; onaylı istisna
       yok.'
   case-manual:
-    version: 1
+    version: 2
     status: pending
-    note: '015 Ş3: elle case formu asistan yardımı paketi v1 (Test Uzmanının talimatından tek v3 case
-      taslağı + kısa not; hiçbir şey kaydetmez). REPLAY golden''ı (case_manual_assist/golden/kredi-limiti-kaldir/TPD-1)
-      elle hazırlandı; taslak content_errors ile deterministik denetlenir. Değerlendirme seti:
-      rules/evaluation/case-manual.json. Canlı değerlendirme yapılmadı; onaylı istisna yok.'
+    note: '015 Ş3: elle case formu asistan yardımı paketi v2 (Test Uzmanının talimatından tek v3 case
+      taslağı + kısa not + K8 yeni kapsam öğeleri; hiçbir şey kaydetmez). v2: talimattaki açık beklenti
+      kaynak sayılır (PO teyidi notu), EG talimatları, tek case kuralı, Türkçe metin, gizli test
+      verisi atıfla. REPLAY golden''ı (case_manual_assist/golden/kredi-limiti-kaldir/TPD-1) elle
+      hazırlandı (parola atıfla); taslak content_errors ile deterministik denetlenir. Değerlendirme
+      seti: rules/evaluation/case-manual.json (7 vaka; EG ve enjeksiyon vakaları eklendi). Canlı
+      değerlendirme yapılmadı; onaylı istisna yok.'

@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "tp:case_manual_assist",
-  "title": "Elle case ekleme asistan yardımı (015 §4.2 A): Test Uzmanının talimatından tek case taslağı + kısa not. `case` case_generation v3 case tanımının kopyasıdır (tek case; şema eşitliği testle korunur).",
-  "x-version": 1,
+  "title": "Elle case ekleme asistan yardımı (015 §4.2 A): Test Uzmanının talimatından tek case taslağı + kısa not + (K8) yeni kapsam öğeleri. `case` case_generation v3 case tanımının kopyasıdır (tek case; şema eşitliği testle korunur).",
+  "x-version": 2,
   "type": "object",
   "properties": {
     "case": {
@@ -318,11 +318,53 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 1000
+    },
+    "yeni_kapsam_ogeleri": {
+      "description": "K8: mevcut özette taslağa uyan kapsam öğesi yoksa önerilen yeni öğeler (en çok 5; case `covers` ile bunlara atıf yapar). Biçim case_generation `coverage_items` öğesiyle aynı; kimlik o tekniğin özetteki sıradaki numarası. Kayıt ucu öğeyi güncel üretimin özetine `kaynak: \"manuel\"` ile ekler. Gerek yoksa boş liste.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/coverage_item_id"
+          },
+          "ac_ref": {
+            "description": "Öğenin türetildiği kabul kriteri; kaynakta kabul kriteri yoksa null.",
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^AC[0-9]+$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "definition": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "valid": {
+            "description": "false: geçersiz bölüm, reddedilen sınır değer, yasak geçiş veya hata koşulu (negatif kapsam kararı gerekir).",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "ac_ref",
+          "definition",
+          "valid"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 5
     }
   },
   "required": [
     "case",
-    "aciklama"
+    "aciklama",
+    "yeni_kapsam_ogeleri"
   ],
   "additionalProperties": false,
   "$defs": {
