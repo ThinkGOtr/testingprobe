@@ -622,6 +622,7 @@ export function caseUyarla(c: Ham): TestCase {
     jira_key: metinYaDaNull(c.jira_key),
     sira_no: sayi(c.sira_no),
     kanal: c.kanal === "ide" || c.kanal === "manuel" ? c.kanal : "portal",
+    ...(typeof c.yardim_ile === "boolean" ? { yardim_ile: c.yardim_ile } : {}),
     surum: sayi(c.surum, 1),
     icerik,
     durum: metin(c.durum, "draft") as CaseDurumu,
@@ -681,6 +682,7 @@ export function uretimOzetiUyarla(u: Ham): CaseUretimOzeti {
       ac_ref: metinYaDaNull(k.ac_ref),
       definition: metin(k.definition),
       valid: k.valid !== false,
+      ...(typeof k.kaynak === "string" && k.kaynak ? { kaynak: k.kaynak } : {}),
     })),
     negative_coverage: nesneler(o.negative_coverage, (k): NegatifKapsamKarari => {
       const d = metin(k.decision);
@@ -755,6 +757,17 @@ export function caseKapsamOzetiUyarla(govde: unknown): CaseKapsamOzeti | null {
     ...(govde.jira_key !== undefined ? { jira_key: metinYaDaNull(govde.jira_key) } : {}),
     ...(typeof govde.guncel_case_sayisi === "number" ? { guncel_case_sayisi: govde.guncel_case_sayisi } : {}),
     ...(typeof govde.legacy_case_sayisi === "number" ? { legacy_case_sayisi: govde.legacy_case_sayisi } : {}),
+    // 015 §4.4: kayıt özeti (`normalize_ozet` biçimi; üretim numarası taşımayabilir → en son üretiminki).
+    ...(govde.kayit_ozeti === null
+      ? { kayit_ozeti: null }
+      : nesneMi(govde.kayit_ozeti)
+        ? {
+            kayit_ozeti: uretimOzetiUyarla({
+              uretim_no: Math.max(1, ...nesneler(govde.uretimler, uretimOzetiUyarla).map((u) => u.uretim_no)),
+              ...govde.kayit_ozeti,
+            }),
+          }
+        : {}),
   };
 }
 

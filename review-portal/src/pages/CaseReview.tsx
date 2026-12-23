@@ -20,7 +20,7 @@ import { KapsamPaneli } from "../components/KapsamPaneli";
 import { BosDurum, Cip, HataKutusu, IslemDugmesi, Kart, Metrik, ReplayRozeti, Uyari } from "../components/ui";
 import { useBildirim } from "../components/Bildirim";
 import { YeniCaseBolumu } from "../components/YeniCase";
-import { sonUretimOzeti, yeniCaseAcilirMi } from "../lib/yeniCase";
+import { kayitOzeti, yeniCaseAcilirMi } from "../lib/yeniCase";
 import { gereksinimDurumu } from "../lib/etiketler";
 import { izinNedeni } from "../lib/yetki";
 import { DetaySayfasi, OzetKarti, type DetaySekmesi } from "../components/DetaySayfasi";
@@ -149,7 +149,10 @@ export function caseOzeti(caseler: TestCase[], m?: CaseMetrikleri | null) {
   const hazir = caseler.filter((c) => c.durum === "ready").length;
   const olculen = caseler.filter((c) => c.review_sure_ms !== null);
   const yerel = {
-    uretilen: caseler.length,
+    /** 015 K15: AI'ın ürettiği case sayısı (elle yazılan ve ilişkiden türetilen sayılmaz; core `uretilen` ile aynı). */
+    uretilen: caseler.filter((c) => c.ai_generated).length,
+    /** 015: Test Uzmanının elle eklediği case sayısı (ayrı gösterilir). */
+    elle: caseler.filter((c) => c.kanal === "manuel").length,
     onay,
     duzeltilmis,
     ret,
@@ -174,6 +177,7 @@ export function caseOzeti(caseler: TestCase[], m?: CaseMetrikleri | null) {
     ...yerel,
     kabulOrani: m.karar_verilen > 0 ? m.kabul_orani : null,
     kabulKaynagi: "cekirdek" as const,
+    uretilen: m.uretilen,
     aiSure: m.ai_sure_ms,
     reviewSure: m.review_sure_ms,
     ortReviewSure: m.ort_review_sure_ms ?? 0,
@@ -820,15 +824,23 @@ export function CaseReview({ yeniRotasi = false }: { yeniRotasi?: boolean } = {}
     yeniFormu(false);
     requestAnimationFrame(() => document.getElementById(YENI_DUGME_ID)?.focus());
   };
-  /** Kayıt sonrası: liste ve paneller tazelenir, form kapanır, yeni karta (`#case-<id>`) gidilir. */
+  /**
+   * Kayıt sonrası: liste ve paneller tazelenir, form kapanır, yeni karta (`#case-<id>`) gidilir. Liste
+   * süzgeçleri (`filtre`, `hazirlik`, `teknik`, `uretim`) temizlenir: yeni kart süzgece takılıp gizlenmesin.
+   * Bildirim üstte çıkar: alttaki bildirim kaydırılan kartın karar düğmelerini örtüyordu.
+   */
   const yeniKaydedildi = (tc: TestCase) => {
     caseler.setVeri([...liste.filter((x) => x.id !== tc.id), tc]);
     void caseler.yenile(true);
     void metrik.yenile(true);
     void gereksinim.yenile(true);
     paneller();
-    bildir(`Case #${tc.sira_no} taslak olarak eklendi: ${tc.icerik.title}`);
-    navigate(kapaliAdres(caseCapasi(tc.id)), { replace: true });
+    bildir(`Case #${tc.sira_no} taslak olarak eklendi: ${tc.icerik.title}. Kabul ettiğinizde Analist onayına gider.`, "basari", "ust");
+    const adres = kapaliAdres(caseCapasi(tc.id));
+    const q = new URLSearchParams(adres.search);
+    for (const k of ["filtre", "hazirlik", "teknik", "uretim"]) q.delete(k);
+    const qs = q.toString();
+    navigate({ ...adres, search: qs ? `?${qs}` : "" }, { replace: true });
   };
   /** `/caseler/yeni` ya da `?yeni=1` ile gelen ama formu açamayan kullanıcıya neden (bağlantı asistandan gelebilir). */
   const yeniEngeli =
@@ -881,7 +893,7 @@ export function CaseReview({ yeniRotasi = false }: { yeniRotasi?: boolean } = {}
           {yeniEngeli}
         </Uyari>
       )}
-      {yeniAcik && g && <YeniCaseBolumu requirementId={id} acler={g.kabul_kriterleri ?? []} ozet={sonUretimOzeti(kapsam.veri?.uretimler)} kaydedildi={yeniKaydedildi} kapat={yeniKapat} />}
+      {yeniAcik && g && <YeniCaseBolumu requirementId={id} acler={g.kabul_kriterleri ?? []} ozet={kayitOzeti(kapsam.veri)} kaydedildi={yeniKaydedildi} kapat={yeniKapat} />}
       {/* A2: süzgeç (URL ?filtre= / ?uretim= / ?hazirlik= / ?teknik=), toplu karar ve case kartları. */}
       <KaliteSaglayici requirementId={id}>
         <AcMetinleri.Provider value={acMetinleri}>
@@ -994,7 +1006,8 @@ export function CaseReview({ yeniRotasi = false }: { yeniRotasi?: boolean } = {}
             <>
           <Kart id="case-ozeti" baslik="Özet" eylemler={aiOlculmedi ? <ReplayRozeti mode={mod} /> : undefined}>
             <div className="metrik-izgara">
-              <Metrik etiket="Üretilen" deger={ozet.uretilen} />
+              {/* K15: "Üretilen" AI'ın ürettiğidir (core ölçümü); elle yazılan case'ler ayrı sayılır. */}
+              <Metrik etiket="Üretilen" deger={ozet.uretilen} alt={ozet.elle > 0 ? `+ elle ${ozet.elle}` : undefined} />
               <Metrik etiket="Onaya hazır" deger={ozet.hazir} />
               <Metrik etiket="Onaylı" deger={ozet.onay} />
               <Metrik etiket="Düzeltilerek onaylı" deger={ozet.duzeltilmis} />
