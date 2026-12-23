@@ -25,6 +25,10 @@ eylemler:
     ifadeler: ["yayınla", "yayımla", "yayına al"]
     rota: /gereksinimler/:id/yayin
     liste: /gereksinimler
+  - id: case-ekle
+    ifadeler: ["case ekle", "test ekle", "case yaz", "elle case", "manuel case"]
+    rota: /gereksinimler/:id/caseler/yeni
+    liste: /gereksinimler
   - id: case-karari
     ifadeler: ["case onay", "case redd", "case karar"]
     rota: /gereksinimler/:id/caseler

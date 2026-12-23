@@ -113,6 +113,24 @@ describe("Yeni case düğmesi: rol (case.create) ve gereksinim durumu", () => {
     expect(await screen.findByText("Bu işlem için gereken rol: Test Uzmanı")).toBeInTheDocument();
     expect(screen.queryByRole("form", { name: "Yeni case formu" })).toBeNull();
   });
+
+  it("/caseler/yeni rotası formu açık getirir; Vazgeç case inceleme rotasına döner (sorgu korunur)", async () => {
+    await oturumAc("testci");
+    uygulama(`${TPD1}/yeni?sekme=kararlar`);
+    expect(await screen.findByRole("form", { name: "Yeni case formu" })).toBeInTheDocument();
+    const u = userEvent.setup();
+    await u.click(within(form()).getByRole("button", { name: "Vazgeç" }));
+    await waitFor(() => expect(konum).toBe(`${TPD1}?sekme=kararlar`));
+    expect(screen.queryByRole("form", { name: "Yeni case formu" })).toBeNull();
+    await waitFor(() => expect(yeniDugme()).toHaveFocus());
+  });
+
+  it("/caseler/yeni rotası yalnız Test Uzmanına açık (case.create); diğer rolde form yok", async () => {
+    await oturumAc("analist");
+    uygulama(`${TPD1}/yeni`);
+    expect(await screen.findByText("Bu ekran için yetkiniz yok.")).toBeInTheDocument();
+    expect(screen.queryByRole("form", { name: "Yeni case formu" })).toBeNull();
+  });
 });
 
 describe("form doğrulaması ve 422 alan hataları", () => {
@@ -217,6 +235,19 @@ describe("kayıt akışı (örnek veri)", () => {
     expect(within(kart).getByTestId("elle-yazildi-rozeti")).toHaveTextContent("Elle yazıldı");
     expect(within(kart).getByText(/Elle yazıldı \(model çağrısı yok\)/)).toBeInTheDocument();
     expect(mockVerisi().denetim.some((d) => d.eylem === "case.manual_created" && d.nesne === c.id)).toBe(true);
+  });
+
+  it("/caseler/yeni rotasından kayıt: case inceleme rotasına, yeni karta dönülür", async () => {
+    await oturumAc("testci");
+    uygulama(`${TPD1}/yeni`);
+    const u = userEvent.setup();
+    await screen.findByRole("form", { name: "Yeni case formu" });
+    await formuDoldur(u);
+    await u.click(screen.getByRole("button", { name: "Case'i kaydet" }));
+    await waitFor(() => expect(screen.queryByRole("form", { name: "Yeni case formu" })).toBeNull());
+    const yeni = mockVerisi().caseler.filter((c) => c.requirement_id === "req-tpd-1");
+    expect(konum).toBe(`${TPD1}#case-${yeni[yeni.length - 1].id}`);
+    await waitFor(() => expect(document.getElementById(`case-${yeni[yeni.length - 1].id}`)).not.toBeNull());
   });
 });
 

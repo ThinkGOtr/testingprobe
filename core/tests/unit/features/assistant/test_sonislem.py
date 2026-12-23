@@ -1067,6 +1067,31 @@ def _probe_havuzu(arac: str, metin: str) -> KanitHavuzu:
             "analyst",
             ["/gereksinimler"],
         ),
+        # 015: "case ekle" → yeni case formu açık case inceleme rotası (sorgusuz; 013 kuralı).
+        (
+            "Bu gereksinime şu testi ekle: kilitli hesapla giriş",
+            {"rota_kalibi": "/gereksinimler/:id", "varlik": {"tur": "requirement", "id": REQ}},
+            "tester",
+            [f"/gereksinimler/{REQ}/caseler/yeni"],
+        ),
+        (
+            "Buraya elle case eklemek istiyorum",
+            {
+                "rota_kalibi": "/gereksinimler/:id/caseler",
+                "varlik": {"tur": "requirement", "id": REQ},
+            },
+            "tester",
+            [f"/gereksinimler/{REQ}/caseler/yeni"],
+        ),
+        # Gereksinim belirsiz: liste ekranı.
+        ("Elle case eklemek istiyorum", None, "tester", ["/gereksinimler"]),
+        # Yalnız Test Uzmanı case ekler (`rotalar.json` `roller`): diğer rolde bağlantı düşer.
+        (
+            "Bu gereksinime şu testi ekle: kilitli hesapla giriş",
+            {"rota_kalibi": "/gereksinimler/:id", "varlik": {"tur": "requirement", "id": REQ}},
+            "analyst",
+            [],
+        ),
         # Eşleşme ve bağlam yok: bağlantı uydurulmaz.
         ("Demo veritabanında indirim oranını %20 yap.", None, "tester", []),
     ],
@@ -1145,6 +1170,30 @@ def test_eylem_reddinde_soru_anahtari_gereksinim_ekranina_cozulur() -> None:
     b["gereksinim_kimligi"] = kimlikler.get
     cevap = isle(_cikti(eylem_reddi=True, yonlendirmeler=kayit), SonIslemBaglami(**b))
     assert [y["rota"] for y in cevap["yonlendirmeler"]] == [f"/kosular/{REQ}"]
+
+
+def test_eylem_kaydinin_alt_ekrani_modelin_ust_ekraninin_yerine_gecer() -> None:
+    """015: model "şu testi ekle"ye case inceleme ekranını verdiyse kuralın yeni case formu ekranı
+    (`.../caseler/yeni`, alt ekran) onun yerine geçer; rolün açamadığı ekranda modelinki kalır."""
+    baglam = {"rota_kalibi": "/gereksinimler/:id", "varlik": {"tur": "requirement", "id": REQ}}
+    model = [{"etiket": "Case inceleme", "rota": f"/gereksinimler/{REQ}/caseler"}]
+    soru = "Bu gereksinime şu testi ekle: kilitli hesapla giriş"
+    cevap = isle(
+        _cikti(eylem_reddi=True, yonlendirmeler=model),
+        SonIslemBaglami(soru=soru, baglam=baglam, rol="tester"),
+    )
+    assert [y["rota"] for y in cevap["yonlendirmeler"]] == [f"/gereksinimler/{REQ}/caseler/yeni"]
+    cevap = isle(
+        _cikti(eylem_reddi=True, yonlendirmeler=model),
+        SonIslemBaglami(soru=soru, baglam=baglam, rol="analyst"),
+    )
+    assert [y["rota"] for y in cevap["yonlendirmeler"]] == [f"/gereksinimler/{REQ}/caseler"]
+    # Eylem kaydına uymayan soruda modelin kayıt ekranı aynen kalır.
+    cevap = isle(
+        _cikti(eylem_reddi=True, yonlendirmeler=model),
+        SonIslemBaglami(soru="Bunu Jira'ya ilet", baglam=baglam, rol="tester"),
+    )
+    assert [y["rota"] for y in cevap["yonlendirmeler"]] == [f"/gereksinimler/{REQ}/caseler"]
 
 
 # ------------------------------------------------------------------ "emin değilim" (§7.1)

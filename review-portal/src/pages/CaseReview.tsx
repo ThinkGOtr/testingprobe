@@ -648,7 +648,11 @@ const yoksaNull = (e: unknown) => {
   throw e;
 };
 
-export function CaseReview() {
+/**
+ * `yeniRotasi`: `/gereksinimler/:id/caseler/yeni` (015; asistanın "case ekle" bağlantısı) — aynı sayfa,
+ * "Yeni case" formu açık gelir; form kapanınca/kayıttan sonra `/gereksinimler/:id/caseler`'e dönülür.
+ */
+export function CaseReview({ yeniRotasi = false }: { yeniRotasi?: boolean } = {}) {
   const { id = "" } = useParams();
   const gereksinim = useVeri(() => api.gereksinim(id), [id]);
   const caseler = useVeri(() => api.caseler(id), [id]);
@@ -779,16 +783,29 @@ export function CaseReview() {
   }, [acikSoruOn.veri]);
 
   // 015 elle case: "Yeni case" yalnız Test Uzmanı (`case.create`) ve gereksinim `cases_ready` / `done` iken (K3, K6).
-  // Form açıklığı adreste durur (`?yeni=1`): asistanın "case ekle" bağlantısı formu açık getirir.
+  // Form açıklığı adreste durur (`/caseler/yeni` rotası ya da `?yeni=1`): asistanın "case ekle" bağlantısı
+  // (`rules/assistant/eylem-rotalari.yaml`) formu açık getirir.
   const caseEkleyebilir = useIzin("case.create");
   const yeniAcilir = caseEkleyebilir && !kisitli && yeniCaseAcilirMi(g?.durum);
   const [sorgu, setSorgu] = useSearchParams();
-  const yeniIstendi = sorgu.get("yeni") === "1";
+  const yeniIstendi = yeniRotasi || sorgu.get("yeni") === "1";
   const yeniAcik = yeniIstendi && yeniAcilir;
   const navigate = useNavigate();
   const bildir = useBildirim();
   const YENI_DUGME_ID = "yeni-case-dugmesi";
-  const yeniFormu = (ac: boolean) =>
+  const caselerYolu = `/gereksinimler/${encodeURIComponent(id)}/caseler`;
+  /** Formu kapatırken adres: `?yeni` silinir; `/yeni` rotasındaysa case inceleme rotasına dönülür. */
+  const kapaliAdres = (hash = "") => {
+    const q = new URLSearchParams(search);
+    q.delete("yeni");
+    const qs = q.toString();
+    return { ...(yeniRotasi ? { pathname: caselerYolu } : {}), search: qs ? `?${qs}` : "", hash };
+  };
+  const yeniFormu = (ac: boolean) => {
+    if (!ac && yeniRotasi) {
+      navigate(kapaliAdres(), { replace: true });
+      return;
+    }
     setSorgu(
       (q) => {
         const y = new URLSearchParams(q);
@@ -798,6 +815,7 @@ export function CaseReview() {
       },
       { replace: true },
     );
+  };
   const yeniKapat = () => {
     yeniFormu(false);
     requestAnimationFrame(() => document.getElementById(YENI_DUGME_ID)?.focus());
@@ -810,12 +828,9 @@ export function CaseReview() {
     void gereksinim.yenile(true);
     paneller();
     bildir(`Case #${tc.sira_no} taslak olarak eklendi: ${tc.icerik.title}`);
-    const q = new URLSearchParams(search);
-    q.delete("yeni");
-    const qs = q.toString();
-    navigate({ search: qs ? `?${qs}` : "", hash: caseCapasi(tc.id) }, { replace: true });
+    navigate(kapaliAdres(caseCapasi(tc.id)), { replace: true });
   };
-  /** `?yeni=1` ile gelen ama formu açamayan kullanıcıya neden (bağlantı asistandan gelebilir). */
+  /** `/caseler/yeni` ya da `?yeni=1` ile gelen ama formu açamayan kullanıcıya neden (bağlantı asistandan gelebilir). */
   const yeniEngeli =
     !yeniIstendi || yeniAcilir || !g
       ? null

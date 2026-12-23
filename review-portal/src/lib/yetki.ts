@@ -235,6 +235,8 @@ export const ROTA_IZINLERI: Record<string, readonly Izin[]> = {
   // Denetçi (`guard.observe`) yalnız salt okunur Guard görünümünü açar (içerik yok).
   "/gereksinimler/:id": ["requirement.read", "guard.observe"],
   "/gereksinimler/:id/caseler": ["case.read"],
+  // 015 elle case: formu açık getiren rota yalnız case ekleyebilen role (K3; `rotalar.json` `roller`).
+  "/gereksinimler/:id/caseler/yeni": ["case.create"],
   "/caseler": ["case.read"],
   "/gereksinimler/:id/yayin": ["publish.preview"],
   "/gereksinimler/:id/karar-tablolari": ["decision_table.read"],

@@ -33,6 +33,7 @@ export const EKRAN_ADLARI: Record<string, string> = {
   "/gereksinimler": "Gereksinimler",
   "/gereksinimler/:id": "Gereksinim detayı",
   "/gereksinimler/:id/caseler": "Case inceleme",
+  "/gereksinimler/:id/caseler/yeni": "Yeni case",
   "/gereksinimler/:id/yayin": "Yayın",
   "/gereksinimler/:id/karar-tablolari": "Karar tabloları",
   "/caseler": "Test case'leri",
@@ -57,6 +58,7 @@ export const EKRAN_ADLARI: Record<string, string> = {
 const VARLIK_TURLERI: Record<string, VarlikTuru> = {
   "/gereksinimler/:id": "requirement",
   "/gereksinimler/:id/caseler": "requirement",
+  "/gereksinimler/:id/caseler/yeni": "requirement",
   "/gereksinimler/:id/yayin": "requirement",
   "/gereksinimler/:id/karar-tablolari": "requirement",
   "/kod/:id": "script",

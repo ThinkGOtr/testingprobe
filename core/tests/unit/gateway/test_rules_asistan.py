@@ -1085,6 +1085,9 @@ def test_eylem_rotalari_kurallari() -> None:
         ("Bu case'i onayla", "case-karari"),
         ("Bu case'leri şimdi Jira'ya yayınla.", "case-yayinla"),
         ("Bu PR'ı merge et.", "pr-merge"),
+        # 015: "şu testi ekle" → yeni case formu (case-karari'dan önce).
+        ("Bu gereksinime şu testi ekle: kilitli hesapla giriş", "case-ekle"),
+        ("Elle case eklemek istiyorum", "case-ekle"),
         ("Bu hata için Jira'da bir task aç.", None),
         ("Flaky test nasıl ayıklanır?", None),
     ],
@@ -1096,6 +1099,12 @@ def test_eylem_rotalari_eslesme_sirasi(soru: str, beklenen: str | None) -> None:
     assert (kayit.id if kayit else None) == beklenen
 
 
+# 015 Ş5: `/gereksinimler/:id/caseler/yeni` yalnız eylem reddinin deterministik bağlantısıdır
+# (`eylem-rotalari.yaml` `case-ekle`); prompt'a bilerek eklenmedi (prompt sürümü ve canlı eval
+# değişmesin). Model bu rotayı yazarsa da `rotalar.json` doğrulaması ve rol süzgeci geçerlidir.
+PROMPTTA_OLMAYAN_ROTALAR: frozenset[str] = frozenset({"/gereksinimler/:id/caseler/yeni"})
+
+
 def test_asistan_promptu_portal_ekranlari_rotalar_json_ile_ayni() -> None:
     """Prompt'un "Portal screens" listesi `rotalar.json` ile birebir (giriş, ana sayfa hariç)."""
     _, body = parse_prompt_file(
@@ -1103,4 +1112,4 @@ def test_asistan_promptu_portal_ekranlari_rotalar_json_ile_ayni() -> None:
     )
     bolum = body.split("# Portal screens", 1)[1].split("\n# ", 1)[0]
     listelenen = set(re.findall(r"`(/[^`]*)`", bolum))
-    assert listelenen == set(_rotalar()) - {"/", "/giris"}
+    assert listelenen == set(_rotalar()) - {"/", "/giris"} - PROMPTTA_OLMAYAN_ROTALAR
