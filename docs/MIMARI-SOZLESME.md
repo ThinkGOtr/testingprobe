@@ -383,6 +383,7 @@ gönderilir ve akış kapanır. Portal bunu alınca yeniden bağlanmaz, giriş e
 | POST | `/requirements/{id}/apply-doc-fixes` `{cakismayi_onayla?}` | `requirement.review` | Onaylı düzeltmeleri Jira'ya yaz + yeniden kontrol; yazılacak düzeltme ve açık engelleyici yoksa belgeyi açıkça son hal yapar (portal: "Son hal olarak onayla"). Düzeltme güncel döngüdeki bir `accept_difference` kararının maddesini yeniden yazıyorsa 409 (Türkçe, `F1 (tur 1)` etiketli); `cakismayi_onayla:true` ile uygulanır (`requirement.decision_conflict_confirmed`) |
 | POST | `/requirements/{id}/po-approve` `{icerik_hash}` | `requirement.po_approve_free_text` | Yalnız serbest metin gereksinimde (`kaynak == free_text`) PO teyidi; içerik hash'i kontrolü. Jira kaynaklı gereksinimde **410 `po_onayi_jira`** (012 K6): PO teyidi Jira etiketiyle (etiketi koyan aktör PO listesinde, içerik hash'i eşleşir; simülatör kipinde simüle Jira'ya etiket) |
 | POST | `/requirements/{id}/generate-cases` | `case.generate` | Case üretimi (gereksinim PO onaylı) |
+| POST | `/requirements/{id}/cases` `{icerik, yardim_call_id?}` | `case.create` | 015 elle case (yalnız Test Uzmanı): gereksinim `cases_ready\|done`, PO onayı güncel, süren üretim/derinleştirme yok (409); `content_errors` (en az bir AC atfı) → 422 `{detail, kod: case_gecersiz, hatalar[]}`; aynı içerik 409 `ayni_icerik`. 201: case nesnesi (`kanal: "manuel"`, `ai_generated: false`, `draft`); güncel üretimin sıradaki numarası. `yardim_call_id` yalnız bu kullanıcının bu gereksinimdeki `case_manual_assist` çağrısıysa `ai_call_id` olur, değilse yok sayılır (denetimde `yardim_reddi`). Yayında `tp-mod-manuel` |
 | GET | `/requirements/{id}/case-metrics` | `case.read` | Kabul oranı (ilk karara göre, hedef 0.70), ret nedenleri, AI/review süresi, maliyet, `ai_cagri_modlari`, `kapsanmayan_ac` (hiçbir güncel case'in atıf yapmadığı AC'ler), `manuel_baz_ms` (**yalnızca** story'nin kendi ölçümü; varsayılanda ve ölçülmediğinde null — env değeri yalnız `manuel_baz.varsayilan_s/varsayilan_ms` + `aciklama`'da), `manuel_baz_kaynagi` (`olcum\|varsayilan\|null`), `manuel_baz` (baseline nesnesi), `review_tabani_ms` |
 | POST | `/requirements/{id}/review-complete` | `case.approve` | Taslak kalmadıysa review'ı kapatır (denetim olayı); taslak varsa 409 |
 | GET | `/cases?requirement_id=` · `/cases/{id}` | `case.read` | `developer` yalnız `approved`/`published` case'i görür; karar geçmişi ve chat yok |
@@ -1067,7 +1068,7 @@ kilitlediğini, yayının Jira PO etiketini yayın anında denetlemediğini ve p
   `onceki_icerik`; `case-metrics` `review_sure_ms` artık karar aralıklarının **birleşimi** (duvar saati;
   `review_sure_yontemi='aralik_birlesimi'`), eski toplam `kart_sure_toplam_ms`; ayrıca
   `onceki_icerik_case_ids`, `uyarilar`. Portal üretimi karar verilmemiş IDE taslaklarını korur
-  (`korunan_ide_taslak`). Bayat PO onaylı içeriğe ait yayınlı case'ler tekrar/kapsam sayılmaz.
+  (`korunan_ide_taslak`) ve Test Uzmanının elle yazdığı taslakları (015, `korunan_manuel_taslak`). Bayat PO onaylı içeriğe ait yayınlı case'ler tekrar/kapsam sayılmaz.
 - **Yayın:** Jira etiketli PO onayında yayın, Jira'ya yazmadan önce etiketi yeniden okur (yoksa ya da
   okunamazsa kalem `failed`, fail-closed). MCP `publish_test_cases` herhangi bir kalem
   `created|exists` değilse `isError=true` + `ozet`. `publish.anchored` özeti `case_ids`,
