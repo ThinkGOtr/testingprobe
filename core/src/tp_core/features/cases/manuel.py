@@ -9,8 +9,11 @@
    açılır, onaylanınca ayrı yayınlanır) ve PO onayı güncel içerikte olmalı (409); Jira etiketiyle
    verilmiş PO onayı şu an da geçerli olmalı.
 2. İçerik tam v3 case'tir; istemcinin gönderdiği `case_id` / `id` yok sayılır (kimliği sunucu
-   atar). Denetim `content_errors`: şema (en az bir AC atfı zorunlu — K7), gereksinimde olmayan AC
-   atfı ve tutarlılık. Tutarlılık özeti, case'in sonraki kararlarında (kabul, son onay, kart
+   atar). `tags`'teki `AI-generated` etiketi sessizce çıkarılır (elle case AI çıktısı değildir;
+   kaynağı `kanal="manuel"` söyler, Jira'da `tp-mod-manuel`). Denetim
+   `content_errors(manuel=True)` (şemanın `AI-generated` zorunluluğu elle case'e uygulanmaz):
+   şema (en az bir AC atfı zorunlu — K7), gereksinimde olmayan AC atfı ve tutarlılık.
+   Tutarlılık özeti, case'in sonraki kararlarında (kabul, son onay, kart
    uyarıları) denetlendiği özetle AYNIDIR: case'in eklendiği üretimin denetim özeti
    (`ozet.AuditSummaries.of`; derinleştirme üretiminde önceki birleşik özet + kendi özeti). Böylece
    kaydedilen case, eklendiği sette "tanımsız atıf" yüzünden kabul edilemez hâle düşmez.
@@ -50,13 +53,18 @@ from tp_core.audit import audit_on_commit, content_hash
 from tp_core.events.bus import publish_tx
 from tp_core.features.cases import deepen, service
 from tp_core.features.cases import ozet as ozet_modulu
-from tp_core.features.cases.schema import content_errors
+from tp_core.features.cases.schema import (
+    AI_ETIKETI,
+    MANUEL_KANAL,
+    ai_etiketini_ayikla,
+    content_errors,
+)
 from tp_core.features.testveri import atif
 from tp_core.features.testveri import service as testveri
 from tp_core.models import AiCall, Requirement, TestCase, WorkflowInstance, case_id
 from tp_core.workflow.service import Principal, WorkflowError
 
-KANAL: Final = "manuel"
+KANAL: Final = MANUEL_KANAL
 # Asistan yardımının model amacı (Ş3; `rules/prompts/case-manual.md`).
 YARDIM_AMACI: Final = "case_manual_assist"
 ORACLE_NEDENI: Final = "manuel"
@@ -103,16 +111,31 @@ def _mevcut_hashler(session: Session, req: Requirement) -> set[str]:
     ve düzeltilmiş case'lerin AI/IDE özgün içeriklerinin hash'leri; eski PO içeriğine ait
     case'ler hariç."""
     eski = service.old_content_case_ids(session, req)
-    guncel = {
-        cid: h
-        for cid, h in session.execute(
-            select(TestCase.id, TestCase.icerik_hash).where(
+    satirlar = [
+        satir
+        for satir in session.execute(
+            select(TestCase.id, TestCase.icerik_hash, TestCase.icerik).where(
                 TestCase.requirement_id == req.id, TestCase.durum != "superseded"
             )
         ).all()
-        if cid not in eski
+        if satir.id not in eski
+    ]
+    guncel = {satir.id: satir.icerik_hash for satir in satirlar}
+    # Elle case `AI-generated` taşımaz (kayıtta çıkarılır): AI case'iyle yalnız bu etiketle ayrılan
+    # içerik yine tekrardır.
+    ayiklanmis = {
+        content_hash(ai_etiketini_ayikla(satir.icerik))
+        for satir in satirlar
+        if isinstance(satir.icerik, Mapping)
     }
-    return set(guncel.values()) | service._original_content_hashes(session, guncel)
+    return set(guncel.values()) | ayiklanmis | service._original_content_hashes(session, guncel)
+
+
+def _tekrar_hashleri(icerik: Mapping[str, Any]) -> set[str]:
+    """Elle case içeriğinin tekrar denetiminde aranan hash'leri: kendisi ve (düzeltilmiş AI case'in
+    özgün içeriğiyle karşılaştırma için) `AI-generated` başa eklenmiş hâli."""
+    etiketler = [t for t in icerik.get("tags") or [] if isinstance(t, str)]
+    return {content_hash(icerik), content_hash({**icerik, "tags": [AI_ETIKETI, *etiketler]})}
 
 
 def yardim_cagrisi_engeli(
@@ -148,7 +171,7 @@ def _icerik_denetimi(
 ) -> dict[str, Any]:
     """Şema + AC + tutarlılık + test verisi kuralları; geçerse kaydedilecek içerik (düz gizli
     değerler atfa çevrilmiş). İhlal → `InvalidCaseContent` (422)."""
-    hatalar = content_errors(icerik, req.kabul_kriterleri, ozet=ozet)
+    hatalar = content_errors(icerik, req.kabul_kriterleri, ozet=ozet, manuel=True)
     if hatalar:
         raise service.InvalidCaseContent(
             "Case şemaya uymuyor ya da gereksinimle / üretim özetiyle tutarsız; kaydedilmedi",
@@ -208,7 +231,7 @@ def create_manual(
     İzin (`case.create`) API'dedir. Kurallar modül belgesindedir."""
     if not isinstance(icerik, Mapping):
         raise service.InvalidCaseContent("Case içeriği bir nesne olmalı", ["icerik: nesne değil"])
-    icerik = {k: v for k, v in icerik.items() if k not in SUNUCU_ALANLARI}
+    icerik = ai_etiketini_ayikla({k: v for k, v in icerik.items() if k not in SUNUCU_ALANLARI})
 
     req = service.get_requirement(session, requirement_id, lock=True)
     service._ajan_urunu_engeli(session, req.id)
@@ -231,7 +254,7 @@ def create_manual(
     ozet = ozet_modulu.AuditSummaries(session, req).of(uretim_no)
     icerik = _icerik_denetimi(session, req, icerik, ozet, user, cid)
     h = content_hash(icerik)
-    if h in _mevcut_hashler(session, req):
+    if _tekrar_hashleri(icerik) & _mevcut_hashler(session, req):
         raise AyniIcerik("Gereksinimde aynı içerikte bir case zaten var")
 
     yardim: uuid.UUID | None = None

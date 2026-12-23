@@ -270,6 +270,33 @@ def test_apply_restores_demo_start_and_is_idempotent(
     assert "zaten demo başlangıcında" in capsys.readouterr().out
 
 
+def test_manual_case_test_issue_is_a_run_issue(sim: TestClient, jira: RestJira) -> None:
+    """015: elle yazılmış case'in Test issue'su `AI-generated` taşımaz (`tp-mod-manuel`); koşu
+    kaydı olarak yine bulunur ve silinir."""
+    from tp_core.integrations.testmgmt import MANUAL_LABEL
+
+    assert jira_seed.MANUAL_LABEL == MANUAL_LABEL
+    keys = _rehearse(sim)
+    r = sim.post(
+        "/rest/api/3/issue",
+        json={
+            "fields": {
+                "project": {"key": "TPD"},
+                "issuetype": {"name": "Test"},
+                "summary": "Elle case",
+                "labels": [MANUAL_LABEL, f"tp-{uuid.uuid4()}"],
+            }
+        },
+        auth=WRITER,
+    )
+    assert r.status_code == 201, r.text
+    elle = r.json()["key"]
+    p = plan(jira, "TPD")
+    assert elle in p.run_issues and elle in p.run_labels
+    r2 = apply(jira, p, delete=True)
+    assert sorted(r2.deleted) == sorted([keys["test"], keys["task_case"], keys["bug"], elle])
+
+
 def test_delete_mode_removes_run_issues(sim: TestClient, jira: RestJira) -> None:
     keys = _rehearse(sim)
     r = apply(jira, plan(jira, "TPD"), delete=True)

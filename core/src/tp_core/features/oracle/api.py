@@ -25,7 +25,7 @@ from tp_core.audit import content_hash
 from tp_core.auth.deps import DbSession
 from tp_core.auth.yetki import izin
 from tp_core.features.cases import service as cases_service
-from tp_core.features.cases.schema import content_errors
+from tp_core.features.cases.schema import MANUEL_KANAL, content_errors
 from tp_core.features.oracle import service
 from tp_core.features.oracle.tablolar import tablo_hashleri
 from tp_core.workflow.service import Principal
@@ -64,7 +64,7 @@ def oracle_check(
     icerik = body.icerik if body is not None else None
     if icerik is not None:
         req = cases_service.get_requirement(session, tc.requirement_id)
-        hatalar = content_errors(icerik, req.kabul_kriterleri)
+        hatalar = content_errors(icerik, req.kabul_kriterleri, manuel=tc.kanal == MANUEL_KANAL)
         if hatalar:
             raise cases_service.InvalidCaseContent("Önerilen case içeriği şemaya uymuyor", hatalar)
         h = content_hash(dict(icerik))

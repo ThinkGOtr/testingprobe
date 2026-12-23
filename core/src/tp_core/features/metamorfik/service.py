@@ -40,7 +40,7 @@ from sqlalchemy.orm import Session
 
 from tp_core.audit import audit_on_commit, content_hash
 from tp_core.events.bus import publish_tx
-from tp_core.features.cases.schema import content_errors
+from tp_core.features.cases.schema import MANUEL_KANAL, content_errors
 from tp_core.features.cases.service import (
     CaseNotFound,
     RequirementChanged,
@@ -260,7 +260,9 @@ def turet(
         sonuc = kaynak_turet(tc, _kontrol(session, tc), iliski)
         icerik = sonuc.icerik
         if icerik is not None:
-            hatalar = content_errors(icerik, req.kabul_kriterleri)
+            # Elle case'ten türetilen case kaynağın kanalını (`manuel`) alır: `AI-generated`
+            # istenmez.
+            hatalar = content_errors(icerik, req.kabul_kriterleri, manuel=tc.kanal == MANUEL_KANAL)
             if hatalar:
                 sonuc = yeniden_yazim.Sonuc(
                     "iliski_gecersiz",

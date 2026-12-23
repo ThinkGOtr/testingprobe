@@ -62,10 +62,12 @@ from tp_core.auth.yetki import izinli, normalize_rol
 from tp_core.events.bus import publish_tx
 from tp_core.features.cases import metrics
 from tp_core.features.cases.schema import (
+    MANUEL_KANAL,
     OZET_ALANLARI,
     READINESS,
     READY,
     acceptance_criteria,
+    ai_etiketini_ayikla,
     consistency_problems,
     content_errors,
     coverage_matrix,
@@ -1885,11 +1887,16 @@ def decide(
         # Review tur 4 (gizli değer kâhini): önce gizli değerden bağımsız denetimler (şema,
         # katalog atıfları, maske); gizli değer işlemlerine yalnız geçerli gövde ulaşır.
         eski_bicim = is_legacy(tc.icerik) and is_legacy(icerik)
+        # 015: elle yazılmış case'in düzeltmesinde `AI-generated` istenmez; gelirse çıkarılır.
+        elle = tc.kanal == MANUEL_KANAL
+        if elle:
+            icerik = ai_etiketini_ayikla(icerik)
         hatalar = content_errors(
             dict(icerik),
             req.kabul_kriterleri,
             ozet=summary_for(session, tc),
             legacy=eski_bicim,
+            manuel=elle,
         )
         if hatalar:
             raise InvalidCaseContent(

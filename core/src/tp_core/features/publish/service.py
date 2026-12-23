@@ -162,6 +162,8 @@ def case_mapping(session: Session, tc: TestCase) -> dict[str, Any]:
         "onaylayan": approver_of(session, tc),
         "onaylanan_hash": tc.onaylanan_hash,
         "uretim_modu": MOD_ETIKETI.get(mod, mod.upper()),
+        # 015: elle case'in köken etiketi / açıklama metni kanala göre (`case_labels`).
+        "kanal": tc.kanal,
         "kapsam_tanimlari": _kapsam_tanimlari(session, tc),
     }
 
@@ -422,7 +424,8 @@ def preview(session: Session, requirement_id: uuid.UUID) -> dict[str, Any]:
                 "title": content.title,
                 "issue_type": "Test",
                 "summary": content.title[:255],
-                "labels": [*case_labels(content), mode_label(mod)],
+                # Elle case'in köken etiketi mod etiketiyle aynıdır (`tp-mod-manuel`): bir kez.
+                "labels": list(dict.fromkeys([*case_labels(content), mode_label(mod)])),
                 "uretim_modu": mod,
                 "link": {"type": TEST_LINK, "story_key": req.jira_key},
                 "adim_sayisi": len(content.steps),

@@ -9,7 +9,7 @@ import { ApiError } from "../http";
 import type { CaseUretimOzeti, CaseYardimDurumu, GereksinimDetay, Kullanici, TestCase, TestCaseIcerik } from "../types";
 import type { Izin } from "../../lib/yetki";
 import { tutarlilikSorunlari } from "../../lib/caseV3";
-import { sonUretimOzeti, TALIMAT_EN_COK, yeniCaseAcilirMi } from "../../lib/yeniCase";
+import { aiEtiketiMi, sonUretimOzeti, TALIMAT_EN_COK, yeniCaseAcilirMi } from "../../lib/yeniCase";
 import { TEKNIK_ONEKI } from "../../lib/tasarimModeli";
 import { icerikHash, type MockVeri } from "./fixtures";
 import { mockOlayYayinla } from "./olaylar";
@@ -97,7 +97,8 @@ function elleCaseOlustur(b: ManuelCaseBaglami, rid: string, govde: unknown): Rec
   // `case_id` istemciden gelmez; gelirse yok sayılır (sunucu atar).
   const { case_id: _cid, ...icerik } = ham.icerik as TestCaseIcerik & { case_id?: unknown };
   void _cid;
-  const tam: TestCaseIcerik = { ...icerik, tags: Array.isArray(icerik.tags) ? icerik.tags : [], preconditions: icerik.preconditions ?? [] };
+  // core ile aynı: elle case `AI-generated` taşımaz; gelirse sessizce çıkarılır.
+  const tam: TestCaseIcerik = { ...icerik, tags: Array.isArray(icerik.tags) ? icerik.tags.filter((t) => !aiEtiketiMi(t)) : [], preconditions: icerik.preconditions ?? [] };
   const hatalar = icerikHatalari(tam, g, sonUretimOzeti(v.caseUretimleri?.[rid]));
   if (hatalar.length) throw new ApiError(422, MANUEL_422, { hatalar, kod: "case_gecersiz" });
   const hash = icerikHash(tam);
