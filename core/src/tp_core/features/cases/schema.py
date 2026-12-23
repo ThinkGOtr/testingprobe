@@ -113,6 +113,17 @@ def summary_schema(rules_dir: Path | None = None) -> dict[str, Any]:
     return sema
 
 
+def coverage_item_schema(rules_dir: Path | None = None) -> dict[str, Any]:
+    """Tek bir kapsam öğesinin şeması: `coverage_items.items` + `$schema` + `$defs` (015 K8: elle
+    case'in tanımladığı yeni kapsam öğesi aynı biçimle doğrulanır)."""
+    gen = generation_schema(rules_dir)
+    item = dict(gen["properties"]["coverage_items"]["items"])
+    item["$schema"] = gen.get("$schema", "https://json-schema.org/draft/2020-12/schema")
+    if "$defs" in gen:
+        item["$defs"] = gen["$defs"]
+    return item
+
+
 @lru_cache(maxsize=4)
 def _legacy_schema(rules_dir: str) -> dict[str, Any]:
     """Eski (v2) case şeması: yalnız v2 alanları zorunlu; beklenen sonuçlar boş olamaz.
@@ -726,6 +737,8 @@ def coverage_matrix(
                 "gerekce": neden.get(kimlik)
                 or (str(karar.get("rationale") or "") if karar else "")
                 or None,
+                # 015 K8: elle case'in tanımladığı öğe (`kaynak: "manuel"`); AI öğesinde alan yok.
+                **({"kaynak": str(o["kaynak"])} if o.get("kaynak") else {}),
             }
         )
     for satir in satirlar:

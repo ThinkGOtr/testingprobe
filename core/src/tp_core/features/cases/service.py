@@ -252,6 +252,17 @@ def next_uretim_no(session: Session, requirement_id: uuid.UUID) -> int:
     return max(int(son or 0), int(son_ozet or 0)) + 1
 
 
+def sonraki_sira_no(session: Session, requirement_id: uuid.UUID, uretim_no: int) -> int:
+    """Bir üretime sonradan eklenen case'in sıra numarası: o üretimdeki en büyük + 1 (elle case ve
+    metamorfik türetme; kimlik `case_id(req, sira_no, uretim_no)`)."""
+    son = session.scalar(
+        select(func.max(TestCase.sira_no)).where(
+            TestCase.requirement_id == requirement_id, TestCase.uretim_no == uretim_no
+        )
+    )
+    return int(son or 0) + 1
+
+
 def write_summary(
     session: Session,
     req: Requirement,
@@ -1814,6 +1825,47 @@ MASKELI_DUZELTME_METNI = "Gizli değer maskeli görünüyor; {veri:…} atfını
 DUZ_GIZLI_DUZELTME_METNI = "Gizli değer düz yazılmış ve atfa çevrilemedi; {veri:…} atfını kullanın"
 
 
+def _veri_hatasi(mesaj: str, hata: str) -> InvalidCaseContent:
+    # `str(exc)` = mesaj (karar ucunun 422 metni değişmez); `hatalar` elle kayıt ucunun listesi.
+    exc = InvalidCaseContent(mesaj)
+    exc.hatalar = [hata]
+    return exc
+
+
+def test_verisi_kurallari(
+    session: Session, icerik: Mapping[str, Any], aktor: str, case_ref: str
+) -> tuple[dict[str, Any], list[str] | None]:
+    """İnsanın yazdığı case içeriğinin test verisi kuralları (düzeltme `decide` edit ve elle kayıt
+    `manuel.create_manual` ortak; review tur 4 sırası: şema denetiminden SONRA çağrılır).
+
+    Katalogda olmayan `{veri:…}` atfı, maskeli değer (`•••`) ve atfa çevrilemeyen düz gizli değer
+    → `InvalidCaseContent` (422). Aktör başına fren (`cakisma_freni`) her çağrıda sınanır. Düz
+    yazılmış gizli değer kaydedilmeden atfa çevrilir.
+
+    Döner: (kaydedilecek içerik, atfa çevrilen anahtarlar — dönüşüm yoksa None). Dönüşümün
+    `testveri.gizli_duzeltme` denetim kaydını ÇAĞIRAN yazar (düzeltme: hemen ayrı işlemde; elle
+    kayıt: kayıtla aynı işlemde, 409 ile biten kayıtta iz kalmaz). Atfa çevrilemeyen değerin reddi
+    burada ayrı işlemde yazılır (istek geri alınsa da frene sayılır)."""
+    bilinmeyen = atif.bilinmeyen_atiflar(icerik, testveri.anahtarlar(session))
+    if bilinmeyen:
+        anahtarlar = ", ".join(bilinmeyen)
+        raise _veri_hatasi(
+            "Katalogda olmayan test verisi anahtarı: " + anahtarlar,
+            "test_data: katalogda olmayan anahtar: " + anahtarlar,
+        )
+    # K22: maskeli görünüm geri gönderilmişse kaydedilmez (sır kalıcı `•••` olurdu).
+    if atif.maske_iceriyor_mu(icerik):
+        raise _veri_hatasi(MASKELI_DUZELTME_METNI, MASKELI_DUZELTME_METNI)
+    testveri.cakisma_freni(session, aktor)
+    esli = atif.case_gizli_esle(icerik, testveri.gizli_eslemi(session))
+    if atif.gizli_kalan(esli, testveri.gizli_degerler(session)):
+        testveri.gizli_duzeltme_denetimi(aktor, case_ref, atif.donusen_anahtarlar(icerik, esli))
+        raise _veri_hatasi(DUZ_GIZLI_DUZELTME_METNI, DUZ_GIZLI_DUZELTME_METNI)
+    if esli != dict(icerik):
+        return dict(esli), list(atif.donusen_anahtarlar(icerik, esli))
+    return dict(esli), None
+
+
 def decide(
     session: Session,
     cid: uuid.UUID,
@@ -1911,29 +1963,14 @@ def decide(
                 "sonucu yazın ve hazır olma durumunu 'ready' yapın ya da case'i reddedin",
                 [f"readiness: {durum}"],
             )
-        bilinmeyen_veri = atif.bilinmeyen_atiflar(icerik, testveri.anahtarlar(session))
-        if bilinmeyen_veri:
-            raise InvalidCaseContent(
-                "Katalogda olmayan test verisi anahtarı: " + ", ".join(bilinmeyen_veri)
-            )
-        # K22: maskeli görünüm geri gönderilmişse kaydedilmez (sır kalıcı `•••` olurdu).
-        if atif.maske_iceriyor_mu(icerik):
-            raise InvalidCaseContent(MASKELI_DUZELTME_METNI)
-        # Gizli değer işlemleri: aktör başına fren değerden bağımsız (her düzeltmede) sınanır;
-        # Test Uzmanının düz yazdığı gizli değer kaydedilmeden atfa çevrilir, atfa dönemeyen (belirsiz)
-        # geçiş reddedilir. Her iki durum denetime yazılır ve frene sayılır. Atfa çevrilen içerik
-        # yeni içeriktir (hash ondan).
-        testveri.cakisma_freni(session, user.kullanici_adi)
+        # Test verisi kuralları (`test_verisi_kurallari`; elle kayıtla ortak): katalog atfı, maske,
+        # fren; düz gizli değer atfa çevrilir (yeni içerik, hash ondan), çevrilemeyen reddedilir.
+        # Dönüşüm de frene sayılır: denetim kaydı hemen, ayrı işlemde.
+        esli, donusen = test_verisi_kurallari(session, icerik, user.kullanici_adi, str(tc.id))
+        if donusen is not None:
+            testveri.gizli_duzeltme_denetimi(user.kullanici_adi, str(tc.id), donusen)
         gizli_eslem = testveri.gizli_eslemi(session)
         gizliler = testveri.gizli_degerler(session)
-        esli = atif.case_gizli_esle(icerik, gizli_eslem)
-        kalan = atif.gizli_kalan(esli, gizliler)
-        if kalan or esli != dict(icerik):
-            testveri.gizli_duzeltme_denetimi(
-                user.kullanici_adi, str(tc.id), atif.donusen_anahtarlar(icerik, esli)
-            )
-        if kalan:
-            raise InvalidCaseContent(DUZ_GIZLI_DUZELTME_METNI)
         icerik = esli
         # Test Uzmanının gördüğü (K22 görünümü) içerikle aynıysa değişiklik yok: ham içerikte düz
         # duran gizli değerin atıf olarak geri gelmesi düzeltme sayılmaz.
@@ -2437,10 +2474,26 @@ def serialize_cases(
     refs = _external_keys(session, ids)
     call_ids = {c.ai_call_id for c in cases if c.ai_call_id}
     ai = _ai_totals(session, call_ids)
+    # Toplu üretim çağrısı AI case'lerine bölünür; elle case'in bağlı olduğu asistan yardımı
+    # çağrısı bölünmez (kartta kendi maliyetiyle görünür; AI metriklerine girmez).
     batch: dict[uuid.UUID, int] = defaultdict(int)
     for c in cases:
-        if c.ai_call_id:
+        if c.ai_call_id and c.ai_generated:
             batch[c.ai_call_id] += 1
+    # 015 §4.4 `yardim_ile`: case `ai_call_id`'si bir asistan yardımı (`case_manual_assist`)
+    # çağrısı mı (tek tanım `manuel.YARDIM_AMACI`).
+    from tp_core.features.cases.manuel import YARDIM_AMACI
+
+    elle_cagrilar = {c.ai_call_id for c in cases if c.ai_call_id and not c.ai_generated}
+    yardim_cagrilari = (
+        set(
+            session.scalars(
+                select(AiCall.id).where(AiCall.id.in_(elle_cagrilar), AiCall.amac == YARDIM_AMACI)
+            )
+        )
+        if elle_cagrilar
+        else set()
+    )
     reqs = {
         r.id: r
         for r in session.scalars(
@@ -2503,7 +2556,7 @@ def serialize_cases(
         ref = refs.get(c.id)
         req = reqs.get(c.requirement_id)
         ai_sure, maliyet = ai.get(c.ai_call_id, (0, 0.0)) if c.ai_call_id else (0, 0.0)
-        pay = max(batch.get(c.ai_call_id, 1), 1) if c.ai_call_id else 1
+        pay = max(batch.get(c.ai_call_id, 1), 1) if c.ai_call_id and c.ai_generated else 1
         olcu = (son.duzeltme_olculeri or {}) if son else {}
         uyarilar = []
         oz = denetim_ozetleri.get(c.requirement_id)
@@ -2568,7 +2621,11 @@ def serialize_cases(
                 "icerik_hash": c.icerik_hash,
                 "onaylanan_hash": c.onaylanan_hash,
                 "ai_generated": c.ai_generated,
-                # Toplu üretim çağrısının süresi/maliyeti case'lere eşit bölünür (toplam: metrics).
+                # 015: elle case asistan yardımıyla yazıldı (kart "Elle yazıldı · asistan
+                # yardımıyla"; süre/maliyet yardım çağrısınındır, bölünmez).
+                "yardim_ile": c.ai_call_id in yardim_cagrilari,
+                # Toplu üretim çağrısının süresi/maliyeti AI case'lerine eşit bölünür (toplam:
+                # metrics).
                 "ai_sure_ms": round(ai_sure / pay),
                 "review_sure_ms": olcu.get("review_sure_ms") if son else None,
                 "maliyet_usd": round(maliyet / pay, 6),
@@ -2753,7 +2810,8 @@ def _coverage_state(session: Session, req: Requirement) -> dict[str, Any]:
 
 
 def case_summary(session: Session, requirement_id: uuid.UUID) -> dict[str, Any]:
-    """`GET /requirements/{id}/case-summary`: üretim özetleri + hesaplanan kapsam (specs/011 §4.4).
+    """`GET /requirements/{id}/case-summary`: üretim özetleri + hesaplanan kapsam (specs/011 §4.4)
+    + `kayit_ozeti` (015 §4.4; `manuel.kayit_ozeti`).
 
     `uretimler`: `case_uretim` satırları (üst düzey listeler düz alanlar olarak). Kapsam matrisi,
     oranlar ve dağılımlar güncel case'lerden hesaplanır (`_coverage_state`); `kapsanmayan` hiçbir
@@ -2783,10 +2841,16 @@ def case_summary(session: Session, requirement_id: uuid.UUID) -> dict[str, Any]:
             }
         )
     onceki_uyari = _old_content_warning(session, req)[1]
+    from tp_core.features.cases import manuel
+
     return {
         "requirement_id": str(req.id),
         "jira_key": req.jira_key,
         "uretimler": uretimler,
+        # 015 §4.4: elle kaydın / asistan yardımının doğrulamada kullandığı özet (derinleştirme
+        # sonrası birleşik); portal seçicileri ve istemci denetimi yalnız bunu kullanır. Güncel
+        # üretimin kayıtlı özeti yoksa null (kapsam öğesi denetimi yok).
+        "kayit_ozeti": manuel.kayit_ozeti(session, req),
         "guncel_case_sayisi": len(durum["guncel"]),
         "legacy_case_sayisi": sum(is_legacy(tc.icerik) for tc in durum["guncel"]),
         "kapsam_matrisi": durum["matris"],

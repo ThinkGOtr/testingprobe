@@ -10,12 +10,12 @@
 | POST | `/cases/bulk-decision` (`TopluKararGirdisi`) | karar başına: `case.decide` (accept: toplu kabul) / `case.approve` (approve: toplu son onay; üstte `otomatik_kod`); 011 K20 "Seçilenleri onayla" bu uçtadır |
 | POST | `/cases/{id}/assumption-verified` (`VarsayimDogrulandiGirdisi`) | `case.decide` — 011 K20; Test Uzmanının `edit`'i (draft → ready) |
 | GET  | `/requirements/{id}/case-metrics` | `case.read` — kabul oranı ve süreler (§12); developer: yalnız durum sayıları |
-| GET  | `/requirements/{id}/case-summary` | `case.analysis_read` — üretim özetleri + kapsam matrisi (011 §4.4) |
+| GET  | `/requirements/{id}/case-summary` | `case.analysis_read` — üretim özetleri + kapsam matrisi (011 §4.4) + `kayit_ozeti` (015 §4.4) |
 | POST | `/requirements/{id}/review-complete` | `case.approve` |
 | GET  | `/requirements/{id}/cases.feature[?yalniz_yayinlanan=1]` | `case.read` — Gherkin (011 F8; yalnız onaylı/yayınlanmış case) |
 | GET  | `/requirements/{id}/generation-options` | `case.analysis_read` — kayıtlı seçenekler + katalog (K5) |
 | POST | `/requirements/{id}/deepen` (GET: son durum, `case.analysis_read`) | `case.generate` — derinleştirme (P5/P6) |
-| POST | `/requirements/{id}/cases` (`ElleCaseGirdisi`) | `case.create` — 015 elle case (201: `serialize_cases` öğesi; 422 `hatalar`; 409) |
+| POST | `/requirements/{id}/cases` (`ElleCaseGirdisi`) | `case.create` — 015 elle case (201: `serialize_cases` öğesi; 422 `{detail, kod, hatalar}`; 409 `kod`: `cakisma`, `uretim_suruyor`, `kapi_kapali`, `ajan_urunu`, `ayni_icerik`) |
 | POST | `/requirements/{id}/case-draft-assist` (`AsistanYardimGirdisi`; 202) | `case.create` — elle case formuna asistan taslağı (015; hiçbir şey kaydetmez) |
 | GET  | `/requirements/{id}/case-draft-assist/{job_id}` | `case.create` — yalnız işi başlatan kullanıcı (değilse 404) |
 
@@ -65,8 +65,8 @@ Karar = Annotated[Principal, Depends(izin("case.decide"))]
 # 011 çalışma ayrıntıları (özet, seçenekler, derinleştirme durumu): developer hariç.
 Analiz = Annotated[Principal, Depends(izin("case.analysis_read"))]
 # 015 elle case ekleme (K3): yalnız Test Uzmanı.
+# Asistan yardımı uçları da aynı izni kullanır.
 ElleYazan = Annotated[Principal, Depends(izin("case.create"))]
-ElleCase = ElleYazan  # asistan yardımı uçları aynı izni kullanır
 
 
 class IsYaniti(BaseModel):
@@ -190,14 +190,19 @@ def generate_cases(
 
 
 class ElleCaseGirdisi(BaseModel):
-    """`POST /requirements/{id}/cases` (015 §4.3). `icerik` tam v3 case'tir; içindeki `case_id` /
-    `id` yok sayılır (kimliği sunucu atar). `yardim_call_id`: içerik asistan yardımından geldiyse
-    son yardımın `ai_call` kimliği (bu kullanıcının bu gereksinimdeki yardımı değilse bağlanmaz)."""
+    """`POST /requirements/{id}/cases` (015 §4.3, §4.4). `icerik` tam v3 case'tir; içindeki
+    `case_id` / `id` yok sayılır (kimliği sunucu atar). `yardim_call_id`: içerik asistan
+    yardımından geldiyse son yardımın `ai_call` kimliği (bu kullanıcının bu gereksinimdeki yardımı
+    değilse bağlanmaz). `yeni_kapsam_ogeleri` (K8): case'in tanımladığı yeni kapsam öğeleri
+    (`coverage_items` öğesi biçimi, en çok 5; denetim `manuel.kapsam_ogesi_hatalari`, 422
+    `hatalar`)."""
 
     model_config = ConfigDict(extra="forbid")
 
     icerik: dict[str, Any]
     yardim_call_id: uuid.UUID | None = None
+    # Öğe biçimi serviste denetlenir: hata `yeni_kapsam_ogeleri[i].alan: mesaj` satırı olur.
+    yeni_kapsam_ogeleri: list[Any] | None = Field(default=None, max_length=50)
 
 
 @router.post("/requirements/{requirement_id}/cases", status_code=201)
@@ -206,10 +211,15 @@ def create_case(
 ) -> dict[str, Any]:
     try:
         tc = manuel.create_manual(
-            session, requirement_id, body.icerik, user, yardim_call_id=body.yardim_call_id
+            session,
+            requirement_id,
+            body.icerik,
+            user,
+            yardim_call_id=body.yardim_call_id,
+            yeni_kapsam_ogeleri=body.yeni_kapsam_ogeleri,
         )
     except service.InvalidCaseContent as exc:
-        # Sözleşme (015 §4.3): 422 gövdesi alan bazlı `hatalar` listesini taşır.
+        # Sözleşme (015 §4.3, §4.4): 422 gövdesi `{detail, kod, hatalar}`.
         hatalar = (
             [f"{k}: {v}" for k, v in exc.hatalar.items()]
             if isinstance(exc.hatalar, dict)
@@ -427,7 +437,7 @@ class AsistanYardimYaniti(BaseModel):
     status_code=202,
 )
 def case_draft_assist(
-    requirement_id: uuid.UUID, body: AsistanYardimGirdisi, session: DbSession, user: ElleCase
+    requirement_id: uuid.UUID, body: AsistanYardimGirdisi, session: DbSession, user: ElleYazan
 ) -> AsistanYardimYaniti:
     sonuc = manuel_yardim.start_assist(
         session, requirement_id, user, talimat=body.talimat, mevcut_icerik=body.mevcut_icerik
@@ -437,6 +447,6 @@ def case_draft_assist(
 
 @router.get("/requirements/{requirement_id}/case-draft-assist/{job_id}")
 def case_draft_assist_status(
-    requirement_id: uuid.UUID, job_id: uuid.UUID, session: DbSession, user: ElleCase
+    requirement_id: uuid.UUID, job_id: uuid.UUID, session: DbSession, user: ElleYazan
 ) -> dict[str, Any]:
     return manuel_yardim.assist_status(session, requirement_id, job_id, user)
