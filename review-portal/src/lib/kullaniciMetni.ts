@@ -137,7 +137,6 @@ const OLAY_ETIKETI: Record<string, string> = {
   // 015: Test Uzmanı portaldan elle case ekledi (asistan yardımı kaydetmez; kaydı kullanıcı yapar).
   "case.manual_created": "Elle case eklendi",
   "case.po_yaniti_kaynak": "PO yanıtı case'e kaynak oldu",
-  "case.manual_created": "Elle case eklendi",
   "design_model.generated": "Tasarım modeli üretildi",
   "design_model.invalidated": "Tasarım modeli geçersiz oldu",
   "publish.requested": "Case yayını istendi",
