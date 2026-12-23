@@ -324,6 +324,30 @@ def test_surum_kirilimi(engine: Engine, kurulum: dict[str, uuid.UUID]) -> None:
     )
 
 
+def test_surum_case_sayisi_elle_ve_metamorfik_case_saymaz(
+    engine: Engine, kurulum: dict[str, uuid.UUID]
+) -> None:
+    """015 review Ö4: elle case (`kanal="manuel"`) ve metamorfik türetme üretimin numarasını taşır
+    ama modelin çıktısı değildir (`ai_generated=False`); sürümün case sayısına girmez."""
+    with Session(engine) as s, s.begin(), allow_state_write():
+        for sira, kanal in ((6, "manuel"), (7, "portal")):
+            s.add(
+                TestCase(
+                    id=uuid.uuid4(),
+                    requirement_id=kurulum["r1"],
+                    sira_no=sira,
+                    uretim_no=1,
+                    kanal=kanal,
+                    icerik=case_icerik(f"Elle {sira}", "AC1"),
+                    icerik_hash=f"elle-{sira}",
+                    durum="draft",
+                    ai_generated=False,
+                )
+            )
+    surumler = {s["surum"]: s for s in _hesap(engine)["surumler"]}
+    assert surumler["case-generation@v3"]["case"] == 5
+
+
 def test_requirement_id_filtresi(engine: Engine, kurulum: dict[str, uuid.UUID]) -> None:
     k = _hesap(engine, kurulum["r2"])
     assert k["requirement_id"] == str(kurulum["r2"])
