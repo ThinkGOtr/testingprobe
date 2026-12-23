@@ -42,6 +42,9 @@ Hazır altyapı:
 | K5 | Asistan yüzeyi: A (forma gömülü yardım, ayrı model amacı). Asistana yazma aracı yok. |
 | K6 | Gereksinim `done` iken de ek case açılabilir; onaylanınca ayrı yayınlanır. |
 | K7 | Elle case en az bir kabul kriterine bağlanır (bugünkü v3 kuralı). |
+| K8 | (Review turu, öneri olarak alındı) Elle case yeni kapsam öğesi tanımlayabilir; öğe güncel üretimin özetine `kaynak: "manuel"` ile eklenir. AI'ın kaçırdığı senaryo çoğu zaman kapsam listesinde yoktur. |
+| K9 | Sohbet asistanından forma giden yol `/gereksinimler/:id/caseler/yeni` (013 `rota_gecerli` sorgulu rotayı reddeder); `?yeni=1` portal içi düğmede kalır. |
+| K10 | Elle case'te `AI-generated` etiketi yoktur (içerikte ve Jira'da). |
 
 ## 4. Tasarım
 
@@ -150,6 +153,23 @@ Gereksinim durumu `cases_ready` ya da `done` olmalı (K6), PO onayı güncel.
 
 Model amacı `case_manual_assist`, prompt paketi `rules/prompts/case-manual.md`, şema
 `rules/schemas/case_manual_assist.schema.json` (`{case, aciklama}`; `case` v3 tek case).
+
+### 4.4 Review turu sözleşme eki (2026-12-23)
+
+- `GET /requirements/{id}/case-summary` yeni alan `kayit_ozeti`: elle kaydın ve asistan yardımının
+  doğrulamada kullandığı özet (`AuditSummaries.of(guncel_uretim_no)`, `normalize_ozet` biçimi).
+  Portal seçicileri ve istemci denetimi YALNIZ bunu kullanır (derinleştirme sonrası birleşik özet).
+- `POST /requirements/{id}/cases` gövdesine isteğe bağlı `yeni_kapsam_ogeleri`: şemadaki
+  `coverage_items` öğesi biçiminde liste (en çok 5). Kimlik özetteki mevcut kimliklerle çakışamaz
+  (çakışırsa 422 `yeni_kapsam_ogeleri[i].id: …`); öğe kayıtla aynı işlemde güncel üretimin özetine
+  `kaynak: "manuel"` ile eklenir, case `covers` ile atıf yapabilir.
+- Asistan yardımı `taslak` yanında `yeni_kapsam_ogeleri` döndürebilir (aynı biçim); portal bunları
+  forma "yeni kapsam öğesi" olarak taşır.
+- Serileştirmede `yardim_ile: bool` (case `ai_call_id`'si bir `case_manual_assist` çağrısı mı); kart
+  "Elle yazıldı · asistan yardımıyla" der.
+- 409 kodları: gereksinim durumu/PO `cakisma`, süren üretim ya da derinleştirme `uretim_suruyor`,
+  Jira PO etiketi `kapi_kapali`, ajan ürünü `ajan_urunu`, aynı içerik `ayni_icerik`. Asistan yardımı
+  başlatma aynı ön koşulları uygular. 422 gövdesi iki uçta da `{detail, kod, hatalar: [...]}`.
 
 ## 5. İş şeritleri
 
