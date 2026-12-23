@@ -128,6 +128,41 @@ def _legacy_schema(rules_dir: str) -> dict[str, Any]:
     return sema
 
 
+@lru_cache(maxsize=4)
+def _manual_schema(rules_dir: str) -> dict[str, Any]:
+    """Elle yazılmış case'in şeması (015): v3 case şeması, `tags`'te `AI-generated` zorunluluğu
+    olmadan. AI çıktısı (üretim, derinleştirme, IDE, asistan yardımının model çıktısı) bu kuralı
+    `case_schema` ile aynen taşır."""
+    sema = copy.deepcopy(case_schema(Path(rules_dir)))
+    tags = sema["properties"]["tags"]
+    tags.pop("contains", None)
+    tags["description"] = (
+        "Elle yazılmış case: `AI-generated` etiketi taşımaz (kayıtta çıkarılır). Kategori "
+        "etiketleri yalnız case'in gerçekten sınadığı konu için."
+    )
+    return sema
+
+
+# Model çıktısının taşıdığı köken etiketi; elle yazılmış case'te bulunmaz (015).
+AI_ETIKETI = "AI-generated"
+# Elle yazılmış case'in kanalı (`test_case.kanal`; 015).
+MANUEL_KANAL = "manuel"
+
+
+def ai_etiketi_mi(etiket: Any) -> bool:
+    """`AI-generated` etiketi mi (büyük/küçük harf ve kenar boşluğu gözetilmez)."""
+    return isinstance(etiket, str) and etiket.strip().casefold() == AI_ETIKETI.casefold()
+
+
+def ai_etiketini_ayikla(icerik: Mapping[str, Any]) -> dict[str, Any]:
+    """Elle yazılmış case içeriği, `tags`'ten `AI-generated` çıkarılmış olarak (015). Kaynağı
+    case'in `kanal`ı (`manuel`) söyler; içerik "AI tarafından üretildi" iddiası taşımaz."""
+    out = dict(icerik)
+    if isinstance(out.get("tags"), list):
+        out["tags"] = [t for t in out["tags"] if not ai_etiketi_mi(t)]
+    return out
+
+
 def _yol(hata: Any) -> str:
     return "/".join(str(p) for p in hata.absolute_path) or "(kök)"
 
@@ -138,13 +173,18 @@ def _sema_hatalari(sema: Mapping[str, Any], icerik: Any) -> list[str]:
     return [f"{_yol(h)}: {h.message}" for h in hatalar[:MAX_HATA]]
 
 
-def validate_case(icerik: Any, rules_dir: Path | None = None, *, legacy: bool = False) -> list[str]:
+def validate_case(
+    icerik: Any, rules_dir: Path | None = None, *, legacy: bool = False, manuel: bool = False
+) -> list[str]:
     """Şema hataları (boş liste = geçerli). Mesajlar `alan/yolu: açıklama` biçimindedir.
 
-    `legacy=True` (K9): yalnız v2 zorunlu alanları aranır.
+    `legacy=True` (K9): yalnız v2 zorunlu alanları aranır. `manuel=True` (015): elle yazılmış
+    case; `tags`'te `AI-generated` istenmez (`_manual_schema`).
     """
     if legacy:
         return _sema_hatalari(_legacy_schema(str(find_rules_dir(rules_dir))), icerik)
+    if manuel:
+        return _sema_hatalari(_manual_schema(str(find_rules_dir(rules_dir))), icerik)
     return _sema_hatalari(case_schema(rules_dir), icerik)
 
 
@@ -729,13 +769,15 @@ def content_errors(
     *,
     ozet: Mapping[str, Any] | None = None,
     legacy: bool = False,
+    manuel: bool = False,
 ) -> list[str]:
     """Şema + kabul kriteri atıfı + tutarlılık (insan düzeltmesi ve IDE taslağı için; ihlal → 422).
 
     `legacy=True`: eski (v2) case'in düzeltmesi; yalnız v2 alanları ve AC atıfı denetlenir.
-    Aksi halde tam v3 şeması ve `consistency_problems(icerik, ozet)`.
+    Aksi halde tam v3 şeması ve `consistency_problems(icerik, ozet)`. `manuel=True` (015): elle
+    yazılmış case (`kanal="manuel"`); `AI-generated` etiketi istenmez.
     """
-    hatalar = validate_case(icerik, rules_dir, legacy=legacy)
+    hatalar = validate_case(icerik, rules_dir, legacy=legacy, manuel=manuel)
     if hatalar or not isinstance(icerik, Mapping):
         return hatalar
     bilinmeyen = unknown_ac_refs(icerik, kabul_kriterleri)

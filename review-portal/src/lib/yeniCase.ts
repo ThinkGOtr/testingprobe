@@ -14,6 +14,17 @@ export const BASLIK_EN_COK = 120;
 export const YENI_CASE_DURUMLARI: readonly GereksinimDurumu[] = ["cases_ready", "done"];
 export const yeniCaseAcilirMi = (durum: string | null | undefined): boolean => !!durum && (YENI_CASE_DURUMLARI as readonly string[]).includes(durum);
 
+/**
+ * AI çıktısının köken etiketi. Elle yazılmış case bu etiketi taşımaz (core `ai_etiketini_ayikla`:
+ * kayıtta ve düzeltmede çıkarılır; Jira'da köken etiketi `tp-mod-manuel`). Asistan taslağı model
+ * şeması gereği taşıyabilir; forma alınmaz.
+ */
+export const AI_ETIKETI = "AI-generated";
+export const aiEtiketiMi = (t: unknown): boolean => typeof t === "string" && t.trim().toLowerCase() === AI_ETIKETI.toLowerCase();
+export function aiEtiketiniAyikla<T extends { tags?: string[] }>(i: T): T {
+  return Array.isArray(i.tags) ? { ...i, tags: i.tags.filter((t) => !aiEtiketiMi(t)) } : i;
+}
+
 /** Kullanıcıya her taslakta söylenen not (ANALIZ §4.2 ilkesi). */
 export const ASISTAN_NOTU = "Asistanın önerisi; kaydetmeden önce gözden geçirin. Kaydı siz yaparsınız, asistan hiçbir şey kaydetmez.";
 
@@ -131,7 +142,7 @@ export function icerikTemizle(i: TestCaseIcerik): TestCaseIcerik {
     expected_result: i.expected_result.trim(),
     test_data: veriler,
     teardown: liste(i.teardown),
-    tags: [...new Set(liste(i.tags))],
+    tags: [...new Set(liste(i.tags))].filter((t) => !aiEtiketiMi(t)),
     assumption_refs: liste(i.assumption_refs),
     open_question_refs: liste(i.open_question_refs),
   };
@@ -224,6 +235,8 @@ export function taslagiFormaCevir(taslak: TestCaseIcerik, acler: readonly KabulK
   const refler = v3.acceptance_criteria_refs.map((r) => r.trim().toUpperCase());
   const icerik: TestCaseIcerik = {
     ...v3,
+    // Model şeması `AI-generated` ister; elle case taşımaz (core da ayıklar): forma alınmaz.
+    tags: v3.tags.filter((t) => !aiEtiketiMi(t)),
     acceptance_criteria_refs: refler.filter((r) => bilinen.has(r)),
     steps: v3.steps.length ? v3.steps : bosIcerik().steps,
   };

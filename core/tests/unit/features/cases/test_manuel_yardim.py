@@ -108,7 +108,9 @@ def test_taslak_doner_hicbir_sey_kaydetmez(api: TestClient, engine: Engine, hazi
     assert sonuc["durum"] == "done" and sonuc["hata"] is None
     assert sonuc["uyarilar"] == []
     assert sonuc["aciklama"] == "AC1'e bağlı yeni case yazdım."
-    assert sonuc["taslak"] == _taslak()
+    # Model şeması `AI-generated` ister; elle case taşımaz: forma dönen taslaktan ayıklanır.
+    assert _taslak()["tags"] == ["AI-generated"]
+    assert sonuc["taslak"] == {**_taslak(), "tags": []}
     # Girdi: story + mevcut set + talimat güvenilmeyen bloklarda; system prompt case-manual.
     istek = provider.requests[-1]
     girdi = istek.messages[0]["content"]
@@ -304,7 +306,12 @@ def test_golden_replay_ve_replay_miss(
     (is_,) = run_jobs(engine)
     assert is_.durum == "done" and is_.deger["mode"] == "replay", is_
     sonuc = api.get(_yol(rid, job_id)).json()
-    assert sonuc["taslak"] == golden["output"]["case"]
+    model_taslagi = golden["output"]["case"]
+    assert "AI-generated" in model_taslagi["tags"]  # model şeması ister; forma ayıklanmış döner
+    assert sonuc["taslak"] == {
+        **model_taslagi,
+        "tags": [t for t in model_taslagi["tags"] if t != "AI-generated"],
+    }
     assert sonuc["uyarilar"] == []  # kayıt özetindeki EP-I2 / EP-V6, AC4; tekrar yok
     assert "AC4" in sonuc["aciklama"]
 

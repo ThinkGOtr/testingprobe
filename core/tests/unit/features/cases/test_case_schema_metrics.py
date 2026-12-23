@@ -9,6 +9,7 @@ import pytest
 from tp_core.features.cases import metrics
 from tp_core.features.cases.schema import (
     acceptance_criteria,
+    ai_etiketini_ayikla,
     consistency_problems,
     content_errors,
     normalize_ozet,
@@ -45,6 +46,21 @@ def test_golden_caseleri_tek_case_semasina_uyar(path) -> None:
 def test_sema_hatalari_alan_yoluyla_doner(bozma, beklenen) -> None:
     hatalar = validate_case(case_icerik(**bozma))
     assert hatalar and any(h.startswith(beklenen) for h in hatalar), hatalar
+
+
+def test_ai_etiketi_yalniz_ai_ciktisinda_zorunlu() -> None:
+    """015: elle case (`manuel=True`) `AI-generated` taşımaz; AI çıktısı için kural aynen kalır."""
+    elle = case_icerik(tags=["smoke"])
+    assert any(h.startswith("tags") for h in validate_case(elle))
+    assert any(h.startswith("tags") for h in content_errors(elle, ["AC1: x"]))
+    assert validate_case(elle, manuel=True) == []
+    assert content_errors(elle, ["AC1: x"], manuel=True) == []
+    assert validate_case(case_icerik(tags=[]), manuel=True) == []
+    # Diğer kurallar elle case'te de geçerlidir.
+    assert any(h.startswith("type") for h in validate_case(case_icerik(type="x"), manuel=True))
+    assert ai_etiketini_ayikla(case_icerik(tags=[" ai-GENERATED", "smoke"]))["tags"] == ["smoke"]
+    ham = case_icerik()
+    assert ai_etiketini_ayikla(ham)["tags"] == [] and ham["tags"] == ["AI-generated"]
 
 
 def test_eksik_alan_reddedilir() -> None:

@@ -17,9 +17,11 @@ Akış:
    özeti (case başlıkları, AC atıfları, kapsadığı öğeler; birleşik özetin kimlikli listeleri) +
    test verisi + talimat + formun hâli; story dışındaki her şey güvenilmeyen bloktadır. Model
    çıktısı `{case, aciklama}` (`case_manual_assist.schema.json`; `case` tek v3 case ya da null).
-   Taslak `content_errors` (şema + AC atıfı + kayıt ucunun denetim özetine — `kayit_ozeti`, en
-   son üretimin `AuditSummaries.of` — göre tutarlılık) ile denetlenir;
-   hatalar `uyarilar` olarak döner, taslak yine döner. Canlı kipte aynı kurallar geçidin
+   Model taslağının `tags`'indeki `AI-generated` (model şeması onu ister) forma dönmeden
+   ayıklanır: elle case bu etiketi taşımaz (kayıt ucu da çıkarır). Taslak
+   `content_errors(manuel=True)` (şema + AC atıfı + kayıt ucunun denetim özetine — `kayit_ozeti`,
+   en son üretimin `AuditSummaries.of` — göre tutarlılık) ile denetlenir; hatalar `uyarilar`
+   olarak döner, taslak yine döner. Canlı kipte aynı kurallar geçidin
    `output_check`'iyle modelden düzeltme ister (yeni kapsam öğesi hariç: setin özetinde olmayan
    öğe uyarıdır, modeli mevcut bir öğeye zorlamak yanlış atıf doğururdu).
 3. `assist_status` (`GET …/case-draft-assist/{job_id}`): yalnız işi başlatan kullanıcı okur
@@ -44,6 +46,7 @@ from tp_core.features.cases import acik_sorular, service
 from tp_core.features.cases import ozet as ozet_modulu
 from tp_core.features.cases.schema import (
     acceptance_criteria,
+    ai_etiketini_ayikla,
     content_errors,
     rule_reask_enabled,
 )
@@ -248,10 +251,13 @@ def draft_problems(
     aynı). `mevcut`: ref → case içeriği."""
     if case is None:
         return []
-    uyarilar = content_errors(dict(case), kabul_kriterleri, ozet=denetim_ozeti)
+    # Kayıt ucu elle case'i `manuel=True` ile doğrular (`AI-generated` istenmez; 015).
+    temiz = ai_etiketini_ayikla(case)
+    uyarilar = content_errors(temiz, kabul_kriterleri, ozet=denetim_ozeti, manuel=True)
     baslik = _norm(case.get("title"))
     for ref, icerik in (mevcut or {}).items():
-        if dict(icerik) == dict(case):
+        # Kayıt ucuyla aynı tekrar tanımı: yalnız `AI-generated` etiketiyle ayrılan içerik aynıdır.
+        if ai_etiketini_ayikla(icerik) == temiz:
             uyarilar.append(f"(kök): mevcut {ref} case'iyle aynı içerik; kaydedilemez")
         elif baslik and _norm(icerik.get("title")) == baslik:
             uyarilar.append(f"title: mevcut {ref} case'iyle aynı başlık; tekrar olabilir")
@@ -471,6 +477,9 @@ def run_assist(
     taslak = dict(case) if isinstance(case, Mapping) else None
     if taslak is not None:
         taslak.pop("case_id", None)  # kimliği sunucu kayıtta atar
+        # Model şeması case_generation ile birebir aynıdır ve `AI-generated` ister; elle case bu
+        # etiketi taşımaz (015). Form temiz gelsin: taslaktan ayıklanır (kayıt ucu da çıkarır).
+        taslak = ai_etiketini_ayikla(taslak)
     aciklama = str(cikti.get("aciklama") or "") or None
     uyarilar = draft_problems(taslak, kabul, denetim, mevcut)
 

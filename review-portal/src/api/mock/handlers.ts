@@ -41,6 +41,7 @@ import { CASE_KARAR_HEDEFI, caseKarariVerilebilir, GECIS_YOK, type MakineAdi, yo
 import { duzeltmeOlcusu } from "../../lib/diff";
 import { caseHazirlik, eskiIcerik, tutarlilikSorunlari } from "../../lib/caseV3";
 import { CASE_HAZIRLIK } from "../../lib/etiketler";
+import { aiEtiketiniAyikla } from "../../lib/yeniCase";
 import { birlesikOzet, caseKapsamOzeti, caseV3Alanlari } from "./caseV3";
 import { acikSoruRotalari, caseAcikSoruAlanlari, duzeltmeKaynagi, type AcikSoruBaglami } from "./acikSorular";
 import { kanonikJson, sha256Hex } from "../../lib/sha256";
@@ -1111,6 +1112,8 @@ function caseKarari(id: string, govde: unknown): Record<string, unknown> {
       c.ret_nedeni = g.ret_nedeni;
     } else if (g.karar === "edit") {
       if (!g.icerik) throw new ApiError(422, "Düzeltme için içerik zorunludur.");
+      // core 015: elle case'in düzeltmesinde `AI-generated` istenmez; gelirse çıkarılır.
+      if (c.kanal === "manuel") g.icerik = aiEtiketiniAyikla(g.icerik);
       if (!g.icerik.title.trim() || g.icerik.steps.length === 0) throw new ApiError(422, "Başlık ve en az bir adım zorunlu.");
       // 013 §3.3: düzeltmede katalogda olmayan atıf reddedilir.
       const bilinmeyen = bilinmeyenAtiflar(g.icerik);
@@ -1527,7 +1530,8 @@ function yayinOnizleme(q: URLSearchParams): YayinOnizleme {
       title: c.icerik.title,
       issue_type: "Test",
       summary: `[${g.jira_key ?? "FT"}] ${c.icerik.title}`,
-      labels: ["AI-generated", `tp-${c.id}`],
+      // core `case_labels`: köken etiketi kanala göre (elle case → `tp-mod-manuel`, mod etiketiyle aynı ad).
+      labels: c.kanal === "manuel" ? ["tp-mod-manuel", `tp-${c.id}`] : ["AI-generated", `tp-${c.id}`],
       link: { type: "is tested by", story_key: g.jira_key },
       adim_sayisi: c.icerik.steps.length,
       // core engel sırası (011 §4.7): onaylı → hash → hazır olma → story bağı.

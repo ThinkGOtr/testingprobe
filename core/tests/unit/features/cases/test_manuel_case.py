@@ -31,7 +31,16 @@ from tp_core.models import (
 )
 from tp_core.workflow.service import SYSTEM, Principal, transition
 
-from .helpers import case_icerik, latest_cases, login, onayla, rol_ol, run_jobs, uretim_cikti
+from .helpers import (
+    case_icerik,
+    karar_ver,
+    latest_cases,
+    login,
+    onayla,
+    rol_ol,
+    run_jobs,
+    uretim_cikti,
+)
 
 MakeUser = Callable[..., Principal]
 ELLE = case_icerik(title="Elle: hatalı parolada uyarı", ref="AC2")
@@ -356,6 +365,90 @@ def test_elle_case_kabul_ve_son_onaydan_gecer(
         assert publish.case_mapping(s, tc)["uretim_modu"] == "Elle yazıldı (Test Uzmanı)"
 
 
+def test_ai_etiketi_kayitta_cikarilir_ve_istenmez(api: TestClient, hazir: dict) -> None:
+    """Elle case `AI-generated` taşımaz: gelirse sessizce çıkarılır, yoksa şema istemez."""
+    assert ELLE["tags"] == ["AI-generated"]
+    r = _ekle(api, hazir["rid"], {**ELLE, "tags": ["ai-generated ", "smoke", "AI-generated"]})
+    assert r.status_code == 201, r.text
+    assert r.json()["icerik"]["tags"] == ["smoke"]
+    r = _ekle(api, hazir["rid"], {**ELLE, "title": "Elle: etiketsiz", "tags": []})
+    assert r.status_code == 201, r.text
+    assert r.json()["icerik"]["tags"] == []
+    with session_scope() as s:
+        elle = s.scalars(select(TestCase).where(TestCase.kanal == "manuel"))
+        etiketler = [tc.icerik["tags"] for tc in elle]
+    assert sorted(etiketler) == [[], ["smoke"]]
+
+
+def test_ai_case_ile_yalniz_ai_etiketiyle_ayrilan_icerik_tekrar(
+    api: TestClient, hazir: dict
+) -> None:
+    r = _ekle(api, hazir["rid"], {**case_icerik(), "tags": []})
+    assert r.status_code == 409 and r.json()["kod"] == "ayni_icerik", r.text
+
+
+def test_elle_case_duzeltmesinde_ai_etiketi_istenmez(
+    api: TestClient, hazir: dict, make_user: MakeUser
+) -> None:
+    c = _ekle(api, hazir["rid"]).json()
+    duzeltilmis = {**c["icerik"], "title": "Elle: düzeltilmiş başlık", "tags": ["regression"]}
+    onaylanan = onayla(api, c, hazir["testci"], make_user("analyst"), icerik=duzeltilmis)
+    assert onaylanan["icerik"]["tags"] == ["regression"]
+    # Düzeltmede gelen `AI-generated` de çıkarılır (elle case AI çıktısı değildir).
+    c2 = _ekle(api, hazir["rid"], {**ELLE, "title": "Elle: ikinci"}).json()
+    r = karar_ver(
+        api,
+        c2,
+        karar="edit",
+        icerik={**c2["icerik"], "title": "Elle: ikinci, düzeltilmiş", "tags": ["AI-generated"]},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["icerik"]["tags"] == []
+
+
+def test_elle_case_yayinda_ai_generated_etiketi_ve_metni_tasimaz(
+    api: TestClient, hazir: dict, make_user: MakeUser
+) -> None:
+    """Yayın önizlemesi (Jira hedefi) ve adaptör gövdesi: köken etiketi `tp-mod-manuel` (mod
+    etiketiyle aynı ad, bir kez), açıklamada "AI tarafından üretildi" yok; AI case'i değişmez."""
+    from tp_core.integrations.testmgmt import (
+        AI_LABEL,
+        MANUAL_LABEL,
+        CaseContent,
+        case_description_text,
+        case_labels,
+    )
+    from tp_core.integrations.xray import XrayTestManagement
+
+    rid = hazir["rid"]
+    c = _ekle(api, rid).json()
+    analist = make_user("analyst")
+    onayla(api, c, hazir["testci"], analist)
+    ai = next(x for x in latest_cases(api, rid) if x["kanal"] != "manuel")
+    onayla(api, ai, hazir["testci"], analist)
+    on = api.get("/publish/preview", params={"requirement_id": str(rid)}).json()
+    kalem = {k["case_id"]: k for k in on["kalemler"]}
+    elle, ai_kalem = kalem[c["id"]], kalem[ai["id"]]
+    assert elle["labels"][0] == MANUAL_LABEL == "tp-mod-manuel"
+    assert AI_LABEL not in elle["labels"] and elle["labels"].count(MANUAL_LABEL) == 1
+    assert elle["labels"][1] == f"tp-{c['id']}"
+    gonderilen = elle["payload"]["jira_issue"]["fields"]
+    assert AI_LABEL not in gonderilen["labels"] and MANUAL_LABEL in gonderilen["labels"]
+    assert "AI tarafından" not in str(gonderilen["description"])
+    assert "Test Uzmanı tarafından elle yazıldı" in str(gonderilen["description"])
+    assert ai_kalem["labels"][0] == AI_LABEL and MANUAL_LABEL not in ai_kalem["labels"]
+    assert "AI tarafından üretildi" in str(ai_kalem["payload"]["jira_issue"]["fields"])
+    # Xray gövdesi aynı `case_labels` / açıklamadan.
+    with session_scope() as s:
+        content = CaseContent.from_mapping(publish.case_mapping(s, _tc(s, uuid.UUID(c["id"]))))
+    assert content.is_manual and case_labels(content)[0] == MANUAL_LABEL
+    xray = XrayTestManagement(None, None, "TPD")  # type: ignore[arg-type]
+    govde = xray._payload(content, "TPD-1")
+    assert AI_LABEL not in govde["fields"]["labels"]
+    assert "AI tarafından" not in govde["fields"]["description"]
+    assert "elle yazıldı" in case_description_text(content, "TPD-1")
+
+
 def test_mode_of_kanallari() -> None:
     def tc(kanal: str, mod: str | None) -> TestCase:
         return TestCase(kanal=kanal, uretim_modu=mod)
@@ -365,3 +458,7 @@ def test_mode_of_kanallari() -> None:
     assert publish.mode_of(tc("portal", "replay_miss")) == "replay_miss"
     assert publish.mode_of(tc("portal", None)) == "bilinmiyor"
     assert publish.mode_comment("manuel").endswith("Elle yazıldı (Test Uzmanı)")
+    # Elle case'in Jira köken etiketi mod etiketiyle aynı addır (çiftlenmez).
+    from tp_core.integrations.testmgmt import MANUAL_LABEL
+
+    assert publish.mode_label("manuel") == MANUAL_LABEL

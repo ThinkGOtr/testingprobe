@@ -77,6 +77,15 @@ olduğu için dört göz korunur.
 | Migrasyon `0062` | `test_case.kanal` kısıtı varsa `manuel` eklenir |
 | Kalite review / denetim imzası | set imzası değişir, review bayat olur (mevcut davranış) |
 
+**Köken etiketi (düzeltme, 2026-12-23):** elle case `AI-generated` etiketi taşımaz. Kayıtta ve
+düzeltmede (`edit`) `tags`'ten sessizce çıkarılır; şema denetimi elle case için bu zorunluluğu
+uygulamaz (`content_errors(manuel=True)`; AI çıktısı için kural aynen kalır). Asistan taslağı model
+şeması gereği etiketi taşıyabilir; forma dönmeden ayıklanır. İçeriğe yerine bir etiket eklenmez:
+kaynak sunucunun atadığı `kanal="manuel"`'dir. Jira/Xray'de köken etiketi `AI-generated` yerine
+`tp-mod-manuel` (yayının mod etiketiyle aynı ad; issue oluşturulurken basılır, çiftlenmez);
+açıklamada "Test Uzmanı tarafından elle yazıldı". Demo reset taraması (`jira_seed`) iki etiketi de
+arar.
+
 **Portal:** Case inceleme ekranında (`/gereksinimler/:id/caseler`) "Yeni case" düğmesi, yalnız
 `case.create` izniyle görünür. Form düzeltme formunun alanlarını kullanır: başlık, ön koşullar,
 adımlar (eylem / veri / beklenen), kabul kriteri atıfları (gereksinimin AC listesinden seçim),

@@ -14,7 +14,7 @@ import { ayar, mockVerisi } from "../api/mock/handlers";
 import { MANUEL_DURUM_HATASI } from "../api/mock/manuelCase";
 import type { TestCaseIcerik } from "../api/types";
 import { OturumProvider } from "../auth";
-import { bosIcerik, caseYardimDurumuUyarla, formBosMu, icerikTemizle, istemciHatalari, sonUretimOzeti, sunucuHatalari, taslagiFormaCevir } from "../lib/yeniCase";
+import { aiEtiketiniAyikla, bosIcerik, caseYardimDurumuUyarla, formBosMu, icerikTemizle, istemciHatalari, sonUretimOzeti, sunucuHatalari, taslagiFormaCevir } from "../lib/yeniCase";
 import { oturumAc } from "../test/yardimci";
 import { BildirimProvider } from "./Bildirim";
 import { caseYardimAyari } from "./YeniCase";
@@ -470,6 +470,14 @@ describe("lib/yeniCase kuralları", () => {
     expect(icerik.steps).toHaveLength(1);
   });
 
+  it("AI-generated etiketi elle case'e girmez: icerikTemizle ve taslagiFormaCevir ayıklar", () => {
+    expect(bosIcerik().tags).toEqual([]);
+    expect(icerikTemizle({ ...gecerli(), tags: ["AI-generated", " ai-generated ", "smoke"] }).tags).toEqual(["smoke"]);
+    const { icerik } = taslagiFormaCevir({ ...gecerli(), tags: ["AI-generated", "security"] }, AC);
+    expect(icerik.tags).toEqual(["security"]);
+    expect(aiEtiketiniAyikla({ tags: ["AI-generated"] }).tags).toEqual([]);
+  });
+
   it("caseYardimDurumuUyarla: bilinmeyen durum failed; taslak v3'e uyarlanır", () => {
     expect(caseYardimDurumuUyarla({ durum: "tuhaf" })).toMatchObject({ durum: "failed", hata: "Asistan yanıtı okunamadı." });
     const d = caseYardimDurumuUyarla({ durum: "done", taslak: { title: "A", steps: [] }, aciklama: "not", uyarilar: ["u", 3], ai_call_id: "c-1" });
@@ -512,5 +520,11 @@ describe("mock uçları (sözleşme §4.3)", () => {
     expect(tc).toMatchObject({ kanal: "manuel", ai_generated: false, durum: "draft" });
     await expect(api.caseOlustur("req-tpd-1", { icerik })).rejects.toMatchObject({ status: 409, kod: "ayni_icerik" });
     expect(tc.mode).toBeNull();
+    // core ile aynı: gelen `AI-generated` sessizce çıkarılır; yayın önizlemesinde köken etiketi tp-mod-manuel.
+    const ikinci = await api.caseOlustur("req-tpd-1", { icerik: { ...icerik, title: "T2", tags: ["AI-generated", "smoke"] } });
+    expect(ikinci.icerik.tags).toEqual(["smoke"]);
+    const kalem = (await api.yayinOnizleme("req-tpd-1")).kalemler.find((k) => k.case_id === ikinci.id);
+    expect(kalem?.labels).toContain("tp-mod-manuel");
+    expect(kalem?.labels).not.toContain("AI-generated");
   });
 });
