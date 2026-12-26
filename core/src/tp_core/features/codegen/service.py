@@ -631,9 +631,10 @@ REPLAY_DURUM_OKUNAMADI = (
 
 
 KIP_BILINMIYOR = (
-    "Uyarı: model kipi belirlenemedi (core-worker kip bildirimi okunamadı). Üretim başlatıldı; "
-    "kurulum REPLAY kipindeyse ve main temel durumda değilse işler 'kayıtlı adım tekrarlanamadı' "
-    "ile düşer — Demo durumu ekranından model kipini kontrol edin."
+    "Uyarı: model kipi henüz bildirilmedi (REPLAY ya da canlı olduğu bilinmiyor); REPLAY temel "
+    "durum kontrolü atlandı. Kurulum REPLAY kipindeyse ve main temel durumda değilse işler "
+    "'kayıtlı adım tekrarlanamadı' ile düşer — yöneticinize danışın ya da Demo durumu "
+    "ekranına bakın."
 )
 
 
@@ -651,7 +652,7 @@ def replay_temel_durum_kontrolu() -> tuple[str | None, str | None]:
     """
     mod = beklenen_uretim_modu()
     if mod is None:
-        log.warning("Model kipi bilinmiyor (worker bildirimi yok); REPLAY temel durum atlandı")
+        log.info("Model kipi bilinmiyor (worker bildirimi yok); REPLAY temel durum atlandı")
         return None, KIP_BILINMIYOR
     if mod != "replay":
         return None, None
@@ -3556,7 +3557,7 @@ def _guard_kapsami(s: Session, sid: uuid.UUID) -> tuple[uuid.UUID | None, uuid.U
 def _guard_kod_kapisi(sid: uuid.UUID, rendered: Rendered) -> str | None:
     """AP Guard: üretilen test kodu (T0a kod güvenliği / AP) + dış yazım kapısı (PR öncesi)."""
     from tp_core.integrations.agent_probe.guard import kancalar, kapi
-    from tp_core.integrations.agent_probe.guard.kip import model_kipi
+    from tp_core.integrations.agent_probe.guard.kip import guard_model_kipi
 
     with session_scope() as s:
         wf, rid = _guard_kapsami(s, sid)
@@ -3566,7 +3567,10 @@ def _guard_kod_kapisi(sid: uuid.UUID, rendered: Rendered) -> str | None:
     if engel:
         return engel
     return kancalar.kod_kontrolu(
-        mevcut_pid(), icerik=rendered.content, dosya=rendered.repo_path, gateway_mode=model_kipi()
+        mevcut_pid(),
+        icerik=rendered.content,
+        dosya=rendered.repo_path,
+        gateway_mode=guard_model_kipi(),
     )
 
 

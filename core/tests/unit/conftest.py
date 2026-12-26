@@ -276,6 +276,19 @@ def _canli_model_anahtari_yok(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _model_kipi_onbellegi_yok(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """`gateway.kip` worker bildirimi önbelleği (süreç içi, 30 sn) testler arasında sızmasın:
+    önbellek kapalı ve her testin başında/sonunda boş. Önbelleği sınayan test süreyi kendisi
+    verir."""
+    from tp_core.gateway import kip
+
+    monkeypatch.setenv("TP_MODEL_KIPI_ONBELLEK_S", "0")
+    kip.onbellegi_temizle()
+    yield
+    kip.onbellegi_temizle()
+
+
+@pytest.fixture(autouse=True)
 def _kural_yeniden_isteme_kapali(monkeypatch: pytest.MonkeyPatch) -> None:
     """Birim testleri bilerek tutarsız sahte model çıktısı kullanır (uyarı / onay engeli akışları);
     kural ihlalinde yeniden isteme (011) senaryoyu tüketmesin. Mekanizmanın kendisi

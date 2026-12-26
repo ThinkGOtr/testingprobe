@@ -157,12 +157,123 @@ def test_guard_ve_ap_kaynagi_apide_live_gorur(monkeypatch: pytest.MonkeyPatch) -
     assert guard_kip.model_kipi() == "live"
 
 
-def test_guard_bilinmeyen_kipte_sime_dusmez(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_guard_kipi_bildirimden_sime_dusmez(engine: Engine) -> None:
+    """Güvenlik (B1 tur 2): paylaşılan DB'ye bağlanan başka bir worker "replay" yazsa da core-api
+    MCP Guard'ı `sim`'e düşmez; Guard yalnız sürecin kendi çözdüğü kipi kullanır."""
     from tp_core.integrations.agent_probe.guard import kip as guard_kip
 
-    _sorgu_sayaci(monkeypatch, None)
-    assert guard_kip.model_kipi() is None
-    assert guard_kip.guard_kipi("varsayilan", gateway_mode=None, ap=_ap(guard=True)) == "http"
+    _bildirim(engine, "replay")
+    assert guard_kip.model_kipi() == "replay"  # bilgi/UX kararları bildirimi görür
+    assert guard_kip.guard_model_kipi() is None  # koruma kararı görmez
+    gm = guard_kip.guard_model_kipi()
+    assert guard_kip.guard_kipi("varsayilan", gateway_mode=gm, ap=_ap(guard=True)) == "http"
+
+
+def test_guard_kipi_acik_replayde_sim(monkeypatch: pytest.MonkeyPatch) -> None:
+    """REPLAY provası (`TP_MODEL_MODE=replay` iki süreçte de açık): Guard bugünkü gibi `sim`."""
+    from tp_core.integrations.agent_probe.guard import kip as guard_kip
+
+    monkeypatch.setenv("TP_MODEL_MODE", "replay")
+    gm = guard_kip.guard_model_kipi()
+    assert gm == "replay"
+    assert guard_kip.guard_kipi("varsayilan", gateway_mode=gm, ap=_ap(guard=True)) == "sim"
+
+
+def test_mcp_guard_bildirimden_etkilenmez(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tp_core.integrations.agent_probe.guard import mcp
+
+    _bildirim(engine, "replay")
+    gorulen: list[str | None] = []
+
+    def guard_kipi(pid, *, gateway_mode=None, ap=None):
+        gorulen.append(gateway_mode)
+        return "tp"
+
+    monkeypatch.setattr(mcp, "guard_kipi", guard_kipi)
+    monkeypatch.setattr(mcp, "kurulum", lambda pid: _ap(guard=True))
+    from tp_core.proje import proje_icinde, varsayilan_pid
+
+    with proje_icinde(varsayilan_pid()):
+        assert mcp.submit_guard([], {}) is None
+    assert gorulen == [None]
+
+
+def test_ajan_testi_kaynagi_apide_canli_bildirimle_sim_degil(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B1: AP kurulu değil + demo değil + worker `live` → `yok` (eskiden API'de hep `sim`)."""
+    from tp_core.integrations.agent_probe import ajan_testi
+
+    monkeypatch.delenv("TP_AGENT_PROBE", raising=False)
+    monkeypatch.delenv("TP_DEMO_MODE", raising=False)
+    kurulu_degil = type("Ap", (), {"ap_kurulu": False})()
+    _bildirim(engine, "live")
+    assert ajan_testi.kaynak(ap=kurulu_degil) == "yok"
+    kip.onbellegi_temizle()
+    _bildirim(engine, "replay")
+    assert ajan_testi.kaynak(ap=kurulu_degil) == "sim"
+
+
+# ------------------------------------------------------------ proje başına bildirim (E1)
+
+
+def test_projenin_kendi_bildirimi_yeni_kurulum_kaydina_ezilmez(engine: Engine) -> None:
+    from tp_core.proje import proje_icinde
+
+    _bildirim(engine, "live", pid="test-a")
+    _bildirim(engine, "replay")  # daha yeni kurulum geneli kayıt (eski sürüm)
+    with proje_icinde("test-a"):
+        assert kip.uretim_kipi() == "live"  # en yeni değil, projenin kendi kaydı
+    with proje_icinde("test-b"):
+        assert kip.uretim_kipi() == "replay"  # kendi kaydı yok: kurulum geneli
+
+
+def test_projenin_bildirimi_yoksa_kurulum_kaydina_duser(engine: Engine) -> None:
+    from tp_core.proje import proje_icinde
+
+    _bildirim(engine, "live")
+    with proje_icinde("test-b"):
+        assert kip.uretim_kipi() == "live"
+
+
+def test_worker_acilisi_proje_basina_yazar(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    """E1: açılış kancası her projede koşar; anahtarlı proje `live`, anahtarsız proje `replay`
+    yazar ve birbirini ezmez (eskiden ikisi de `_kurulum`'a yazıyor, son koşan kazanıyordu)."""
+    from sqlalchemy import text
+
+    from tp_core.features.demo import service as demo_service
+    from tp_core.proje import proje_icinde
+
+    monkeypatch.setenv("TP_BAGLANTI_TOKENI", "1")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    with proje_icinde("test-a"), engine.begin() as conn:
+        demo_service.model_durumunu_kaydet(conn)
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    with proje_icinde("test-b"), engine.begin() as conn:
+        demo_service.model_durumunu_kaydet(conn)
+    with engine.connect() as c:
+        satirlar = c.execute(
+            text("SELECT project_id, ozet->>'mod' FROM audit_event WHERE eylem = :e ORDER BY id"),
+            {"e": kip.WORKER_KIP_EYLEMI},
+        ).all()
+    assert [tuple(r) for r in satirlar] == [("test-a", "live"), ("test-b", "replay")]
+    monkeypatch.delenv("TP_BAGLANTI_TOKENI")  # core-api
+    with proje_icinde("test-a"):
+        assert kip.uretim_kipi() == "live"
+    with proje_icinde("test-b"):
+        assert kip.uretim_kipi() == "replay"
+
+
+def test_onbellek_suresi_ust_sinirli(monkeypatch: pytest.MonkeyPatch) -> None:
+    for deger, beklenen in (
+        ("inf", 30.0),
+        ("nan", 30.0),
+        ("9999", 300.0),
+        ("-5", 0.0),
+        ("x", 30.0),
+    ):
+        monkeypatch.setenv("TP_MODEL_KIPI_ONBELLEK_S", deger)
+        assert kip._onbellek_suresi() == beklenen, deger
 
 
 def test_testveri_model_kipi(monkeypatch: pytest.MonkeyPatch) -> None:

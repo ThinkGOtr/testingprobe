@@ -64,6 +64,18 @@ def model_kipi() -> str | None:
     return uretim_kipi()
 
 
+def guard_model_kipi() -> str | None:
+    """Guard kararı (`sim`'e düşüş = koruma gevşer) için kip: yalnız bu sürecin KENDİ çözdüğü
+    kip; çözemiyorsa (core-api `auto`) None → koruma açık kalır.
+
+    Worker bildirimi burada kullanılmaz: paylaşılan DB'ye bağlanan başka bir worker (yerel,
+    prova) "replay" yazarak core-api'deki MCP Guard'ını kapatamaz (B1 tur 2 güvenlik review'u).
+    REPLAY provalarında `TP_MODEL_MODE=replay` iki süreçte de açıkça verilir → `sim` korunur."""
+    from tp_core.gateway.kip import yerel_kip
+
+    return yerel_kip()
+
+
 def guard_kipi(
     pid: str, *, gateway_mode: str | None = None, ap: ApKurulum | None = None
 ) -> GuardKipi:
