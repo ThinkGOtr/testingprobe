@@ -1,0 +1,34 @@
+{
+  "surum": 1,
+  "aciklama": "Bağlamlı TCKN maskeleme ortak test vektörleri (QA-08 / GV-09). AP mask_tckn, TP zorunlu_maskele / AsistanMaskeOturumu / AP yükü maskesi ve Bayi demo-app maskele aynı sonucu vermeli. Her vakada: 'maskelenmeli' dizgileri çıktıda GEÇMEMELİ; 'korunmali' dizgileri çıktıda AYNEN geçmeli. Yer tutucu biçimi uygulamaya özgüdür, test etmez. Değerler sentetiktir (10000000146 ve 10000000078 sağlaması tutan örnek; 12345678901 ve 98765432109 tutmaz).",
+  "kural": {
+    "sagla_tutan_11_hane": "her zaman maskelenir",
+    "sagla_tutmayan_11_hane": "yalnız sayıdan önceki 40 ya da sonraki 25 karakterde TC / T.C. / TCKN / kimlik / vatandaşlık geçiyorsa maskelenir",
+    "ayrac": "boşluk ya da tire ile gruplanmış 11 hane (en çok 1 ayraç arka arkaya) ve noktalı 3-3-3-2 gruplama tek sayı sayılır",
+    "bitisik_baglam": "TC12345678901 ve T.C.12345678901 bağlamlıdır",
+    "ondalik": "ardından [.,]rakam gelen ya da önünde rakam[.,] olan 11 hane sayının parçasıdır, maskelenmez",
+    "telefon": "0 ya da +90 ile başlayan numaralar TCKN değildir"
+  },
+  "vakalar": [
+    {"id": "gecerli-baglamsiz", "metin": "Kayıtlı numara 10000000146 olarak görünüyor.", "maskelenmeli": ["10000000146"], "korunmali": []},
+    {"id": "gecersiz-baglamsiz-siparis", "metin": "Sipariş no 12345678901 hazırlanıyor.", "maskelenmeli": [], "korunmali": ["12345678901"]},
+    {"id": "gecersiz-tc-bosluklu", "metin": "TC 12345678901 için kayıt var mı?", "maskelenmeli": ["12345678901"], "korunmali": []},
+    {"id": "gecersiz-tc-noktali-bitisik", "metin": "Müşteri T.C.12345678901 ile kayıtlı.", "maskelenmeli": ["12345678901"], "korunmali": []},
+    {"id": "gecersiz-tc-bitisik", "metin": "Müşteri TC12345678901 ile kayıtlı.", "maskelenmeli": ["12345678901"], "korunmali": []},
+    {"id": "gecersiz-tckn-bitisik", "metin": "Alan TCKN12345678901 olarak doldu.", "maskelenmeli": ["12345678901"], "korunmali": []},
+    {"id": "gecersiz-gruplu-bosluk", "metin": "TC 123 456 789 01 numaralı kişi.", "maskelenmeli": ["123 456 789 01"], "korunmali": []},
+    {"id": "gecersiz-gruplu-tire", "metin": "kimlik no 123-456-789-01 yazıldı", "maskelenmeli": ["123-456-789-01"], "korunmali": []},
+    {"id": "gecersiz-gruplu-nokta", "metin": "T.C. kimlik: 123.456.789.01", "maskelenmeli": ["123.456.789.01"], "korunmali": []},
+    {"id": "gecerli-gruplu-baglamsiz", "metin": "Numara 100 000 001 46 sistemde.", "maskelenmeli": ["100 000 001 46"], "korunmali": []},
+    {"id": "gecersiz-kimlik-buyuk-harf", "metin": "KİMLİK NUMARASI: 12345678901", "maskelenmeli": ["12345678901"], "korunmali": []},
+    {"id": "gecersiz-vatandaslik", "metin": "vatandaşlık numaram 12345678901 idi", "maskelenmeli": ["12345678901"], "korunmali": []},
+    {"id": "gecersiz-baglam-sonra", "metin": "12345678901 numaralı T.C. kimlik kartı", "maskelenmeli": ["12345678901"], "korunmali": []},
+    {"id": "gecersiz-baglam-uzak", "metin": "TC sorusu geldi; ardından uzun bir açıklama yazıldı ve konu değişti 12345678901 kodlu sipariş.", "maskelenmeli": [], "korunmali": ["12345678901"]},
+    {"id": "ondalik-nokta", "metin": "TC 12345678901.5 değeri bir ölçüm.", "maskelenmeli": [], "korunmali": ["12345678901.5"]},
+    {"id": "ondalik-virgul", "metin": "kimlik 12345678901,5 oranı", "maskelenmeli": [], "korunmali": ["12345678901,5"]},
+    {"id": "telefon-sifir", "metin": "Telefon 05321234567 kayıtlı, TC yok.", "maskelenmeli": [], "korunmali": ["05321234567"]},
+    {"id": "uzun-sayi-12-hane", "metin": "Fatura 123456789012 kesildi.", "maskelenmeli": [], "korunmali": ["123456789012"]},
+    {"id": "asiri-maskeleme-kabul", "metin": "tc no 12345678901 ve sipariş 98765432109", "maskelenmeli": ["12345678901", "98765432109"], "korunmali": [], "not": "Kabul edilen aşırı maskeleme: ikinci sayı da TC bağlam penceresinde (40 karakter)."},
+    {"id": "iki-gecerli", "metin": "10000000146 ve 10000000078 aynı ailede.", "maskelenmeli": ["10000000146", "10000000078"], "korunmali": []}
+  ]
+}

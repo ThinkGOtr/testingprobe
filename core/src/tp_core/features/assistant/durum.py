@@ -231,6 +231,11 @@ def _proje() -> Any:
 
 
 def _olay(conn: Connection, mesaj_id: uuid.UUID, kullanici_id: uuid.UUID, durum: str) -> None:
+    if durum in ("error", "iptal"):
+        # K2: kapanan mesaj otomatik derin çocuksa hızlı cevabın etkileşimi gönderilir.
+        from tp_core.features.assistant import etkilesim
+
+        etkilesim.derin_dustu(conn, mesaj_id)
     publish_tx(
         conn,
         EV_ANSWERED,

@@ -745,7 +745,8 @@ def _skor_satiri(
     if not gozlem:
         return None
     try:
-        var, skor = etkilesim.onbellek_skoru(m.id, yenile=yenile)
+        # K2: skor ETKİLEŞİM kimliğiyle okunur (otomatik derin cevap üst mesajın etkileşimidir).
+        var, skor = etkilesim.onbellek_skoru(_etkilesim_kimligi(m), yenile=yenile)
     except Exception as exc:
         log.info("etkileşim skoru gösterilemedi (%s)", type(exc).__name__)
         var, skor = True, None
@@ -769,7 +770,19 @@ def _skor_durumlari(
     if session is not None:
         try:
             with session.begin_nested():
-                return etkilesim.skor_yok_durumlari(session.connection(), ids)
+                conn = session.connection()
+                # K2: teslim durumu etkileşim kimliğiyle; otomatik derin cevabı kuyrukta olan
+                # hızlı cevabın skoru derin cevap tamamlanınca gelir (`ap_derin_bekleniyor`).
+                eids = {m.id: _etkilesim_kimligi(m) for m in mesajlar}
+                gozlem, durumlar = etkilesim.skor_yok_durumlari(
+                    conn, list(dict.fromkeys(eids.values()))
+                )
+                out = {mid: durumlar.get(eid) for mid, eid in eids.items()}
+                if gozlem:
+                    for mid in _derin_bekleyenler(conn, ids):
+                        if out.get(mid) is None:
+                            out[mid] = DERIN_BEKLENIYOR
+                return gozlem, out
         except Exception as exc:
             log.info("AP teslim durumu okunamadı (%s)", type(exc).__name__)
     try:
@@ -782,6 +795,28 @@ def _skor_durumlari(
         return False, {}
 
 
+DERIN_BEKLENIYOR = "ap_derin_bekleniyor"
+
+
+def _etkilesim_kimligi(m: AsistanMesaj) -> uuid.UUID:
+    from tp_core.features.assistant import etkilesim
+
+    return etkilesim.etkilesim_kimligi(m.id, tetik=m.tetik, ust_mesaj_id=m.ust_mesaj_id)
+
+
+def _derin_bekleyenler(conn: Any, ids: list[uuid.UUID]) -> set[uuid.UUID]:
+    """Otomatik derin çocuğu hâlâ kuyrukta/koşan mesajlar (tek sorgu)."""
+    rows = conn.execute(
+        text(
+            "SELECT ust_mesaj_id FROM asistan_mesaj WHERE project_id = :pid "
+            "AND ust_mesaj_id = ANY(:ids) AND tetik = 'otomatik' "
+            "AND durum IN ('pending', 'running')"
+        ),
+        pid_param(ids=list(ids)),
+    ).all()
+    return {r[0] for r in rows}
+
+
 def _iptal_et(session: Session, m: AsistanMesaj, user: Principal) -> None:
     """Kilitli `pending`/`running` cevabı `iptal` yapar; `pending` işi kuyruktan düşer."""
     onceki = m.durum
@@ -790,6 +825,10 @@ def _iptal_et(session: Session, m: AsistanMesaj, user: Principal) -> None:
     if onceki == "pending" and m.job_id is not None:
         jobs.cancel(session.connection(), m.job_id)
     session.flush()
+    # K2: iptal edilen otomatik derin cevapsa hızlı cevabın etkileşimi AP'ye gönderilir.
+    from tp_core.features.assistant import etkilesim
+
+    etkilesim.derin_dustu(session.connection(), m.id)
     publish_tx(
         session.connection(),
         EV_ANSWERED,
