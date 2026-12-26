@@ -283,6 +283,7 @@ def _model_kipi_onbellegi_yok(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]
     from tp_core.gateway import kip
 
     monkeypatch.setenv("TP_MODEL_KIPI_ONBELLEK_S", "0")
+    monkeypatch.setenv("TP_MODEL_KIPI_YENILEME_S", "0")  # worker periyodik turu testte kapalı
     kip.onbellegi_temizle()
     yield
     kip.onbellegi_temizle()

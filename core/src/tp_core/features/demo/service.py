@@ -806,6 +806,30 @@ def model_durumunu_kaydet(conn: Any) -> None:
     append_audit(conn, "system", MODEL_DURUMU_EYLEM, "core-worker", yeni, project_id=kapsam)
 
 
+def model_durumlarini_yenile() -> int:
+    """Her etkin projenin kip bildirimini yeniden doğrular (core-worker periyodik turu).
+
+    Varsayılan dışı projelerin anahtarı Home'dan çalışma anında değişebilir (Secret Manager,
+    yeniden başlatma yok) ve çalışma anında yeni proje eklenebilir; açılış bildirimi tek başına
+    bayat kalırdı (B1 tur 3). Kayıt değişmediyse yazılmaz (`model_durumunu_kaydet` tekilleştirir).
+    Bir projenin hatası diğerlerini durdurmaz. Yeniden doğrulanan proje sayısı."""
+    from tp_core.db import get_engine
+    from tp_core.proje.baglam import kurulu_projeler, proje_icinde
+
+    engine = get_engine()
+    with engine.connect() as conn:
+        projeler = kurulu_projeler(conn)
+    n = 0
+    for pid in projeler:
+        try:
+            with proje_icinde(pid, kaynak="sistem"), engine.begin() as conn:
+                model_durumunu_kaydet(conn)
+            n += 1
+        except Exception as exc:
+            log.warning("Model kipi bildirimi yenilenemedi (%s): %s", pid, type(exc).__name__)
+    return n
+
+
 def model_durumu_oku(session: Session) -> dict[str, Any] | None:
     """`/demo/status` → `model`: core-worker'ın bu proje için son açılış bildirimi; projenin kaydı
     yoksa kurulum geneli (eski sürüm) kayıt; o da yoksa null (bilinmiyor)."""

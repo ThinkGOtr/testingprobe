@@ -288,3 +288,68 @@ def _ap(*, guard: bool):
         guard_acik = guard
 
     return _Ap()
+
+
+# ------------------------------------------------------------ periyodik yeniden doğrulama
+
+
+def test_periyodik_yenileme_calisma_ani_anahtar_degisikligini_yansitir(
+    engine: Engine, iki_proje, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ö-a (tur 3): anahtar Home'dan çalışma anında eklenince açılış bildirimi bayat kalmaz;
+    worker'ın periyodik turu proje başına yeniden doğrular (değişmediyse yazmaz)."""
+    from sqlalchemy import text
+
+    from tp_core.features.demo import service as demo_service
+    from tp_core.proje import proje_icinde
+
+    monkeypatch.setenv("TP_BAGLANTI_TOKENI", "1")
+    assert demo_service.model_durumlarini_yenile() >= 2  # anahtarsız: projeler replay
+    demo_service.model_durumlarini_yenile()  # değişmedi → yeni satır yok
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")  # varsayılan projeye (test-a) anahtar
+    demo_service.model_durumlarini_yenile()
+    with engine.connect() as c:
+        satirlar = c.execute(
+            text(
+                "SELECT project_id, ozet->>'mod' FROM audit_event WHERE eylem = :e "
+                "AND project_id IN ('test-a', 'test-b') ORDER BY id"
+            ),
+            {"e": kip.WORKER_KIP_EYLEMI},
+        ).all()
+    assert sorted(tuple(r) for r in satirlar) == sorted(
+        [("test-a", "replay"), ("test-b", "replay"), ("test-a", "live")]
+    )
+    monkeypatch.delenv("TP_BAGLANTI_TOKENI")
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    with proje_icinde("test-a"):
+        assert kip.uretim_kipi() == "live"
+    with proje_icinde("test-b"):
+        assert kip.uretim_kipi() == "replay"
+
+
+def test_worker_yenileme_araligi(monkeypatch: pytest.MonkeyPatch) -> None:
+    import tp_core.worker as worker
+
+    for deger, beklenen in (
+        ("inf", 300.0),
+        ("nan", 300.0),
+        ("-1", 300.0),
+        ("0", 0.0),
+        ("60", 60.0),
+    ):
+        monkeypatch.setenv("TP_MODEL_KIPI_YENILEME_S", deger)
+        assert worker.model_kipi_yenileme_araligi() == beklenen, deger
+    cagri = {"n": 0}
+    monkeypatch.setattr(
+        "tp_core.features.demo.service.model_durumlarini_yenile",
+        lambda: cagri.__setitem__("n", cagri["n"] + 1) or 0,
+    )
+    monkeypatch.setenv("TP_MODEL_KIPI_YENILEME_S", "60")
+    monkeypatch.setattr(worker, "_son_model_kipi", worker.time.monotonic() - 61)
+    worker._model_kipi_yenile_gerekirse()
+    worker._model_kipi_yenile_gerekirse()  # aralık dolmadı
+    assert cagri["n"] == 1
+    monkeypatch.setenv("TP_MODEL_KIPI_YENILEME_S", "0")
+    monkeypatch.setattr(worker, "_son_model_kipi", 0.0)
+    worker._model_kipi_yenile_gerekirse()  # kapalı
+    assert cagri["n"] == 1

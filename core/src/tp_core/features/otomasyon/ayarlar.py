@@ -253,7 +253,8 @@ def model_kipi(session: Session) -> str | None:
 
     Tek kaynak `gateway.kip.uretim_kipi` (kod üretimi de aynısını kullanır): core-api model
     anahtarını görmez; `auto` kipte core-worker'ın bu projeye ait açılış bildirimi okunur.
-    `session` geriye uyumluluk için (okuma kendi kısa bağlantısıyla, 30 sn önbellekli)."""
+    `session` geriye uyumluluk için (okuma kendi kısa bağlantısıyla; bulunan bildirim
+    `TP_MODEL_KIPI_ONBELLEK_S` süresince önbellekte)."""
     del session
     from tp_core.gateway.kip import uretim_kipi
 
