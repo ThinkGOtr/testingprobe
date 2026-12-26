@@ -353,3 +353,16 @@ def test_worker_yenileme_araligi(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(worker, "_son_model_kipi", 0.0)
     worker._model_kipi_yenile_gerekirse()  # kapalı
     assert cagri["n"] == 1
+
+
+def test_worker_yenileme_hatasi_turu_dusurmez(monkeypatch: pytest.MonkeyPatch) -> None:
+    import tp_core.worker as worker
+
+    def patlar() -> int:
+        raise RuntimeError("beklenmeyen")
+
+    monkeypatch.setattr("tp_core.features.demo.service.model_durumlarini_yenile", patlar)
+    monkeypatch.setenv("TP_MODEL_KIPI_YENILEME_S", "60")
+    monkeypatch.setattr(worker, "_son_model_kipi", worker.time.monotonic() - 61)
+    worker._model_kipi_yenile_gerekirse()  # istisna yutulur, loglanır
+    assert worker.time.monotonic() - worker._son_model_kipi < 5  # sıkı döngüde yeniden denenmez
