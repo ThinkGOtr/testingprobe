@@ -157,13 +157,15 @@ def set_query_factory(fabrika: Callable[[], Sorgu | None] | None) -> None:
 
 
 def model_kipi() -> str | None:
-    """Geçidin yapılandırılmış kipi (`live` | `replay` | `record`); okunamazsa None."""
-    try:
-        from tp_core.gateway.config import GatewaySettings, resolve_mode
+    """Model çağrılarının etkin kipi (`live` | `replay` | `record`); bilinmiyorsa None.
 
-        return resolve_mode(GatewaySettings())
+    `gateway.kip.uretim_kipi`: core-api'de `auto` worker bildiriminden çözülür (B1)."""
+    try:
+        from tp_core.gateway.kip import uretim_kipi
+
+        return uretim_kipi()
     except Exception as exc:  # pragma: no cover - yapılandırma okunamazsa eski yol
-        log.warning("Model kipi okunamadı: %s", exc)
+        log.warning("Model kipi okunamadı: %s", type(exc).__name__)
         return None
 
 

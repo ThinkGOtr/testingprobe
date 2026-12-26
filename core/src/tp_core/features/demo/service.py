@@ -781,30 +781,70 @@ def model_durumu_hesapla() -> dict[str, Any]:
     }
 
 
+def _model_durumu_kapsami() -> str:
+    """Bildirimin zinciri: bağlamdaki proje (açılış kancası her etkin projede koşar), yoksa
+    `_kurulum`. Proje başına yazılır: kip projenin anahtarına göre çözülür (B1 tur 2 — tek
+    `_kurulum` kaydına yazılınca son koşan proje tüm kurulumun kipini belirliyordu)."""
+    from tp_core.audit.chain import zincir_projesi
+
+    return zincir_projesi()
+
+
 def model_durumunu_kaydet(conn: Any) -> None:
-    """Worker açılışında model kipini denetime yazar (son kayıtla aynıysa yazmaz)."""
+    """Worker açılışında model kipini bu projenin zincirine yazar (son kayıtla aynıysa yazmaz)."""
     yeni = model_durumu_hesapla()
+    kapsam = _model_durumu_kapsami()
     son = conn.execute(
         text(
             "SELECT ozet FROM audit_event WHERE project_id = :pid AND eylem = :e "
             "ORDER BY id DESC LIMIT 1"
         ),
-        {"pid": KURULUM, "e": MODEL_DURUMU_EYLEM},
+        {"pid": kapsam, "e": MODEL_DURUMU_EYLEM},
     ).scalar()
     if isinstance(son, dict) and {k: son.get(k) for k in yeni} == yeni:
         return
-    append_audit(conn, "system", MODEL_DURUMU_EYLEM, "core-worker", yeni, project_id=KURULUM)
+    append_audit(conn, "system", MODEL_DURUMU_EYLEM, "core-worker", yeni, project_id=kapsam)
+
+
+def model_durumlarini_yenile() -> int:
+    """Her etkin projenin kip bildirimini yeniden doğrular (core-worker periyodik turu).
+
+    Varsayılan dışı projelerin anahtarı Home'dan çalışma anında değişebilir (Secret Manager,
+    yeniden başlatma yok) ve çalışma anında yeni proje eklenebilir; açılış bildirimi tek başına
+    bayat kalırdı (B1 tur 3). Kayıt değişmediyse yazılmaz (`model_durumunu_kaydet` tekilleştirir).
+    Bir projenin hatası diğerlerini durdurmaz. Yeniden doğrulanan proje sayısı."""
+    from tp_core.db import get_engine
+    from tp_core.proje.baglam import kurulu_projeler, proje_icinde
+
+    engine = get_engine()
+    with engine.connect() as conn:
+        projeler = kurulu_projeler(conn)
+    n = 0
+    for pid in projeler:
+        try:
+            with proje_icinde(pid, kaynak="sistem"), engine.begin() as conn:
+                model_durumunu_kaydet(conn)
+            n += 1
+        except Exception as exc:
+            log.warning("Model kipi bildirimi yenilenemedi (%s): %s", pid, type(exc).__name__)
+    return n
 
 
 def model_durumu_oku(session: Session) -> dict[str, Any] | None:
-    """`/demo/status` → `model`: core-worker'ın son açılış bildirimi (yoksa null = bilinmiyor)."""
-    row = session.execute(
-        text(
-            "SELECT ozet, zaman FROM audit_event WHERE project_id = :pid AND eylem = :e "
-            "ORDER BY id DESC LIMIT 1"
-        ),
-        {"pid": KURULUM, "e": MODEL_DURUMU_EYLEM},
-    ).first()
+    """`/demo/status` → `model`: core-worker'ın bu proje için son açılış bildirimi; projenin kaydı
+    yoksa kurulum geneli (eski sürüm) kayıt; o da yoksa null (bilinmiyor)."""
+    kapsam = _model_durumu_kapsami()
+    row = None
+    for pid in dict.fromkeys((kapsam, KURULUM)):
+        row = session.execute(
+            text(
+                "SELECT ozet, zaman FROM audit_event WHERE project_id = :pid AND eylem = :e "
+                "ORDER BY id DESC LIMIT 1"
+            ),
+            {"pid": pid, "e": MODEL_DURUMU_EYLEM},
+        ).first()
+        if row is not None:
+            break
     if row is None or not isinstance(row[0], dict):
         return None
     ozet = dict(row[0])

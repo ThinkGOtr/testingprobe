@@ -63,6 +63,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import math
 import os
 import signal
 import tempfile
@@ -205,6 +206,9 @@ _kanca_sonraki = 0.0
 _genel_haric: list[str] | None = None
 _son_uzlastirma = 0.0
 _son_kapali_temizlik = 0.0
+# Model kipi bildiriminin periyodik yeniden doğrulaması (B1 tur 3; çalışma anı anahtar/proje
+# değişikliği). İlk tur açılış kancasıyla aynı anda yazılmasın diye bir aralık sonra başlar.
+_son_model_kipi = time.monotonic()
 _uzlastirma_kilidi = threading.Lock()
 # Asistan şeridinin gerçek eşzamanlılığı: işleyicisi koşan (`_asistan_aktif`) + zaman aşımından
 # sonra asılı kalan (`_asistan_asili`) iş parçacıkları toplamı `asistan_paralel()`'i geçmez.
@@ -272,10 +276,36 @@ def tek_tur() -> bool:
         _son_reap = time.monotonic()
         if n:
             log.warning("%d zaman aşımına uğramış iş yeniden kuyruğa alındı", n)
+    _model_kipi_yenile_gerekirse()
     sonuc = process_one(engine, canli=canli, haric=_genel_haric)
     if sonuc is not None and sonuc.zaman_asimi:
         raise ZamanAsimiCikisi(sonuc.hata or "iş zaman aşımına uğradı")
     return sonuc is not None
+
+
+def model_kipi_yenileme_araligi() -> float:
+    """`TP_MODEL_KIPI_YENILEME_S` (varsayılan 300; 0 → kapalı)."""
+    try:
+        deger = float(os.environ.get("TP_MODEL_KIPI_YENILEME_S", "300"))
+    except ValueError:
+        return 300.0
+    return deger if math.isfinite(deger) and deger >= 0 else 300.0
+
+
+def _model_kipi_yenile_gerekirse() -> None:
+    global _son_model_kipi
+    aralik = model_kipi_yenileme_araligi()
+    if aralik <= 0 or time.monotonic() - _son_model_kipi < aralik:
+        return
+    _son_model_kipi = time.monotonic()
+    from tp_core.features.demo.service import model_durumlarini_yenile
+
+    try:
+        model_durumlarini_yenile()
+    except DB_HATALARI as exc:
+        log.warning("model kipi bildirimi yenilenemedi: %s", _kisa_hata(exc))
+    except Exception:
+        log.exception("model kipi bildirimi yenilenemedi")
 
 
 def _kisa_hata(exc: BaseException) -> str:

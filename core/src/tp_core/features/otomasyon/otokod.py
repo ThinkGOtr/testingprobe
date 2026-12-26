@@ -128,14 +128,19 @@ def kuyruga_al(session: Session, tc: TestCase, onaylayan: Principal) -> dict[str
             _hata_ozeti(exc, tetikleyen=onaylayan.kullanici_adi),
         )
         return _sonuc("hata", HATA_NEDENI)
-    return _ogeden((cevap.get("sonuclar") or [{}])[0], cevap.get("mesaj"))
+    return _ogeden(
+        (cevap.get("sonuclar") or [{}])[0], cevap.get("mesaj"), cevap.get("replay_uyarisi")
+    )
 
 
-def _ogeden(oge: dict[str, Any], mesaj: str | None = None) -> dict[str, Any]:
-    """`start_generation` öğe sonucu → otomatik kod sonucu."""
+def _ogeden(
+    oge: dict[str, Any], mesaj: str | None = None, uyari: str | None = None
+) -> dict[str, Any]:
+    """`start_generation` öğe sonucu → otomatik kod sonucu. Üretim başladıysa kip/temel durum
+    uyarısı (`replay_uyarisi`; ör. model kipi bilinmiyor) `neden` alanında kullanıcıya iletilir."""
     durum = oge.get("durum")
     if durum == "basladi":
-        return _sonuc("kuyrukta", None, oge.get("script_id"))
+        return _sonuc("kuyrukta", uyari or None, oge.get("script_id"))
     if durum in ATLANAN_SONUCLAR:
         return _sonuc("atlandi", oge.get("neden"), oge.get("script_id"))
     return _sonuc("reddedildi", oge.get("neden") or mesaj)
@@ -318,7 +323,10 @@ def _parca_uret(
                 out = [{"case_id": str(c), **_sonuc("reddedildi", str(exc))} for c in parca]
             else:
                 out = [
-                    {"case_id": o.get("case_id"), **_ogeden(o, cevap.get("mesaj"))}
+                    {
+                        "case_id": o.get("case_id"),
+                        **_ogeden(o, cevap.get("mesaj"), cevap.get("replay_uyarisi")),
+                    }
                     for o in cevap.get("sonuclar") or []
                 ]
         _ilerleme_yaz(s, job_id, sonraki, [*(onceki or []), *out])

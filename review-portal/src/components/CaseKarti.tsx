@@ -298,7 +298,7 @@ export const OTOKOD_KAPALI_NOTU = "Otomatik kod kapalı; kodu Kod üretimi ekran
 export function otomatikKodMetni(o: OtomatikKodSonucu): string {
   switch (o.durum) {
     case "kuyrukta":
-      return "Otomatik kod üretimi kuyruğa alındı.";
+      return `Otomatik kod üretimi kuyruğa alındı.${o.neden ? ` ${o.neden}` : ""}`;
     case "kapali":
       // K23: demoda her tekli onayda çıkar; sade tek satır.
       return OTOKOD_KAPALI_NOTU;

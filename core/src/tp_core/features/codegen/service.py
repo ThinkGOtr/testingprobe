@@ -463,15 +463,19 @@ def _gateway(engine: Engine) -> Any:
 
 
 def beklenen_uretim_modu() -> str | None:
-    """Geçidin yapılandırılmış kipi (iş başlamadan): REPLAY etiketi ajan koşarken de görünür.
+    """Üretimin beklenen kipi (iş başlamadan): REPLAY etiketi ajan koşarken de görünür.
 
-    `record` canlı model çağırır → `live`. Ajan bitince gerçek sonuç (`replay_miss` dâhil) yazılır.
+    Kaynak `gateway.kip.uretim_kipi`: core-api modeli çağırmaz (anahtar yalnız core-worker'da);
+    `auto` kipte karar worker'ın açılış bildiriminden okunur (B1). `record` canlı model çağırır →
+    `live`. Kip bilinmiyorsa None: etiket boş kalır, ajan bitince gerçek sonuç yazılır.
     """
     try:
-        from tp_core.gateway.config import GatewaySettings, resolve_mode
+        from tp_core.gateway.kip import uretim_kipi
 
-        mod = resolve_mode(GatewaySettings())
+        mod = uretim_kipi()
     except Exception:  # pragma: no cover - yapılandırma okunamazsa etiket ajan sonrası gelir
+        return None
+    if mod is None:
         return None
     return "live" if mod in ("live", "record") else "replay"
 
@@ -626,6 +630,14 @@ REPLAY_DURUM_OKUNAMADI = (
 )
 
 
+KIP_BILINMIYOR = (
+    "Uyarı: model kipi henüz bildirilmedi (REPLAY ya da canlı olduğu bilinmiyor); REPLAY temel "
+    "durum kontrolü atlandı. Kurulum REPLAY kipindeyse ve main temel durumda değilse işler "
+    "'kayıtlı adım tekrarlanamadı' ile düşer — yöneticinize danışın ya da Demo durumu "
+    "ekranına bakın."
+)
+
+
 def replay_temel_durum_kontrolu() -> tuple[str | None, str | None]:
     """REPLAY kipinde (engel, uyarı). Engel: main temel durumda değil (testid `cart-add`) → üretim
     başlatılmaz. Uyarı: durum okunamadı/belirsiz → üretim engellenmez (işteki doğrulama yine
@@ -638,7 +650,11 @@ def replay_temel_durum_kontrolu() -> tuple[str | None, str | None]:
     GitHub App kipinde core-api forge kuramaz (kurulum token'ı yalnız core-worker'da): durum
     `demo.durum_oku` işinin önbelleğe alınan sonucundan okunur (`demo.worker_testid_durumu`).
     """
-    if beklenen_uretim_modu() != "replay":
+    mod = beklenen_uretim_modu()
+    if mod is None:
+        log.info("Model kipi bilinmiyor (worker bildirimi yok); REPLAY temel durum atlandı")
+        return None, KIP_BILINMIYOR
+    if mod != "replay":
         return None, None
     from tp_core.integrations.forge_demo import NEW_TESTID, OLD_TESTID
 
@@ -3541,7 +3557,7 @@ def _guard_kapsami(s: Session, sid: uuid.UUID) -> tuple[uuid.UUID | None, uuid.U
 def _guard_kod_kapisi(sid: uuid.UUID, rendered: Rendered) -> str | None:
     """AP Guard: üretilen test kodu (T0a kod güvenliği / AP) + dış yazım kapısı (PR öncesi)."""
     from tp_core.integrations.agent_probe.guard import kancalar, kapi
-    from tp_core.integrations.agent_probe.guard.kip import model_kipi
+    from tp_core.integrations.agent_probe.guard.kip import guard_model_kipi
 
     with session_scope() as s:
         wf, rid = _guard_kapsami(s, sid)
@@ -3551,7 +3567,10 @@ def _guard_kod_kapisi(sid: uuid.UUID, rendered: Rendered) -> str | None:
     if engel:
         return engel
     return kancalar.kod_kontrolu(
-        mevcut_pid(), icerik=rendered.content, dosya=rendered.repo_path, gateway_mode=model_kipi()
+        mevcut_pid(),
+        icerik=rendered.content,
+        dosya=rendered.repo_path,
+        gateway_mode=guard_model_kipi(),
     )
 
 

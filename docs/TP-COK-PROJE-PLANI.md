@@ -69,7 +69,7 @@ Liste/çalışma index'leri: sık listelenen tablolarda (`requirement`, `test_ca
 
 ### 1.3 `audit_event` zinciri — öneri: **proje başına zincir**
 
-- `project_id NOT NULL`; kurulum geneli olaylar (giriş, config yenileme, proje değiştirme, worker model kipi) `'_kurulum'` zincirine yazılır.
+- `project_id NOT NULL`; kurulum geneli olaylar (giriş, config yenileme, proje değiştirme) `'_kurulum'` zincirine yazılır. Worker model kipi (`worker.model_mode`) proje başınadır (kip projenin anahtarıyla çözülür; B1, 2026-12-26); eski `_kurulum` kaydı yalnız okuma yedeğidir.
 - `append_audit(conn, ..., project_id=None)` → `None` ise bağlamdaki proje, bağlam yoksa `'_kurulum'`. Kilit `pg_advisory_xact_lock(AUDIT_LOCK_KEY, hashtext(pid))` (iki argümanlı biçim; projeler birbirini beklemez). `prev` = o projenin son `hash`'i.
 - Hash formülü **değişmez** (`project_id` kanonik JSON'a girmez): mevcut zincir migrasyondan sonra olduğu gibi geçerli kalır; bir satırın projesinin değiştirilmesi zaten append-only trigger'ı ile yasak ve iki zinciri birden kırar. Güvenlik review'u (backlog) kararı: yeni satırlar için de hash'e `project_id` eklenmez (zinciri sürümlü iki formüle bölerdi); `project_id` bütünlüğü append-only tetikleyiciyle korunur (MIMARI-SOZLESME §4).
 - `verify_chain(conn, project_id)` ve `chain_tip(conn, project_id)`; `make export-audit` proje başına dosya (`exports/audit-<pid>-*.jsonl`). Gerekçe: proje başına denetim dışa aktarımı/teslimi ve gelecekte proje silme/taşıma (R2) tek zincirde mümkün değil; tek zincir yalnız "tek doğrulama" kolaylığı sağlar.
