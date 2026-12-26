@@ -553,3 +553,56 @@ def test_demo_ayarlari_otomatik_kodu_kapatir_k20(
     with session_scope() as s:
         assert ayarlar.otomatik_kod(s).acik is False
     assert [d.aktor for d in _denetim("otomasyon.ayar")][-1] == "demo"
+
+
+# ------------------------------------------------ B1/B12: core-api kipi worker bildiriminden
+
+
+def _canli_api_ortami(monkeypatch: pytest.MonkeyPatch, engine: Engine, worker_modu: str) -> None:
+    """Canlı kurulumdaki core-api: `TP_MODEL_MODE=auto`, anahtar ve bağlantı token'ı YOK; worker
+    açılışta `worker_modu` bildirmiş; main'de testid `cart-add` (locator onarımı merge edilmiş)."""
+    from tp_core.audit import append_audit
+    from tp_core.gateway import kip
+    from tp_core.integrations import forge_demo
+    from tp_core.proje import KURULUM
+
+    monkeypatch.setenv("TP_MODEL_MODE", "auto")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("TP_BAGLANTI_TOKENI", raising=False)
+    kip.onbellegi_temizle()
+    with engine.begin() as conn:
+        append_audit(
+            conn, "system", kip.WORKER_KIP_EYLEMI, "core-worker",
+            {"ayar": "auto", "mod": worker_modu}, project_id=KURULUM,
+        )  # fmt: skip
+    monkeypatch.setattr(codegen_service, "_worker_algilamali", lambda: False)
+    monkeypatch.setattr(forge_demo, "testid_state", lambda *_a, **_k: forge_demo.NEW_TESTID)
+
+
+def test_b12_tekli_onay_canli_worker_iken_kuyruga_alinir(
+    api: TestClient, hazir, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B12: API'de `auto` artık `replay` çözülmüyor; REPLAY temel durum engeli devreye girmez."""
+    rid, _ = hazir
+    _canli_api_ortami(monkeypatch, engine, "live")
+    c = latest_cases(api, rid)[0]
+    r = _onayla(api, c)
+    assert r.status_code == 200, r.text
+    ok = r.json()["otomatik_kod"]
+    assert ok["durum"] == "kuyrukta" and ok["neden"] is None, ok
+    (sc,) = _scriptler(c["id"])
+    assert sc.uretim_modu == "live"
+
+
+def test_b1_worker_replay_iken_temel_durum_engeli_korunur(
+    api: TestClient, hazir, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Demo (worker REPLAY) davranışı değişmez: main `cart-add` iken üretim engellenir."""
+    rid, _ = hazir
+    _canli_api_ortami(monkeypatch, engine, "replay")
+    c = latest_cases(api, rid)[0]
+    r = _onayla(api, c)
+    assert r.status_code == 200, r.text
+    ok = r.json()["otomatik_kod"]
+    assert ok["durum"] == "reddedildi" and ok["neden"] == codegen_service.REPLAY_TEMEL_ENGELI
+    assert _scriptler(c["id"]) == []

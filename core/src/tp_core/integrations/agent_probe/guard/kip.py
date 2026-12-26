@@ -53,11 +53,15 @@ def kapali_mi() -> bool:
     return _KAPALI.get()
 
 
-def model_kipi() -> str:
-    """Süreç geneli geçit kipi (`TP_MODEL_MODE`; auto → anahtar varsa live, yoksa replay)."""
-    from tp_core.gateway.config import GatewaySettings, resolve_mode
+def model_kipi() -> str | None:
+    """Model çağrılarının etkin kipi (`live` | `replay` | `record`) ya da None (bilinmiyor).
 
-    return resolve_mode(GatewaySettings())
+    `gateway.kip.uretim_kipi`: core-api'de anahtar yoktur; `auto` eskiden burada her zaman
+    `replay` çözülüyor, Guard `sim`'e, AP kaynağı `sim`'e düşüyordu (B1). Bilinmiyorsa None:
+    çağıranlar yalnız açık `replay`'de sim'e geçer (koruma bilinmeyen kipte gevşemez)."""
+    from tp_core.gateway.kip import uretim_kipi
+
+    return uretim_kipi()
 
 
 def guard_kipi(
