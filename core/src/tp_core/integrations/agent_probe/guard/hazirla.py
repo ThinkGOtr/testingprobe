@@ -83,7 +83,7 @@ class _ApOturumu(MaskingSession):
 
             def repl(m: re.Match[str], rec: Recognizer = rec) -> str:
                 value = m.group(0)
-                if rec.validate is not None and not rec.validate(value):
+                if not _eslesme_gecerli(rec, m):
                     return value
                 placeholder = self._placeholder(rec.kind, value)
                 found.append({"type": rec.kind, "placeholder": placeholder})
@@ -99,6 +99,15 @@ class _ApOturumu(MaskingSession):
             else:
                 text = rec.pattern.sub(repl, text)
         return text, found
+
+
+def _eslesme_gecerli(rec: Recognizer, m: re.Match[str]) -> bool:
+    """Geniş kümede bağlamlı TCKN kuralı da uygulanır (`maskeleme.eslesme_gecerli`)."""
+    try:
+        from tp_core.features.assistant.maskeleme import eslesme_gecerli
+    except Exception:  # özellik katmanı yoksa yalnız doğrulayıcı
+        return rec.validate is None or rec.validate(m.group(0))
+    return eslesme_gecerli(rec, m)
 
 
 def _genis_taniyicilar() -> tuple[Recognizer, ...]:

@@ -144,7 +144,9 @@ def _metinler(*parcalar: Any) -> Iterator[str]:
 # güncellenene kadar asistan bağlamı dışında (rules/ bu şeritte değiştirilmedi).
 # /ayarlar (AP-ÜRÜNLEŞTİRME G7): asistan istemi/rotalar.json bu şeritte değiştirilmedi (REPLAY
 # anahtarı istem metnine bağlı); asistan bağlamı dışında.
-ASISTAN_DISI = frozenset({"/rol-sec", "/islerim", "/hatalar", "/ayarlar"})
+# /asistan/oturum/:id (E2E 2026-12-26 D-07): AP'den gelen derin bağlantının açılış ekranı; asistan
+# bağlantı vermez, rotalar.json değişmez (değerlendirme hash'i).
+ASISTAN_DISI = frozenset({"/rol-sec", "/islerim", "/hatalar", "/ayarlar", "/asistan/oturum/:id"})
 
 # Portaldan kaldırılan ama `rotalar.json`'da kalan ekranlar: /claude-code (2026-12-10, ekran kaldırıldı).
 # rotalar.json asistan değerlendirme hash'ine girer (gateway/evaluation.py); değişirse kapı kapanır, bu

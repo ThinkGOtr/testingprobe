@@ -828,6 +828,27 @@ def etkin(pid: str | None = None) -> y.EtkinConfig | None:
     return None if ek is None else ek.durum.cfg
 
 
+def config_yasi(pid: str | None = None, simdi: float | None = None) -> float | None:
+    """Projenin config'inin Home'dan son BAŞARIYLA alındığı andan beri geçen süre (sn).
+
+    `None`: env kipi (Home yok; bayatlık kavramı yok). Home kipinde config hiç taze alınmadıysa
+    (yalnız LKG ya da hiç yok) `inf`. KR-1 (e2e tur 1): AP köprüsünün sağlığı için TP asistanı
+    bayat config'le "AP değerlendiriyor" varsayımına güvenmez."""
+    if y.kaynak() != "home":
+        return None
+    hedef = _hedef(pid)
+    if _varsayilan_mi(hedef):
+        d = _DURUM
+    else:
+        ek = _EK.get(hedef or "")
+        if ek is None:
+            return float("inf")
+        d = ek.durum
+    if d.son_basari is None:
+        return float("inf")
+    return max(0.0, (time.time() if simdi is None else simdi) - d.son_basari)
+
+
 def ozellikler(pid: str | None = None) -> dict[str, bool] | None:
     """Proje özellikleri; `None` = Home config yok → bugünkü davranış (hepsi açık). Home
     reddettiyse (N4) hepsi kapalı. Varsayılan dışındaki proje yüklenemediyse de hepsi kapalı

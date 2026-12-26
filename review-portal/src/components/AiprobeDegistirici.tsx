@@ -43,6 +43,26 @@ export function degistiriciMe(k: Kullanici | null): Record<string, unknown> | nu
   };
 }
 
+/**
+ * e2e 2026-12-26 D-07: ürün değiştiricideki başka ürün bağlantısı (Agent Probe vb.) TP'nin seçili
+ * organizasyon/projesini taşır (`?oid=…&pid=…`; AP `/app/?oid=&pid=` ve Home `/projects?oid=&pid=`
+ * bunu okur). Yalnız başka köken (ürün) ve parametresi olmayan bağlantıya eklenir; aynı köken
+ * (TP'nin kendisi) ve geçersiz adres olduğu gibi kalır.
+ */
+export function projeliUrunAdresi(url: string, oid: string | null | undefined, pid: string | null | undefined, koken = window.location.origin): string {
+  if (!pid) return url;
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return url;
+  }
+  if (u.origin === koken || u.searchParams.has("pid")) return url;
+  if (oid && !u.searchParams.has("oid")) u.searchParams.set("oid", oid);
+  u.searchParams.set("pid", pid);
+  return u.toString();
+}
+
 export function AiprobeDegistirici() {
   const kip = useKimlikKipi();
   const { kullanici } = useOturum();
@@ -110,7 +130,18 @@ export function AiprobeDegistirici() {
   useEffect(() => {
     if (!oge) return;
     const dinle = (e: Event) => {
-      const tur = (e as CustomEvent<{ kind?: string }>).detail?.kind;
+      const ayrinti = (e as CustomEvent<{ kind?: string; url?: string }>).detail;
+      const tur = ayrinti?.kind;
+      if (tur === "product" && ayrinti?.url) {
+        const k = kullaniciRef.current;
+        const hedef = projeliUrunAdresi(ayrinti.url, k?.organizasyon?.id, k?.proje?.pid ?? k?.proje?.id);
+        if (hedef !== ayrinti.url) {
+          e.preventDefault();
+          oge.close(false);
+          gezinti.git(hedef);
+        }
+        return;
+      }
       if (tur !== "logout") return;
       e.preventDefault();
       oge.close(false);

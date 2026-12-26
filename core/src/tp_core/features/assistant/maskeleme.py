@@ -53,7 +53,9 @@ def _tckn_genis_gecerli(deger: str) -> bool:
 # karışmasın; aynı gruplamadaki bir IPv4 adresi sağlamayı (~%1) tutarsa maskelenir (yalnız
 # maske, kullanıcı cevapta kendi yazdığını görür). Global tanıyıcılar değişmez (iş hattının
 # maskeleme davranışı aynı kalır); genişletme yalnız asistan mesajında. TCKN'de sol sınır ayraçlı
-# bir sayı dizisinin ortasından başlamayı da engeller.
+# bir sayı dizisinin ortasından başlamayı da engeller. Önündeki tek nokta yalnız `rakam.` ise
+# engeller (`T.C.12345678901` tanınır; QA-08).
+# Ortak vektörler: `tests/fixtures/tckn-vektorleri.json`.
 _IBAN_GENIS: Final = Recognizer(
     "IBAN",
     re.compile(r"\bTR\d{2}(?:[ \-]{0,2}\d){22}(?![ \-]{0,2}\d)", re.IGNORECASE),
@@ -62,13 +64,44 @@ _IBAN_GENIS: Final = Recognizer(
 _TCKN_GENIS: Final = Recognizer(
     "TCKN",
     re.compile(
-        r"(?<![\d.,+])(?<!\d[ \-])"
+        r"(?<![\d+])(?<!\d[.,])(?<!\d[ \-])"
         r"(?:[1-9](?:[ \-]?\d){10}|[1-9]\d{2}\.\d{3}\.\d{3}\.\d{2})"
         r"(?![ \-]?\d)(?![.,]\d)"
     ),
     _tckn_genis_gecerli,
 )
 _ZORUNLU_TANIYICILAR: Final[tuple[Recognizer, ...]] = (_IBAN_GENIS, _TCKN_GENIS)
+
+# Bağlamlı TCKN (E2E 2026-12-26 D-04; AP `reporting.masking.tckn_spans` ile aynı kural): sağlaması
+# tutmayan 11 hane de, sayıdan önceki `TCKN_BAGLAM_ONCE` ya da sonraki `TCKN_BAGLAM_SONRA`
+# karakterde TC / T.C. / TCKN / kimlik / vatandaşlık geçiyorsa maskelenir (kullanıcı numarayı
+# yanlış yazsa da kimlik numarası niyetiyle yazdı). "TC"/"TCKN" ardından harf gelmemeli, rakam
+# gelebilir (`TC12345678901`, `TCKN12345678901` bağlamlıdır; QA-08). Bağlamsız 11 hane (sipariş
+# no vb.) yalnız sağlama tutarsa maskelenir; telefon `0` ile başladığından TCKN deseni zaten almaz.
+TCKN_BAGLAM_ONCE: Final = 40
+TCKN_BAGLAM_SONRA: Final = 25
+_TCKN_BAGLAM: Final = re.compile(
+    r"(?i:(?<![\w.])t\.?\s?c\.?(?![^\W\d_])|\btckn(?![^\W\d_])"
+    r"|k[iİıI]ml[iİıI]k|vatanda[sşŞ]l[ıiİI]k)"
+)
+
+
+def tckn_baglaminda(metin: str, bas: int, son: int) -> bool:
+    """`metin[bas:son]` aralığındaki sayının yakınında TC/kimlik bağlamı var mı."""
+    return bool(
+        _TCKN_BAGLAM.search(metin[max(0, bas - TCKN_BAGLAM_ONCE) : bas])
+        or _TCKN_BAGLAM.search(metin[son : son + TCKN_BAGLAM_SONRA])
+    )
+
+
+def eslesme_gecerli(rec: Recognizer, m: re.Match[str]) -> bool:
+    """Tanıyıcı eşleşmesi maskelenmeli mi: doğrulayıcı yoksa ya da tutuyorsa evet; geniş TCKN
+    tanıyıcısında sağlama tutmasa da TC/kimlik bağlamı varsa evet (`tckn_baglaminda`)."""
+    if rec.validate is None or rec.validate(m.group(0)):
+        return True
+    return rec is _TCKN_GENIS and tckn_baglaminda(m.string, m.start(), m.end())
+
+
 # Bayrak açıkken: genişletilmiş IBAN/TCKN + geçidin geri kalan tanıyıcıları (telefon, e-posta).
 _TUM_TANIYICILAR: Final[tuple[Recognizer, ...]] = _ZORUNLU_TANIYICILAR + tuple(
     r for r in RECOGNIZERS if r.kind not in ZORUNLU_TURLER
@@ -112,7 +145,7 @@ class AsistanMaskeOturumu(MaskingSession):
                 value = m.group(0)
                 if value in self.allowlist or value.lower() in self.allowlist:
                     return value
-                if rec.validate is not None and not rec.validate(value):
+                if not eslesme_gecerli(rec, m):
                     return value
                 placeholder = self._placeholder(rec.kind, value)
                 found.append({"type": rec.kind, "placeholder": placeholder})
@@ -147,7 +180,7 @@ def zorunlu_maskele(metin: str, masker: PiiMasker | None = None) -> tuple[str, l
             deger = m.group(0)
             if deger in izinli or deger.lower() in izinli:
                 return deger
-            if rec.validate is not None and not rec.validate(deger):
+            if not eslesme_gecerli(rec, m):
                 return deger
             turler.append(rec.kind)
             return ZORUNLU_ETIKET.format(tur=rec.kind)

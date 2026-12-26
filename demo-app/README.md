@@ -107,6 +107,14 @@ istek başına en çok 5 model turu ve 1024 çıktı token'ı.
 | `DEMOAPP_ASISTAN_SERVIS_TOKEN` | `/asistan/ap` servis token'ı (en az 24 karakter; yoksa yalnız oturumla) |
 | `DEMOAPP_ASISTAN_SERVIS_BAYI` | Servis token'ının bayisi (varsayılan `apbayi`, "AP Test Bayi": sabit sepet ve siparişli, e2e ve TP case üretimi kullanmaz) |
 
+**Agent Probe'a etkileşim kaydı (e2e D-16):** `DEMOAPP_AP_URL`, `DEMOAPP_AP_API_KEY` (`ap-…`,
+`interactions:ingest`), `DEMOAPP_AP_PROJECT` (12 hex) ve `DEMOAPP_AP_AI_SYSTEM_ID` (AI Probe'daki
+"Bayi Portalı Asistanı" kimliği) tanımlıysa her `/asistan/sohbet` turu maskelenmiş ve takma adlı
+olarak AP'ye (`POST /v1/interactions:ingest`) asenkron gönderilir; `/asistan/ap` (AP'nin kendi test
+çağrıları) gönderilmez. `DEMOAPP_AP_GUARD=on` ise soru önce AP `guard_check`'e sorulur ve yalnız
+Koruma modunda (`mode=enforce`) `block` gelirse reddedilir; Gözlem modunda engel yoktur. Ayrıntı
+`api/src/demoapp_api/ap_rapor.py`.
+
 Birim ve entegrasyon testleri `api/tests/test_asistan.py` (model sahte istemciyle; ağ yok).
 
 ## Page object kütüphanesi (`e2e/pages/`)

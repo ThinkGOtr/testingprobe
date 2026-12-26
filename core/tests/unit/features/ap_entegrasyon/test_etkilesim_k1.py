@@ -77,10 +77,10 @@ def test_gonderilmedi_404_kisa_ttl(hex_proje, temiz) -> None:
     zaman = {"t": 1000.0}
     mid = uuid.uuid4()
     assert etkilesim.etkilesim_skoru(mid, saat=lambda: zaman["t"]) is None
-    zaman["t"] += 5
+    zaman["t"] += etkilesim.SKOR_BOS_TTL_S / 2
     assert etkilesim.etkilesim_skoru(mid, saat=lambda: zaman["t"]) is None  # önbellekten
     assert cagri["n"] == 1
-    zaman["t"] += etkilesim.SKOR_BOS_TTL_S
+    zaman["t"] += etkilesim.SKOR_BOS_TTL_S / 2 + 0.01
     assert etkilesim.etkilesim_skoru(mid, saat=lambda: zaman["t"])["overall"] == 81
 
 

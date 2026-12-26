@@ -33,7 +33,8 @@ Tur (proje başına, bağlamdaki projede):
    sayfa). `finding.created` → `guard_bulgu`; `exception.granted|revoked` → `guard_istisna`;
    `exception.granted` ayrıca `guard.istisna_inceleme` işini `(project_id, kaynak_hash, check_id)`
    idempotency anahtarıyla kuyruğa koyar (yalnız `guard_karar.check_id` bu projede doğrulanırsa);
-   `review.resolved` → denetim zinciri; `policy.published` (vendored sözleşmede yok; yerel model
+   `review.resolved` → denetim zinciri (yalnız TP'nin açtığı istek; bilinmeyen `feedback_id` yok
+   sayılır); `policy.published` (vendored sözleşmede yok; yerel model
    `pii_desen.PiiDesenYayini`) → doğrulanan ek PII desenleri `guard_pii_desen`'e (§5.4-2; pid ya da
    özet uyuşmazlığında, şemaya uymayan veride yazılmaz, denetim olayı yazılır, imleç ilerler);
    `interaction.scored` yok sayılır (skor `GET /v1/interactions/{id}/score` ile okunur);
@@ -125,6 +126,7 @@ class TurSonucu:
     silme_bekleyen: int = 0
     silme_legacy: int = 0
     silme_reddedilen: int = 0
+    silme_bulunamadi: int = 0
     silme_red_kodlari: list[str] = field(default_factory=list)
     feed_olay: int = 0
     hata: str | None = None
@@ -358,6 +360,7 @@ def _ack_isle(
     """Ack'i satır sonuçlarına çevirir; bekleyecek (yazılmayan) outbox kimliklerini döndürür."""
     reddedilen = {r.id for r in (ack.rejected or [])}
     bekleyen_kimlik = {str(x) for x in (getattr(ack, "bekleyen", None) or [])}
+    bulunamadi = {str(x) for x in (getattr(ack, "bulunamadi", None) or [])} if silme else set()
     bekleyen: list[uuid.UUID] = []
     for g in grup:
         kimlik = getattr(g.kayit, "event_id", None) or getattr(g.kayit, "interaction_id", None)
@@ -369,6 +372,12 @@ def _ack_isle(
             sonuc.reddedilen += 1
             if silme:
                 _silme_reddi(sonuc, "ap_reddi")
+        elif k is not None and k in bulunamadi:
+            # MT-02: AP bu etkileşimi tanımıyor — tamamlanmış (yeniden denenmez) ama "silindi"
+            # kanıtı değil; ayrı neden ve tur sonunda denetim olayı.
+            yazim.satirlar.append((g.o.id, "accepted", "ap_bulunamadi"))
+            sonuc.gonderilen += 1
+            sonuc.silme_bulunamadi += 1
         else:
             yazim.satirlar.append((g.o.id, "accepted", None))
             sonuc.gonderilen += 1
@@ -587,6 +596,20 @@ def _karar_gereksinimi(
     ).scalar()
 
 
+def _tp_inceleme_istegi_mi(conn: Connection, pid: str, feedback_id: str) -> bool:
+    """`feedback_id` TP'den gönderilmiş bir inceleme isteği mi (`api.inceleme_iste` denetimi)."""
+    return (
+        conn.execute(
+            text(
+                "SELECT 1 FROM audit_event WHERE project_id = :pid "
+                "AND eylem = 'guard.inceleme_istegi' AND ozet->>'feedback_id' = :f LIMIT 1"
+            ),
+            {"pid": pid, "f": feedback_id},
+        ).first()
+        is not None
+    )
+
+
 def _feed_olayi(conn: Connection, pid: str, olay: wire.FeedEvent) -> None:
     if olay.project_id != pid:
         append_audit(
@@ -649,6 +672,15 @@ def _feed_olayi(conn: Connection, pid: str, olay: wire.FeedEvent) -> None:
             feed_seq=olay.seq,
         )
     elif isinstance(veri, wire.ReviewResolvedData):
+        if not _tp_inceleme_istegi_mi(conn, pid, veri.feedback_id):
+            # E2E 2026-12-26 B-03: AP arayüzünden açılan inceleme (`caller=ap_ui`) de sonuçlanınca
+            # feed'e düşer; TP'nin bilmediği `feedback_id` hatasız yok sayılır (imleç ilerler).
+            log.info(
+                "review.resolved: TP'nin bilmediği feedback_id yok sayıldı (proje %s, seq %s)",
+                pid,
+                olay.seq,
+            )
+            return
         append_audit(
             conn,
             AKTOR,
@@ -871,6 +903,14 @@ def silme_uyarilari(engine: Engine, pid: str, sonuc: TurSonucu) -> None:
                 "toplam_reddedilen": reddedilen,
             },
         )
+    if sonuc.silme_bulunamadi:
+        log.warning(
+            "AP %d silme olayında etkileşimi bulamadı (proje %s); içerik AP'de yoktu ya da "
+            "etkileşim kimliği eşleşmedi",
+            sonuc.silme_bulunamadi,
+            pid,
+        )
+        _denetim(engine, pid, "agent_probe.silme_bulunamadi", {"sayi": sonuc.silme_bulunamadi})
     if sonuc.silme_legacy:
         log.warning(
             "AP %d silme olayını legacy diye atladı (proje %s); satırlar bekliyor",

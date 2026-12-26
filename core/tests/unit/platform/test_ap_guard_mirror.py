@@ -12,7 +12,7 @@ import httpx
 import pytest
 from sqlalchemy import Engine, text
 
-from tp_core.audit import PgCallRecorder
+from tp_core.audit import PgCallRecorder, append_audit
 from tp_core.features.ap_guard import isler, jira_etiketi, mirror
 from tp_core.features.ap_guard import jobs as ap_jobs
 from tp_core.integrations.agent_probe import ap_kurulum as k
@@ -759,3 +759,40 @@ def test_feed_politika_yazim_hatasi_feedi_kilitlemez(
     assert _denetimler(engine, "agent_probe.pii_desen_reddi") == [
         {"seq": "s1", "policy_version": "p-3", "neden": "yazim"}
     ]
+
+
+def _inceleme_sonucu(seq: str, feedback_id: str) -> dict[str, Any]:
+    return {
+        "seq": seq,
+        "type": "review.resolved",
+        "ts": datetime.now(UTC).isoformat(),
+        "project_id": P1,
+        "data": {"feedback_id": feedback_id, "check_id": CHECK, "outcome": "rejected"},
+    }
+
+
+def test_feed_bilinmeyen_feedback_id_hatasiz_yok_sayilir(engine: Engine, ap: SahteAp) -> None:
+    """E2E 2026-12-26 B-03: AP arayüzünden açılan incelemenin `review.resolved` olayı TP'nin
+    bilmediği `feedback_id` taşır: tur hata vermez, denetime yazılmaz, imleç ilerler. TP'nin
+    kendi isteğinin sonucu denetime yazılmaya devam eder."""
+    bilinen = "APF-01JF8Q0000000000000000TPF1"
+    with engine.begin() as c:
+        append_audit(
+            c,
+            "kullanici",
+            "guard.inceleme_istegi",
+            "requirement:x",
+            {"check_id": CHECK, "feedback_id": bilinen},
+            project_id=P1,
+        )
+    ap.feed = [
+        _inceleme_sonucu("s1", "APF-01JF8Q0000000000000000AP01"),
+        _inceleme_sonucu("s2", bilinen),
+    ]
+    with proje_icinde(P1):
+        sonuc = mirror.tur(engine, P1, gateway_mode="live")
+    assert sonuc.hata is None and sonuc.feed_olay == 2
+    sonuclar = _denetimler(engine, "guard.inceleme_sonucu")
+    assert [d["feedback_id"] for d in sonuclar] == [bilinen]
+    with engine.connect() as c:
+        assert depo.imlec_oku(c, P1) == "c1"
