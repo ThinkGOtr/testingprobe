@@ -44,19 +44,22 @@ bundles:
   consistency-check:
     version: 6
     status: pending
-    note: 'v6 (B10, TPD-134): kullanıcının gördüğü davranışı anlatan düzeltme önerisi, aramada çıkan
-      tüm istemcilerin (web/desktop/mobile/API) kodu okunduktan sonra yazılır; okunmayan istemci varsa
-      öneri null (deterministik kural da geri tutar: flow.withhold_unchecked_suggestion). v5 son canlı
-      koşu 2026-11-18: 6/6 (evaluation/results/consistency-check-v5-2026-11-18.json). Canlı değerlendirme
-      bekliyor.'
+    note: 'v6 (B10, TPD-134): kullanıcının gördüğü davranışı anlatan düzeltme önerisi, aramada çıkan tüm
+      istemcilerin (web/desktop/mobile/API) kodu okunduktan sonra yazılır; okunmayan istemci varsa öneri
+      null (deterministik kural da geri tutar: flow.withhold_unchecked_suggestion). v5 son canlı koşu
+      2026-11-18: 6/6 (evaluation/results/consistency-check-v5-2026-11-18.json). Canlı değerlendirme bekliyor.'
   case-generation:
     version: 5
     status: pending
     note: 'v5 (B6): ready / assumption_dependent case''te her adımın beklenen sonucu (expected) zorunlu,
-      hazırlık adımı dahil; çıktı öncesi öz denetim (ilk denemede C3 kural ihlali). v4: P1 seçiciliği, kurulum/tetik eksikliği hazır olmayı bozmaz, kendi girdisi
-      tırnaklanmaz, çift okumalı sınırda iki okumanın BV öğeleri. v3 son canlı koşu 2026-11-14: 21/30
-      (evaluation/results/case-generation-v3-2026-11-14.json). Canlı değerlendirme bekliyor; platform
-      ekleri (platform-*) ev sahibi prompt değiştiği için yeniden değerlendirilecek.'
+      hazırlık adımı dahil; çıktı öncesi öz denetim (ilk denemede C3 kural ihlali). v4: P1 seçiciliği,
+      kurulum/tetik eksikliği hazır olmayı bozmaz, kendi girdisi tırnaklanmaz, çift okumalı sınırda iki
+      okumanın BV öğeleri. v3 son canlı koşu 2026-11-14: 21/30 (evaluation/results/case-generation-v3-2026-11-14.json).
+      v5 canlı koşu 2026-12-27 (claude-sonnet-5-5): 29/30, ham geçiş 0,77 (evaluation/results/case-generation-v5-2026-12-27.json;
+      kalan tpd-1-f2-kod-hatasi#k3 C12 — kredi limiti sınır case''i tutarı "kredi limitini aşar (2.000,01
+      TL)" biçiminde yazdı). Aynı gün iki prompt düzeltme turu denendi (27-28/30, farklı rastgele
+      vakalar), kalıcı iyileşme görülmediği için geri alındı. Set tamamen geçmediği için canlı değerlendirme
+      bekliyor. Platform ekleri (platform-*) 2026-12-27 bu v5 içeriğiyle canlı değerlendirildi.'
   design-model:
     version: 1
     status: evaluated
@@ -97,8 +100,8 @@ bundles:
     status: pending
     note: 'v5 (E2E 2026-12-24 B13/B14/B24): bileşik metot kuralı (ardışık ince adımlar aynı çağrıya, tek
       çağrı basılır), değersiz beklenen sonuç için parametresiz expect, expects boşsa missing_methods,
-      missing_methods[].suggested_signature (şema v2). v4 son canlı koşu 2026-11-18: 9/9
-      (evaluation/results/verify-and-map-v4-2026-11-18.json). Canlı değerlendirme yapılmadı.'
+      missing_methods[].suggested_signature (şema v2). v4 son canlı koşu 2026-11-18: 9/9 (evaluation/results/verify-and-map-v4-2026-11-18.json).
+      Canlı değerlendirme yapılmadı.'
   verify-and-map-app:
     version: 3
     status: pending
@@ -191,75 +194,75 @@ bundles:
   platform-common:
     version: 1
     status: evaluated
-    note: 'Canlı değerlendirme 2026-11-14, claude-sonnet-5-5 (anthropic), 2/2 vaka geçti: evaluation/results/platform-common-v1-2026-11-14.json'
+    note: 'Canlı değerlendirme 2026-12-27, claude-sonnet-5-5 (anthropic), 2/2 vaka geçti: evaluation/results/platform-common-v1-2026-12-27.json'
     evaluation:
-      date: '2026-11-14'
+      date: '2026-12-27'
       model: claude-sonnet-5-5
       provider: anthropic
-      results: evaluation/results/platform-common-v1-2026-11-14.json
+      results: evaluation/results/platform-common-v1-2026-12-27.json
       guardrails_version: 1
-      calls: evaluation/results/platform-common-v1-2026-11-14.calls.jsonl
-      icerik_hash: sha256:8c269d07f6f83633febbfa8b71196eb26ee8bc21d1781e312b0222184d3e9b18
+      calls: evaluation/results/platform-common-v1-2026-12-27.calls.jsonl
+      icerik_hash: sha256:6bedc1aa3e2d6ca497feca190335678c341753b217b1a99106e7d5b5f1590100
   platform-web:
     version: 1
     status: evaluated
-    note: 'Canlı değerlendirme 2026-11-14, claude-sonnet-5-5 (anthropic), 1/1 vaka geçti: evaluation/results/platform-web-v1-2026-11-14.json'
+    note: 'Canlı değerlendirme 2026-12-27, claude-sonnet-5-5 (anthropic), 1/1 vaka geçti: evaluation/results/platform-web-v1-2026-12-27.json'
     evaluation:
-      date: '2026-11-14'
+      date: '2026-12-27'
       model: claude-sonnet-5-5
       provider: anthropic
-      results: evaluation/results/platform-web-v1-2026-11-14.json
+      results: evaluation/results/platform-web-v1-2026-12-27.json
       guardrails_version: 1
-      calls: evaluation/results/platform-web-v1-2026-11-14.calls.jsonl
-      icerik_hash: sha256:4cf8402e9dc0e6b308ec8f9eccb3d14fea7a13e1e63c3e62ccaa3658d5156d37
+      calls: evaluation/results/platform-web-v1-2026-12-27.calls.jsonl
+      icerik_hash: sha256:438654040a9aeb74ff2d1570baca56cd798b52a7989c0706df5e973f63a8883c
   platform-mobile:
     version: 1
     status: evaluated
-    note: 'Canlı değerlendirme 2026-11-14, claude-sonnet-5-5 (anthropic), 1/1 vaka geçti: evaluation/results/platform-mobile-v1-2026-11-14.json'
+    note: 'Canlı değerlendirme 2026-12-27, claude-sonnet-5-5 (anthropic), 1/1 vaka geçti: evaluation/results/platform-mobile-v1-2026-12-27.json'
     evaluation:
-      date: '2026-11-14'
+      date: '2026-12-27'
       model: claude-sonnet-5-5
       provider: anthropic
-      results: evaluation/results/platform-mobile-v1-2026-11-14.json
+      results: evaluation/results/platform-mobile-v1-2026-12-27.json
       guardrails_version: 1
-      calls: evaluation/results/platform-mobile-v1-2026-11-14.calls.jsonl
-      icerik_hash: sha256:1411437204197540d81af431c4b6e50181fbfe94e9257a6c19c0a94d47c29f9a
+      calls: evaluation/results/platform-mobile-v1-2026-12-27.calls.jsonl
+      icerik_hash: sha256:4a7f4482245520026008d7f96b841bb0fac9518b0eceee78b34c57cfb949832f
   platform-desktop:
     version: 1
     status: evaluated
-    note: 'Canlı değerlendirme 2026-11-14, claude-sonnet-5-5 (anthropic), 1/1 vaka geçti: evaluation/results/platform-desktop-v1-2026-11-14.json'
+    note: 'Canlı değerlendirme 2026-12-27, claude-sonnet-5-5 (anthropic), 1/1 vaka geçti: evaluation/results/platform-desktop-v1-2026-12-27.json'
     evaluation:
-      date: '2026-11-14'
+      date: '2026-12-27'
       model: claude-sonnet-5-5
       provider: anthropic
-      results: evaluation/results/platform-desktop-v1-2026-11-14.json
+      results: evaluation/results/platform-desktop-v1-2026-12-27.json
       guardrails_version: 1
-      calls: evaluation/results/platform-desktop-v1-2026-11-14.calls.jsonl
-      icerik_hash: sha256:cedcd1fb16bc122ca2f6c1aac5e4c2ef2854c969041d9748b9dd123be7718420
+      calls: evaluation/results/platform-desktop-v1-2026-12-27.calls.jsonl
+      icerik_hash: sha256:22476d4b47e9c8903cd00895a4202afecd4241ca8ed744625e40b23ac75100b4
   platform-api:
     version: 1
     status: evaluated
-    note: 'Canlı değerlendirme 2026-11-14, claude-sonnet-5-5 (anthropic), 1/1 vaka geçti: evaluation/results/platform-api-v1-2026-11-14.json'
+    note: 'Canlı değerlendirme 2026-12-27, claude-sonnet-5-5 (anthropic), 1/1 vaka geçti: evaluation/results/platform-api-v1-2026-12-27.json'
     evaluation:
-      date: '2026-11-14'
+      date: '2026-12-27'
       model: claude-sonnet-5-5
       provider: anthropic
-      results: evaluation/results/platform-api-v1-2026-11-14.json
+      results: evaluation/results/platform-api-v1-2026-12-27.json
       guardrails_version: 1
-      calls: evaluation/results/platform-api-v1-2026-11-14.calls.jsonl
-      icerik_hash: sha256:02e93edb9e659e24e98cc93f571e8d7dddbd04ffafd6b5a2dcd93dd633b47afc
+      calls: evaluation/results/platform-api-v1-2026-12-27.calls.jsonl
+      icerik_hash: sha256:f481698402d5ac638fac9f98f3d95053ceb3663aca0bce7cdcf2b4826c29d68c
   platform-data:
     version: 1
     status: evaluated
-    note: 'Canlı değerlendirme 2026-11-14, claude-sonnet-5-5 (anthropic), 1/1 vaka geçti: evaluation/results/platform-data-v1-2026-11-14.json'
+    note: 'Canlı değerlendirme 2026-12-27, claude-sonnet-5-5 (anthropic), 1/1 vaka geçti: evaluation/results/platform-data-v1-2026-12-27.json'
     evaluation:
-      date: '2026-11-14'
+      date: '2026-12-27'
       model: claude-sonnet-5-5
       provider: anthropic
-      results: evaluation/results/platform-data-v1-2026-11-14.json
+      results: evaluation/results/platform-data-v1-2026-12-27.json
       guardrails_version: 1
-      calls: evaluation/results/platform-data-v1-2026-11-14.calls.jsonl
-      icerik_hash: sha256:e590023797e34bb4424bea375035e1a998da650585ce18aabac751907e490676
+      calls: evaluation/results/platform-data-v1-2026-12-27.calls.jsonl
+      icerik_hash: sha256:c6b173534e1c844f9c39d3f5a91626171178b0efab42f0411edc53ff8d7dabeb
   case-negative:
     version: 1
     status: evaluated
