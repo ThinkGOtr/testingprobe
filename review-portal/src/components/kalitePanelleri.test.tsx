@@ -166,6 +166,30 @@ describe("mock: review (P8) ve denetim (P9) akışı", () => {
     expect(screen.getByTestId("serit-denetim")).toHaveTextContent("Agent Probe denetimi: KABUL");
   });
 
+  it("B3: denetim KABUL sonrası sıradaki adım Jira'lıda yayın, serbest metinde kod üretimi", async () => {
+    await uret();
+    await ikiAdimOnay(mockVerisi().caseler.filter((c) => c.requirement_id === RID).map((c) => c.id));
+    await api.caseDenetimGonder(RID);
+    await bekleIsler();
+    expect((await api.caseDenetim(RID)).yayin_engeli).toBeNull();
+    const ilk = uygulama(`/gereksinimler/${RID}/caseler`);
+    const yayinBagi = await screen.findByRole("link", { name: "Yayın önizleme →" }, { timeout: 3000 });
+    expect(yayinBagi.closest("p, div")).toHaveTextContent("onaylı case'leri yayına hazırlayın");
+    expect(screen.getByRole("link", { name: "Yayın önizleme" })).toHaveClass("dugme-birincil");
+    ilk.unmount();
+
+    // Serbest metin: Jira story'si yok → yayın imkânsız; çıkmaz sokak yerine kod üretimine yönlendirir.
+    const g = mockVerisi().gereksinimler.find((x) => x.id === RID)!;
+    g.kaynak = "free_text";
+    uygulama(`/gereksinimler/${RID}/caseler`);
+    const kodBagi = await screen.findByRole("link", { name: "Kod üretimi →" }, { timeout: 3000 });
+    expect(kodBagi).toHaveAttribute("href", "/kod");
+    expect(kodBagi.closest("p, div")).toHaveTextContent("onaylı case'lerden kod üretin");
+    expect(screen.queryByRole("link", { name: "Yayın önizleme →" })).toBeNull();
+    // Yayın düğmesi de gizli (çıkmaz sokak).
+    expect(screen.queryByRole("link", { name: "Yayın önizleme" })).toBeNull();
+  });
+
   it("durum şeridi: sayılar ve bölüm bağlantıları; tek birincil eylem", async () => {
     await uret();
     // Denetime gönderen Analist (IA-10: Test Uzmanında düğme çizilmez, kimi beklediğimiz yazılır).

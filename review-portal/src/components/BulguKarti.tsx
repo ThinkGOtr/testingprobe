@@ -232,6 +232,11 @@ export function BulguKarti({
 
           {karar === "fix_doc" && (
             <div className="alan">
+              {bulgu.oneri_geri_tutuldu && (
+                <p className="soluk kucuk" data-testid="oneri-geri-tutuldu">
+                  {bulgu.oneri_geri_tutuldu}
+                </p>
+              )}
               <label htmlFor={`${id}-metin`}>Önerilen doküman metni (düzenlenebilir)</label>
               <textarea id={`${id}-metin`} rows={3} value={metin} onChange={(e) => setMetin(e.target.value)} />
               {bulgu.mevcut_doc_text && (

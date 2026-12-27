@@ -259,6 +259,8 @@ export interface OnInceleme {
   zaman: string;
   /** Modelin inceleme özeti (enjeksiyon notları dahil); karar dayanağı değildir. */
   ozet?: string | null;
+  /** B11: özet özgün metne göredir; sonradan doküman düzeltmesiyle değişen maddeler ("AC3", "Açıklama"). */
+  ozet_sonra_degisen?: string[];
 }
 
 export interface GereksinimDetay extends Gereksinim {
@@ -407,6 +409,8 @@ export interface Bulgu {
   severity: "blocking" | "warning";
   mevcut_doc_text: string | null;
   suggested_doc_text: string | null;
+  /** B10: öneri istemci kapsamı eksik olduğu için geri tutulduysa nedeni (yoksa null/undefined). */
+  oneri_geri_tutuldu?: string | null;
   karar: BulguKarari | null;
   karar_metni: string | null;
   gerekce: string | null;

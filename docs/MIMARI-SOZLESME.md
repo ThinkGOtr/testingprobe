@@ -386,7 +386,7 @@ gönderilir ve akış kapanır. Portal bunu alınca yeniden bağlanmaz, giriş e
 | GET | `/requirements/{id}/findings` | `requirement.read` | Tutarlılık bulguları (kanıtlı) |
 | POST | `/findings/{id}/decision` `{karar, metin?, gerekce?}` | `requirement.review` | fix_doc / code_defect / accept_difference |
 | POST | `/requirements/{id}/apply-doc-fixes` `{cakismayi_onayla?}` | `requirement.review` | Onaylı düzeltmeleri Jira'ya yaz + yeniden kontrol; yazılacak düzeltme ve açık engelleyici yoksa belgeyi açıkça son hal yapar (portal: "Son hal olarak onayla"). Düzeltme güncel döngüdeki bir `accept_difference` kararının maddesini yeniden yazıyorsa 409 (Türkçe, `F1 (tur 1)` etiketli); `cakismayi_onayla:true` ile uygulanır (`requirement.decision_conflict_confirmed`) |
-| POST | `/requirements/{id}/po-approve` `{icerik_hash}` | `requirement.po_approve_free_text` | Yalnız serbest metin gereksinimde (`kaynak == free_text`) PO teyidi; içerik hash'i kontrolü. Jira kaynaklı gereksinimde **410 `po_onayi_jira`** (012 K6): PO teyidi Jira etiketiyle (etiketi koyan aktör PO listesinde, içerik hash'i eşleşir; simülatör kipinde simüle Jira'ya etiket) |
+| POST | `/requirements/{id}/po-approve` `{icerik_hash, cevaplar?}` | `requirement.po_approve_free_text` | Yalnız serbest metin gereksinimde (`kaynak == free_text`) PO teyidi; içerik hash'i kontrolü. `cevaplar` (B2, isteğe bağlı): ön inceleme soru kimliği → PO cevabı; Jira yorum cevabıyla aynı modelde `po_cevaplari`'na (`{id, yazar, metin: "Qn: …", zaman, kanal: portal}`) yazılır, soruya eşlenir ve case üretim girdisine akar; bilinmeyen soru kimliği 422. Jira kaynaklı gereksinimde **410 `po_onayi_jira`** (012 K6): PO teyidi Jira etiketiyle (etiketi koyan aktör PO listesinde, içerik hash'i eşleşir; simülatör kipinde simüle Jira'ya etiket) |
 | POST | `/requirements/{id}/generate-cases` | `case.generate` | Case üretimi (gereksinim PO onaylı) |
 | POST | `/requirements/{id}/cases` `{icerik, yardim_call_id?, yeni_kapsam_ogeleri?}` | `case.create` | 015 elle case (yalnız Test Uzmanı): gereksinim `cases_ready\|done`, PO onayı güncel. 409 `kod`: durum/PO `cakisma`, süren üretim ya da derinleştirme `uretim_suruyor`, Jira PO etiketi `kapi_kapali`, ajan ürünü `ajan_urunu`, aynı içerik `ayni_icerik`. `content_errors` (en az bir AC atfı; tutarlılık özeti `case-summary` `kayit_ozeti` ile aynı) ve test verisi kuralları → 422 `{detail, kod: case_gecersiz, hatalar[]}`. `yeni_kapsam_ogeleri` (K8): `coverage_items` öğesi biçimi, en çok 5; kimlik deseni/teknik ailesi, AC ve mevcut özetle çakışma denetlenir (422 `yeni_kapsam_ogeleri[i].alan: mesaj`); kayıtla aynı işlemde güncel üretimin özetine `kaynak: "manuel"` ile eklenir (özeti olmayan üretimde 422); case `covers` ile anabilir. 201: case nesnesi (`kanal: "manuel"`, `ai_generated: false`, `yardim_ile`, `draft`); güncel üretimin sıradaki numarası. `yardim_call_id` yalnız bu kullanıcının bu gereksinimdeki `case_manual_assist` çağrısıysa `ai_call_id` olur (`yardim_ile: true`), değilse yok sayılır (denetimde `yardim_reddi`). Düz gizli değerin atfa çevrilmesi kayıtla aynı işlemde denetlenir. Yayında `tp-mod-manuel` |
 | GET | `/requirements/{id}/case-metrics` | `case.read` | Kabul oranı (ilk karara göre, hedef 0.70), ret nedenleri, AI/review süresi, maliyet, `ai_cagri_modlari`, `kapsanmayan_ac` (hiçbir güncel case'in atıf yapmadığı AC'ler), `manuel_baz_ms` (**yalnızca** story'nin kendi ölçümü; varsayılanda ve ölçülmediğinde null — env değeri yalnız `manuel_baz.varsayilan_s/varsayilan_ms` + `aciklama`'da), `manuel_baz_kaynagi` (`olcum\|varsayilan\|null`), `manuel_baz` (baseline nesnesi), `review_tabani_ms` |
@@ -542,7 +542,17 @@ yeni turda aynı fark tekrar raporlanırsa yeni kopya `stale` ("aynı bulgu önc
 Tam inceleme ve gerçek içerik değişikliği bulguları yine `stale` yapar. Detayda
 `on_inceleme.questions[].kararla_cozuldu: string|null`: soru güncel döngüde `fix_doc` /
 `accept_difference` kararıyla kapandıysa açıklama (ör. "doküman düzeltmesiyle cevaplandı: F1 (tur
-1)"); bu sorular PO yorumunda sorulmaz, "Çözüldü" başlığında bilgi için listelenir. `failed`
+1)"); bu sorular PO yorumunda sorulmaz, "Çözüldü" başlığında bilgi için listelenir.
+`on_inceleme.ozet_sonra_degisen: string[]` (B11): ön inceleme özeti özgün metne göredir; sonradan
+doküman düzeltmesiyle değişen maddeler (`"AC3"`, `"Açıklama"`). PO yorumu bu maddelerin son hal
+metnini özetten önce deterministik olarak yazar (yeniden model çağrısı yok). Portal PO cevabı
+kaydı (B2) `soru` ve `inceleme` (etkin ön inceleme kimliği) taşır; yalnız o incelemenin sorusuna
+eşlenir, inceleme geçersizlenince (`supersede`) portal kanallı cevaplar silinir. Bulgu
+`oneri_geri_tutuldu: string|null` (B10): kullanıcının gördüğü davranışı anlatan
+(`missing_in_doc` / `doc_vs_code` / `missing_in_code`) öneri, denetimde aramada çıkan bir arayüz
+istemcisinin (ilk iki yol bölümü web/desktop/mobile) hiçbir dosyası okunmadıysa geri tutulur:
+`suggested_doc_text` null, neden `observed`'a ve `dogrulama` izine (`kind: istemci_kapsami`) yazılır;
+analist düzeltme metnini kendisi yazar (replay'de araç izi olmadığından etkisiz). `failed`
 gereksinimde (case üretimi hatası) PO onayı `onaylanan_hash` güncel içerikle eşleşiyorsa `po.durum`
 `approved` döner; eşleşmiyorsa `not_requested`. `case-metrics` yanıtında `uyarilar: string[]`
 (Faz 5: ölçüm de varsayılan da yoksa "Manuel baz değer girilmedi (bu story için ölçüm yok,

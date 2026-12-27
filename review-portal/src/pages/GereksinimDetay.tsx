@@ -7,7 +7,7 @@ import { Link, useParams } from "react-router-dom";
 import { api } from "../api/client";
 import { ApiError } from "../api/http";
 import { useOlay } from "../api/events";
-import type { Bulgu, GereksinimDetay as Detay } from "../api/types";
+import type { Bulgu, GereksinimDetay as Detay, OnIncelemeSorusu } from "../api/types";
 import { useIzin, useIzinler, useKisiAdi, useKisiler, useOturum, useOzellik } from "../auth";
 import { ROL_ETIKETLERI, rolKisileri } from "../lib/yetki";
 import { AjanUrunuPaneli, useAjanTesti } from "../components/AjanUrunuPaneli";
@@ -361,6 +361,12 @@ function GereksinimDetayTam() {
                         <p className="kucuk" data-testid="on-inceleme-ozet">
                           {/* Model çıktısı (güvenilmeyen içerikten türedi): düz metin, karar dayanağı değil. */}
                           <strong>AI özeti</strong> <span className="soluk">(model çıktısı, karar dayanağı değildir)</span>: {g.on_inceleme.ozet}
+                          {(g.on_inceleme.ozet_sonra_degisen?.length ?? 0) > 0 && (
+                            <span className="soluk" data-testid="on-inceleme-ozet-bayat">
+                              {" "}
+                              (özgün metne göre yazıldı; {g.on_inceleme.ozet_sonra_degisen?.join(", ")} sonradan doküman düzeltmesiyle değişti, güncel metin dokümandadır)
+                            </span>
+                          )}
                         </p>
                       )}
                       <ol className="soru-liste">
@@ -385,12 +391,14 @@ function GereksinimDetayTam() {
                                 {s.kararla_cozuldu}
                               </p>
                             ) : s.cevap ? (
-                              <p className="cevap">↳ {s.cevap}</p>
+                              <p className="cevap" style={{ whiteSpace: "pre-line" }}>
+                                ↳ {s.cevap}
+                              </p>
                             ) : (
                               <p className="soluk kucuk">
                                 {g.po.durum !== "approved"
                                   ? "Cevap bekleniyor"
-                                  : poCevaplari.length > 0
+                                  : poCevaplari.length > 0 && g.kaynak === "jira"
                                     ? "PO Jira'da yanıtladı (aşağıda)"
                                     : "Ayrı cevap yazılmadı; PO içeriği onayladı."}
                               </p>
@@ -400,7 +408,8 @@ function GereksinimDetayTam() {
                       </ol>
                     </>
                   )}
-                  {poCevaplari.length > 0 && (
+                  {/* Serbest metinde cevaplar portalda soru başına yazılır ve yukarıda soruyla gösterilir. */}
+                  {poCevaplari.length > 0 && g.kaynak === "jira" && (
                     <section className="po-cevaplari" aria-labelledby="po-cevaplari-baslik" data-testid="po-cevaplari">
                       <h3 id="po-cevaplari-baslik" className="alt-baslik">
                         PO cevapları {g.kaynak === "jira" && "(Jira yorumu)"}
@@ -945,9 +954,49 @@ function PoRetFormu({ gonder, vazgec, calisiyor }: { gonder: (gerekce: string) =
   );
 }
 
+/**
+ * B2: Jira'sız (serbest metin) gereksinimde PO ön inceleme sorularını teyitle birlikte portalda
+ * cevaplar. Cevap Jira yorum cevabının karşılığıdır (core `po_cevaplari`, "Qn: …") ve tasarım
+ * modeli / case üretimi girdisine akar. Boş bırakılan soru "ayrı cevap yazılmadı" sayılır.
+ */
+function PoCevapAlanlari({
+  sorular,
+  cevaplar,
+  degisti,
+}: {
+  sorular: OnIncelemeSorusu[];
+  cevaplar: Record<string, string>;
+  degisti: (id: string, metin: string) => void;
+}) {
+  const id = useId();
+  return (
+    <fieldset className="po-cevap-alanlari" data-testid="po-cevap-alanlari">
+      <legend>Ön inceleme sorularına cevap (isteğe bağlı)</legend>
+      <p className="soluk kucuk">Cevaplar onayla birlikte kaydedilir ve case üretimine PO cevabı olarak girer.</p>
+      {sorular.map((q) => (
+        <div className="alan" key={q.id}>
+          <label htmlFor={`${id}-${q.id}`}>
+            <strong className="mono">{q.id}</strong> {q.text}
+          </label>
+          <textarea
+            id={`${id}-${q.id}`}
+            rows={2}
+            maxLength={4000}
+            value={cevaplar[q.id] ?? ""}
+            onChange={(e) => degisti(q.id, e.target.value)}
+            data-testid={`po-cevap-${q.id}`}
+          />
+        </div>
+      ))}
+    </fieldset>
+  );
+}
+
 function PoKarti({ g, yenile }: { g: Detay; yenile: () => void }) {
   const islem = useIslem();
   const [retAcik, setRetAcik] = useState(false);
+  // B2: serbest metinde PO soru cevapları (soru kimliği → cevap); onayla birlikte gönderilir.
+  const [cevaplar, setCevaplar] = useState<Record<string, string>>({});
   const bildir = useBildirim();
   const kisiAdi = useKisiAdi();
   const po = g.po;
@@ -958,6 +1007,9 @@ function PoKarti({ g, yenile }: { g: Detay; yenile: () => void }) {
   // geçilmedi" gibi okunmasın.
   const kapiGecildi =
     po.durum === "approved" && !(po.onaylanan_hash && g.icerik_hash && po.onaylanan_hash !== g.icerik_hash);
+  // Analist kararıyla kapanmış (PO'ya sorulmayan) sorular cevap alanı almaz.
+  const poYetkili = useIzin("requirement.po_approve_free_text");
+  const cevaplanacak = poYetkili ? (g.on_inceleme?.questions ?? []).filter((q) => !q.kararla_cozuldu && !q.cevap) : [];
   return (
     <Kart baslik="PO teyidi" id={BOLUM_ID.po} className={`insan-kapisi ${kapiGecildi ? "kapi-gecti" : "kapi-bekliyor"}`}>
       {po.durum === "approved" ? (
@@ -1000,6 +1052,9 @@ function PoKarti({ g, yenile }: { g: Detay; yenile: () => void }) {
               Onay, ekranda gördüğünüz içeriğe bağlanır (<span className="mono">{kisaHash(g.icerik_hash)}</span>); arada değişirse reddedilir.
             </p>
           )}
+          {serbest && cevaplanacak.length > 0 && (
+            <PoCevapAlanlari sorular={cevaplanacak} cevaplar={cevaplar} degisti={(id, m) => setCevaplar((c) => ({ ...c, [id]: m }))} />
+          )}
           {serbest && (
             <div className="eylemler">
             <IslemDugmesi
@@ -1007,7 +1062,7 @@ function PoKarti({ g, yenile }: { g: Detay; yenile: () => void }) {
               calisiyor={islem.calisiyor}
               onClick={async () => {
                 // Gösterilen içeriğin hash'i gönderilir; arada değiştiyse 409 → ekran yenilenir.
-                const s = await islem.calistir(() => api.poOnayla(g), { cakismada: yenile });
+                const s = await islem.calistir(() => api.poOnayla(g, cevaplar), { cakismada: yenile });
                 if (s) {
                   bildir("PO teyidi verildi.");
                   yenile();
