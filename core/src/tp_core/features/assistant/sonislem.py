@@ -26,7 +26,9 @@ adım modele sorulmaz:
   en çok 3; kural önerisiyle aynı başlık (normalize) atılır. Sistem hattı ekranında/varlığında
   (`SISTEM_HATTI_*`) Jira taslağı/yorumu, her ekranda modelin Bug taslağı ve soranın rolünün
   açamadığı rota → `bilgi` (§17.2); rolün açamadığı rotaya yönlendirme düğmesi de düşer.
-- **Güven gösterimi**: §7.3 tablosu (`guven_gosterimi`).
+- **Güven gösterimi**: §7.3 tablosu (`guven_gosterimi`). Mesajda liste/sayım aracı çağrıldıysa
+  cevaptaki sayım iddiası ("3 gereksinim", "toplam 3") liste toplamıyla karşılaştırılır; uyuşmazsa
+  "Kaynakla doğrulandı" "Kısmen"e iner ve not eklenir (B28; `sayim_uyusmazligi`).
 - Müşteri verisi kurulumunda cevap aynı oturumla yeniden maskelenir; her kaynağın sha256'sı
   `dogrulama`'ya yazılır.
 
@@ -930,6 +932,92 @@ def guven_gosterimi(
     return EMIN_DEGIL if urun_kaynagi else GENEL_BILGI
 
 
+# ------------------------------------------------------------------ sayım tutarlılığı (B28)
+
+
+NOT_SAYIM_UYUSMAZ: Final = (
+    "Bu cevaptaki sayı, araç sonucundaki toplamla ({toplam}) uyuşmuyor; listeyi bağlantı verilen "
+    "ekrandan teyit edin."
+)
+_SAYI_KELIMELERI: Final = {
+    "tek": 1,
+    "iki": 2,
+    "üç": 3,
+    "dört": 4,
+    "beş": 5,
+    "altı": 6,
+    "yedi": 7,
+    "sekiz": 8,
+    "dokuz": 9,
+    "on": 10,
+}
+# Liste araçlarının saydığı varlıklar (`probe_list` türleri + `probe_my_queue` işleri); ek almış
+# hâlleri de ("gereksinimden", "story'nin") sayılır.
+_SAYIM_ADLARI: Final = (
+    r"(?:gereksinim|story|stori|user story|case|test case|senaryo|script|betik|koşu|hata"
+    r"|failure|bug|kayıt|kayd|görev|taslak|bulgu|iş(?:ler\w*|i|in|e)?(?!\w))"
+)
+# "bir" belirsiz tanımlık olarak çok geçer; yalnız "yalnız/sadece/toplam bir" sayım sayılır.
+_SAYI: Final = r"(?:[0-9]{1,4}|tek|iki|üç|dört|beş|altı|yedi|sekiz|dokuz|on|(?<=yalnız )bir" + (
+    r"|(?<=yalnızca )bir|(?<=sadece )bir|(?<=toplam )bir|(?<=toplamda )bir)"
+)
+# Önünde harf/rakam, "-" (Jira anahtarı "TPD-2"), "/", "%", "." ya da "," olan sayı sayım değil;
+# arada en çok bir niteleyici kelime ("3 onaylı gereksinim", "2 adet case").
+_SAYIM: Final = re.compile(
+    rf"(?<![\w\-/%.,])(?P<n>{_SAYI})\s+(?:[^\W\d_]+\s+)?{_SAYIM_ADLARI}"
+    rf"|(?:toplam(?:da)?|sayısı)\s*:?\s*(?P<t>[0-9]{{1,4}})(?![\w.,/])"
+)
+
+
+def sayim_iddialari(metin: str) -> set[int]:
+    """Görünen metindeki sayım iddiaları ("3 gereksinim", "yalnız bir story", "toplam 3")."""
+    out: set[int] = set()
+    for m in _SAYIM.finditer(normalize(metin)):
+        ham = m.group("n") or m.group("t")
+        sayi = int(ham) if ham.isdigit() else _SAYI_KELIMELERI.get(ham, 1)
+        out.add(sayi)
+    return out
+
+
+def _gorunen_cevap_metni(cevap: Mapping[str, Any]) -> str:
+    parcalar: list[str] = []
+    for blok in cevap.get("cevap_bloklari") or []:
+        if isinstance(blok, Mapping):
+            parcalar.append(str(blok.get("metin") or ""))
+            parcalar += [str(m) for m in blok.get("maddeler") or []]
+    return "\n".join(parcalar)
+
+
+def sayim_uyusmazligi(cevap: Mapping[str, Any], havuz: Iterable[Any] | None) -> int | None:
+    """B28: cevap bir sayım iddia ediyor ve mesajda liste/sayım aracı (`meta.liste`) çağrıldıysa,
+    iddialardan en az biri bir liste sonucunun toplamıyla (ya da tam listede bir durum/tür
+    dağılımıyla) eşleşmeli. Eşleşmezse karşılaştırılan ilk toplam döner (rozet "Kısmen" olur);
+    tutarlıysa, iddia yoksa ya da liste kanıtı yoksa None. Kısmi listenin gösterilen satır sayısı
+    geçerli sayım değildir (sayfalama/limit kaynaklı eksik sayım tam bu hatadır)."""
+    listeler = [
+        k.meta
+        for k in (havuz or ())
+        if isinstance(getattr(k, "meta", None), Mapping)
+        and k.meta.get("liste")
+        and isinstance(k.meta.get("toplam"), int)
+    ]
+    if not listeler:
+        return None
+    iddialar = sayim_iddialari(_gorunen_cevap_metni(cevap))
+    if not iddialar:
+        return None
+    gecerli: set[int] = set()
+    for meta in listeler:
+        gecerli.add(meta["toplam"])
+        if not meta.get("kismi"):
+            gecerli.update(
+                v for v in (meta.get("durum_sayilari") or {}).values() if isinstance(v, int)
+            )
+    if iddialar & gecerli:
+        return None
+    return int(listeler[0]["toplam"])
+
+
 # ------------------------------------------------------------------ giriş noktası
 
 
@@ -994,6 +1082,12 @@ def isle(cikti: Any, b: SonIslemBaglami) -> dict[str, Any]:
     out["guven_gosterimi"] = guven_gosterimi(
         guven, out["kaynaklar"], urune_ozgu=b.urune_ozgu, toparlama=b.toparlama
     )
+    # B28: alıntılanan satırlar doğrulansa da sayı liste toplamıyla uyuşmuyorsa "doğrulandı" denmez.
+    uyusmaz = sayim_uyusmazligi(out, b.havuz)
+    if uyusmaz is not None:
+        if out["guven_gosterimi"] == DOGRULANDI:
+            out["guven_gosterimi"] = KISMEN
+        out["notlar"].append(NOT_SAYIM_UYUSMAZ.format(toplam=uyusmaz))
     if (
         b.urune_ozgu
         and out["kaynaklar"]

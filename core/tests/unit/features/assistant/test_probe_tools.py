@@ -244,6 +244,23 @@ def test_probe_list_durum_filtresi(veri: dict[str, Any]) -> None:
     assert "error" in sar("probe_list", {"tur": "run", "durum": "error"})
 
 
+def test_probe_list_kismi_liste_toplami_ve_meta_doner(veri: dict[str, Any]) -> None:
+    """B28: limit/sayfalama listeyi kestiğinde modele kısmi olduğu ve toplam açıkça söylenir;
+    havuz meta'sı son işlemin sayım kontrolü için toplam/kısmi/durum dağılımını taşır."""
+    sar = _sar(_baglam("tester", maske=False))
+    kismi = sar("probe_list", {"tur": "requirement", "limit": 1})
+    assert "2 kayıt, ilk 1 gösteriliyor" in kismi
+    assert "kısmi liste: sayım için toplam 2 kaydı kullanın" in kismi
+    meta = list(sar.havuz)[-1].meta
+    assert meta["liste"] is True and meta["toplam"] == 2 and meta["gosterilen"] == 1
+    assert meta["kismi"] is True and "durum_sayilari" not in meta
+    tam = sar("probe_list", {"tur": "requirement"})
+    assert "kısmi" not in tam
+    meta = list(sar.havuz)[-1].meta
+    assert meta["kismi"] is False and meta["toplam"] == 2
+    assert meta["durum_sayilari"] == {"pending_po": 1, "findings_open": 1}
+
+
 # ------------------------------------------------------------------ probe_jobs / probe_audit
 
 

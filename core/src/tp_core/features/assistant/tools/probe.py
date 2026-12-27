@@ -755,6 +755,40 @@ def _limit(deger: Any, ust: int, varsayilan: int) -> int:
     return min(sayi, ust)
 
 
+def _satir_durumu(tur: str, n: Any) -> str:
+    """Liste satırındaki durum sütunu (`_liste_satiri` ile aynı)."""
+    if tur == "run":
+        return str(n.sonuc)
+    if tur == "failure":
+        return f"{n.sinif}/{n.oneri_durumu}"
+    return str(n.durum)
+
+
+def liste_meta(
+    tur: str,
+    toplam: int,
+    gosterilen: int,
+    durum: str | None = None,
+    durum_sayilari: Mapping[str, int] | None = None,
+) -> dict[str, Any]:
+    """Liste/sayım kanıtının havuz meta'sı (B28): son işlem, cevaptaki sayım iddiasını buradaki
+    toplamla karşılaştırır (`sonislem.sayim_uyusmazligi`). Durum dağılımı yalnız liste tamsa
+    yazılır (kısmi listede gösterilen satırların dağılımı yanıltıcıdır)."""
+    kismi = toplam > gosterilen
+    meta: dict[str, Any] = {
+        "tur": tur,
+        "liste": True,
+        "toplam": toplam,
+        "gosterilen": gosterilen,
+        "kismi": kismi,
+    }
+    if durum is not None:
+        meta["durum"] = durum
+    if durum_sayilari and not kismi:
+        meta["durum_sayilari"] = dict(durum_sayilari)
+    return meta
+
+
 def _liste_satiri(s: Session, tur: str, n: Any) -> str:
     if tur == "requirement":
         etiket = f"{n.jira_key or 'serbest'} · {_kirp(n.baslik, 80)}"
@@ -992,15 +1026,29 @@ def probe_list(baglam: AracBaglami, **arg: Any) -> AracSonucu:
         gecerli = ", ".join(sorted(_durumlar(tur)))
         raise AracHatasi(f"'durum' {tur} için şunlardan biri olmalı: {gecerli}")
     limit = _limit(arg.get("limit"), LISTE_UST, 10)
+    durum_sayilari: dict[str, int] = {}
     with _db(baglam) as s:
         sorgu = _liste_sorgusu(tur, durum, baglam.rol)
         toplam = int(s.scalar(select(func.count()).select_from(sorgu.subquery())) or 0)
-        satirlar = [_liste_satiri(s, tur, n) for n in s.scalars(sorgu.limit(limit))]
+        satirlar = []
+        for n in s.scalars(sorgu.limit(limit)):
+            satirlar.append(_liste_satiri(s, tur, n))
+            d = _satir_durumu(tur, n)
+            durum_sayilari[d] = durum_sayilari.get(d, 0) + 1
+    kismi = toplam > len(satirlar)
     ust = f"{tur} listesi" + (f" (durum={durum})" if durum else "") + f": {toplam} kayıt"
-    if toplam > len(satirlar):
-        ust += f", ilk {len(satirlar)} gösteriliyor"
+    if kismi:
+        # B28: kısmi liste modele açıkça söylenir; sayım satır sayısından değil toplamdan.
+        ust += (
+            f", ilk {len(satirlar)} gösteriliyor (kısmi liste: sayım için toplam {toplam} "
+            "kaydı kullanın)"
+        )
     govde = [ust, "kimlik | durum | etiket | ekran", *satirlar] if satirlar else [ust]
-    return AracSonucu("\n".join(govde), kaynak=f"{tur}-liste", meta={"tur": tur})
+    return AracSonucu(
+        "\n".join(govde),
+        kaynak=f"{tur}-liste",
+        meta=liste_meta(tur, toplam, len(satirlar), durum, durum_sayilari),
+    )
 
 
 def _varlik_id_arg(arg: Mapping[str, Any]) -> uuid.UUID:
@@ -1133,11 +1181,19 @@ def probe_my_queue(baglam: AracBaglami, **arg: Any) -> AracSonucu:
     rol = _rol_metni(baglam.rol)
     satirlar = [f"{rol} rolünü bekleyen işler: {toplam}"]
     if toplam > len(isler):
-        satirlar[0] += f" (ilk {len(isler)} gösteriliyor)"
+        satirlar[0] += (
+            f" (ilk {len(isler)} gösteriliyor; kısmi liste: sayım için toplam {toplam} işi "
+            "kullanın)"
+        )
     satirlar += [f"- {i.tur} | {i.etiket} | {i.neden} | {i.rota}" for i in isler]
     if not isler:
         satirlar.append("- bekleyen iş yok")
-    return AracSonucu("\n".join(satirlar), kaynak="kuyruk", meta={"rol": baglam.rol})
+    tur_sayilari: dict[str, int] = {}
+    for i in isler:
+        tur_sayilari[i.tur] = tur_sayilari.get(i.tur, 0) + 1
+    meta = liste_meta("kuyruk", toplam, len(isler), None, tur_sayilari)
+    meta["rol"] = baglam.rol
+    return AracSonucu("\n".join(satirlar), kaynak="kuyruk", meta=meta)
 
 
 ARACLAR: dict[str, Callable[..., AracSonucu]] = {
