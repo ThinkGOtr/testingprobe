@@ -18,6 +18,11 @@
   `invalid_values` (+ `alanlar`), oturum hataları (401 → yeniden giriş).
 - `CONFIG_SOURCE=env` (geliştirici kipi): ekran salt okunur bilgi verir, yazma 409.
 - TP ucu `PUT` (portal istemcisi PATCH taşımaz); Home'a giden çağrı `PATCH /v1/config`'tir.
+- İstisna, otomasyon ayarları (B26): Home kaydındaki `tp.automation.auto_codegen` ve
+  `tp.jira.trigger_*` TP'de okunmaz; etkili değer `otomasyon_ayari` tablosudur
+  (`/automation-settings`, Otomasyon ekranı). `GET /settings` bu alanları etkili değerle, salt
+  okunur ve `kaynak: "otomasyon"`, `yonetim_yolu: "/otomasyon"` ile döner; `PUT /settings` bunları
+  409 `otomasyon_ekrani` ile reddeder.
 """
 
 from __future__ import annotations
@@ -39,6 +44,7 @@ from tp_core.audit.session import audit_on_commit
 from tp_core.auth.deps import DbSession, session_codec
 from tp_core.auth.sessions import cookie_name
 from tp_core.auth.yetki import izin, izinli
+from tp_core.features.otomasyon import ayarlar as otomasyon_ayarlar
 from tp_core.home_config import durum, urun_ayari
 from tp_core.home_config import yukleyici as y
 from tp_core.models import Oturum
@@ -249,6 +255,25 @@ def _alan(k: dict[str, Any], values: dict[str, Any], secrets: dict[str, Any], *,
     return out
 
 
+OTOMASYON_YARDIMI = (
+    "Etkili değer Otomasyon ekranındaki ayardır; burada salt okunur gösterilir ve "
+    "Otomasyon ekranından değiştirilir. AI Probe'daki aynı adlı kayıt Testing Probe "
+    "tarafından kullanılmaz."
+)
+
+
+def _otomasyon_alani(k: dict[str, Any], etkili: dict[str, Any]) -> dict[str, Any]:
+    """B26: otomasyon ayarının Home karşılığı → etkili değerle salt okunur alan + yönlendirme."""
+    alan = _alan(k, {}, {}, duzenlenebilir=False)
+    alan.pop("sir", None)
+    alan.pop("sir_tanimli", None)
+    alan["deger"] = etkili.get(str(k["full_key"]))
+    alan["kaynak"] = "otomasyon"
+    alan["yonetim_yolu"] = otomasyon_ayarlar.OTOMASYON_EKRANI
+    alan["yardim"] = OTOMASYON_YARDIMI
+    return alan
+
+
 def _varsayilan_proje_mi(pid: str) -> bool:
     v = y.ayar(os.environ, y.PROJE_ENV)
     return not v or v == pid
@@ -321,10 +346,20 @@ def ayarlar_govdesi(user: Principal, o: Oturum | None, db: Session | None = None
 
     tp_gruplar: dict[str, list[dict[str, Any]]] = {}
     ortak: dict[str, list[dict[str, Any]]] = {}
+    etkili: dict[str, Any] | None = None  # otomasyon ayarlarının etkili değeri (B26), tembel
     for k in s.get("keys") or []:
         if not isinstance(k, dict) or not isinstance(k.get("full_key"), str):
             continue
         tam = k["full_key"]
+        if tam in otomasyon_ayarlar.HOME_ANAHTARLARI:
+            # B26: Home'daki karşılık etkisiz; etkili değer `otomasyon_ayari`. Ayarlar ekranı onu
+            # salt okunur gösterir, düzenleme Otomasyon ekranında (`automation.manage`).
+            if etkili is None:
+                etkili = otomasyon_ayarlar.home_karsiliklari(db) if db is not None else {}
+            tp_gruplar.setdefault(str(k.get("group") or "diger"), []).append(
+                _otomasyon_alani(k, etkili)
+            )
+            continue
         bolum = k.get("home_section")
         if k.get("hidden") is True and not urun_ayari.duzenlenebilir_mi(k):
             # Kayıtta gizli (ör. Home'un türettiği `tp.jira.mentions.*` accountId listeleri):
@@ -402,6 +437,17 @@ def ayar_yaz(body: AyarYazimi, request: Request, session: DbSession, user: Yazar
         raise KodluHata(
             409, "home_config_yok",
             "Geliştirici kipinde (CONFIG_SOURCE=env) ayarlar bu ekrandan yazılmaz.",
+        )  # fmt: skip
+    otomasyon = sorted(
+        a for a in [*body.values, *body.secrets] if a in otomasyon_ayarlar.HOME_ANAHTARLARI
+    )
+    if otomasyon:
+        # B26: Home'a yazılan değer etkisizdir (worker `otomasyon_ayari`nı okur); sessizce yanlış
+        # yere yazmak yerine Otomasyon ekranına yönlendir.
+        raise KodluHata(
+            409, "otomasyon_ekrani",
+            "Otomasyon ayarları Otomasyon ekranından değiştirilir.",
+            ek={"anahtarlar": otomasyon, "yonetim_yolu": otomasyon_ayarlar.OTOMASYON_EKRANI},
         )  # fmt: skip
     pid = user.project_id or ""
     o = _oturum(request, session)
