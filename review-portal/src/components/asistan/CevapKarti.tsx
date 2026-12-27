@@ -24,6 +24,19 @@ export const GUVEN_TONU: Record<GuvenGosterimi, Ton> = {
   "Genel bilgi": "notr",
 };
 
+/**
+ * B25: otomatik ayrıntılı incelemeye yükseltilen ön cevabın başlığı kartın **kendi** güven durumundan türetilir.
+ * Core yükseltmeyi rozetten bağımsız da tetikler (`flow.otomatik_tetik`: ürüne özgü soruda modelin metinde yazdığı
+ * "emin değilim" ya da "Kısmen"); bu yüzden başlık her zaman "kaynakla doğrulanamadı" diyemez — aynı kartta yeşil
+ * "Kaynakla doğrulandı" rozetiyle çelişiyordu. Rozet gizliyse (sızıntı) doğrulanmamış sayılır.
+ */
+export function onCevapBasligi(c: AsistanCevabi | null | undefined): string {
+  const guven = c && !c.sizinti ? (c.guven_gosterimi ?? null) : null;
+  if (guven === "Kaynakla doğrulandı") return "Ön cevap (model emin olmadığını belirtti)";
+  if (guven === "Kısmen") return "Ön cevap (kısmen doğrulandı)";
+  return "Ön cevap (kaynakla doğrulanamadı)";
+}
+
 const GUVEN_ACIKLAMASI: Record<GuvenGosterimi, string> = {
   "Kaynakla doğrulandı": "En az bir kaynak deterministik olarak doğrulandı.",
   Kısmen: "Kaynak var ama model emin değil ya da yalnız genel bilgiye dayanıyor.",
@@ -241,7 +254,7 @@ function Kaynaklar({ kaynaklar }: { kaynaklar: CevapKaynagiOgesi[] }) {
 
 export interface CevapKartiOzellikleri {
   mesaj: AsistanMesaji;
-  /** Kartın üst etiketi ("Ön cevap (kaynakla doğrulanamadı)", "Ayrıntılı inceleme"). */
+  /** Kartın üst etiketi (`onCevapBasligi`, "Ayrıntılı inceleme"). */
   baslik?: ReactNode;
   /** "Daha ayrıntılı incele" gösterilsin mi (çağıran koşulları hesaplar). */
   derinIncelenebilir?: boolean;
