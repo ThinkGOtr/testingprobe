@@ -7,13 +7,13 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import { hataMesaji } from "../api/http";
 import type { AiprobeHesabi, Kullanici } from "../api/types";
 import { projeRolleri, useOturum } from "../auth";
 import { useKimlikKipi } from "../lib/kimlikKipi";
-import { rolEtiketi } from "../lib/yetki";
+import { izinVar, oturumIzinleri, rolEtiketi, rotaIzinleri } from "../lib/yetki";
 import { useBildirim } from "./Bildirim";
 
 /** `/auth/me` yarışında (yeni oturum çerezi yazılmadan 401) bir kez yeniden denemeden önce beklenen süre. */
@@ -41,6 +41,20 @@ export function rolDegisimOturumu(k: Kullanici, onceki: Kullanici | null): Kulla
     roller: k.roller ?? onceki.roller,
     projeler_sayisi: k.projeler_sayisi ?? onceki.projeler_sayisi,
   };
+}
+
+/** B35: rol değişiminden sonra yeni rolle görülemeyen ekranda verilen ek bildirim (açılış ekranına geçilir). */
+export function rolEkranYokMetni(hedef: string): string {
+  return `Bu rol önceki ekranı göremiyor; ${hedef === "/islerim" ? "İşlerim'e" : "rolün açılış ekranına"} geçildi.`;
+}
+
+/**
+ * B35: yeni oturum `yol`daki ekranı görebilir mi — sayfa korumasıyla (`Korumali` → `ROTA_IZINLERI`) aynı tablo.
+ * Tabloda olmayan (korumasız) yol her rolde açıktır.
+ */
+export function rolEkraniGorebilir(yol: string, k: Kullanici): boolean {
+  const istenen = rotaIzinleri(yol);
+  return istenen.length === 0 || izinVar(oturumIzinleri(k), ...istenen);
 }
 
 /** `/auth/me`; 401 ise kısa beklemeyle bir kez daha; yine olmazsa null. */
@@ -72,6 +86,7 @@ export function RolSecici({ katmanli = false }: { katmanli?: boolean } = {}) {
   const { kullanici, oturumKur } = useOturum();
   const kip = useKimlikKipi();
   const git = useNavigate();
+  const adres = useLocation();
   const bildir = useBildirim();
   const kap = useRef<HTMLDivElement>(null);
   const dugme = useRef<HTMLButtonElement>(null);
@@ -144,11 +159,19 @@ export function RolSecici({ katmanli = false }: { katmanli?: boolean } = {}) {
       const k = await api.aiprobeRolDegistir(h.id);
       // Yanıtta `roles`/`product` yok: seçicinin kaybolmaması için tam oturum /auth/me'den. me 401
       // dönerse (yeni çerez yazılmadan yarış) oturum yanıttaki `k` ile kurulur ve akış sürer.
-      oturumKur((await tamOturum()) ?? rolDegisimOturumu(k, kullanici));
+      const yeni = (await tamOturum()) ?? rolDegisimOturumu(k, kullanici);
+      oturumKur(yeni);
       setAcik(false);
-      bildir(`Rol değiştirildi: ${rolEtiketi(k.rol)}.`);
-      // Yeni rolün açılış ekranı (önceki ekran bu rolde olmayabilir).
-      git("/", { replace: true });
+      // B35: yeni rol açık ekranı görebiliyorsa aynı ekranda kalınır (Kabuk sayfayı yeni kimlikle yeniden kurar,
+      // veri yeni rolle okunur); göremiyorsa rolün açılış ekranına geçilir ve bildirimde söylenir.
+      if (rolEkraniGorebilir(adres.pathname, yeni)) {
+        bildir(`Rol değiştirildi: ${rolEtiketi(yeni.rol)}.`);
+      } else {
+        // İşlerim'i göremeyen rolde (ör. `dashboard.read` yok) rolün açılış ekranı (`/` → varsayilanSayfa).
+        const hedef = rolEkraniGorebilir("/islerim", yeni) ? "/islerim" : "/";
+        bildir(`Rol değiştirildi: ${rolEtiketi(yeni.rol)}. ${rolEkranYokMetni(hedef)}`);
+        git(hedef, { replace: true });
+      }
     } catch (e) {
       setHata(hataMesaji(e));
     } finally {

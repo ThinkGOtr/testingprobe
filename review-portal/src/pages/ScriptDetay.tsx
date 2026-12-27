@@ -14,13 +14,13 @@ import { DetaySayfasi, OzetKarti, type DetaySekmesi, type KirintiHalkasi } from 
 import { caseCapasi } from "../components/CaseKarti";
 import "../stiller/detay-script.css";
 import { useGeciktirilmis, useIslem, useVeri } from "../hooks";
-import { useIzin } from "../auth";
+import { useIzin, usePlatformlar } from "../auth";
 import { KisiAdi } from "../components/KisiAdi";
 import { BULGU_KARARI, SCRIPT_DURUMU, scriptIsareti, scriptUretiliyor, testAdiGoster, type Ton } from "../lib/etiketler";
 import { ENGEL_TURU, kosuKimligiMi, mergeEngelleri, mergeOnayNotu, mergeUyarilari, RET_NEDENI, YEREL_SINIF } from "../lib/kapi";
 import { saat, tarih } from "../lib/format";
 import { PlatformRozeti } from "../components/Platform";
-import { OTOMATIK_TETIK_ACIKLAMA, OTOMATIK_TETIK_ROZETI, VERI_DEGISTI_METNI, veriDegistiGecerli } from "./Kod";
+import { OTOMATIK_TETIK_ACIKLAMA, OTOMATIK_TETIK_ROZETI, VERI_DEGISTI_METNI, veriDegistiGecerli, yenidenUretAciklamasi, yenidenUretilebilir, yenidenUretIstegi } from "./Kod";
 import { DepoCipi } from "../components/Depo";
 import { aracEtiketi, checkEtiketi, dikeyEkranMi, uygulamaPlatformuMu, type Platform } from "../lib/platform";
 import { DilRozeti, KurulumBilgisi } from "../components/Dil";
@@ -918,6 +918,8 @@ export function ScriptDetay() {
   const tumScriptler = useVeri(() => (veriAdayi ? api.scriptler().catch(() => null) : Promise.resolve(null)), [id, veriAdayi]);
   const islem = useIslem();
   const bildir = useBildirim();
+  // B36: "Yeniden üret" Kod listesindeki kuralla (yenidenUretilebilir) aynı; projede kapalı platform üretilmez.
+  const acikPlatformlar = usePlatformlar();
   // Varsayılan test ortamı canlıysa kırarak doğrulama kapalıdır (core 409 `canli_ortam`; burada önceden pasif).
   const canliOrtam = useOrtamlar().varsayilan?.canli === true;
   const sessiz = useGeciktirilmis(() => void v.yenile(true), 300);
@@ -973,6 +975,8 @@ export function ScriptDetay() {
   // 014: müşteri CI hattı (Kotlin/Espresso, Swift/XCUITest) — koşu müşterinin GitHub Actions'ında, kırarak doğrulama yok.
   const musteriCi = !dogrulanmamis && s.hat === "musteri_ci";
   const dilAdi = s.dil ? DIL_ETIKETI[s.dil] : null;
+  // B36: Kod listesindeki "Yeniden üret" ile aynı uygunluk kuralı, istek ve yetki (`code.generate`, düğmede).
+  const uretilebilir = yenidenUretilebilir(s, tumScriptler.veri ?? [s], acikPlatformlar);
 
   // Kaynak case (IA-14): kırıntı ve özet kartı case review'daki kartına bağlanır.
   const kaynakCase = (caseler.veri ?? []).find((c) => c.id === s.case_ids[0]) ?? null;
@@ -1026,7 +1030,7 @@ export function ScriptDetay() {
           }
         : s.engel
           ? {
-              metin: `İnsana düştü (${ENGEL_TURU[s.engel.tur] ?? s.engel.tur}): Otomasyon Mühendisi düzeltip yeniden üretecek.`,
+              metin: `İnsana düştü (${ENGEL_TURU[s.engel.tur] ?? s.engel.tur}): Otomasyon Mühendisi düzeltip yeniden üretecek${uretilebilir ? " (Yeniden üret)" : ""}.`,
               // YD-08: yerel kontrol hiç koşmadıysa o sekme boş ("Yerel kontrol yapılmadı"); engelin izi ajan adımlarında
               // (yoksa üretilen kodda) olduğu için içerikli sekme açılır.
               sekme: s.yerel_kontrol || musteriCi ? "kontrol" : s.adimlar.length > 0 ? "ajan" : "kod",
@@ -1061,7 +1065,7 @@ export function ScriptDetay() {
                     : s.durum === "closed"
                       ? { metin: "PR kapatıldı; case Kod üretimi ekranından yeniden üretilebilir — Otomasyon Mühendisi.", sekme: "pr" }
                       : s.durum === "failed"
-                        ? { metin: "Üretim başarısız; Kod üretimi ekranından yeniden deneyin — Otomasyon Mühendisi.", sekme: "kontrol" }
+                        ? { metin: `Üretim başarısız; ${uretilebilir ? "Yeniden üret ile" : "Kod üretimi ekranından"} yeniden deneyin — Otomasyon Mühendisi.`, sekme: "kontrol" }
                         : { metin: "PR'ın açılması bekleniyor (yerel kontrol geçince otomatik açılır).", sekme: "kontrol" };
 
   async function baskaDildeUret(dil: Dil) {
@@ -1070,6 +1074,19 @@ export function ScriptDetay() {
     if (r) {
       bildir(uretimBildirimi(r, `${DIL_ETIKETI[dil]} ile yeniden üretim başladı; bu kayıt kapatılır.`));
       git("/kod");
+    }
+  }
+
+  // B36: listedeki "Yeniden üret" ile aynı istek; başarıda bildirim ve yeni kayda geçiş (yeni kayıt kimliği yoksa
+  // bu kayıt yenilenir — eski kayıt core'da kapatılır).
+  async function yenidenUret() {
+    setHataYeri("genel");
+    const r = await islem.calistir(() => yenidenUretIstegi(s!));
+    if (r) {
+      bildir(uretimBildirimi(r, "Yeniden üretim başladı; eski kayıt kapatılır."));
+      const yeni = r.sonuclar.find((x) => x.durum === "basladi" && x.script_id && x.script_id !== s!.id)?.script_id;
+      if (yeni) git(`/kod/${encodeURIComponent(yeni)}`);
+      else void v.yenile(true);
     }
   }
 
@@ -1625,8 +1642,13 @@ export function ScriptDetay() {
             </>
           }
           eylemler={
-            (caseYolu || s.pr?.url) && (
+            (caseYolu || s.pr?.url || uretilebilir) && (
               <>
+                {uretilebilir && (
+                  <IslemDugmesi izin="code.generate" tur="ikincil" calisiyor={islem.calisiyor} title={yenidenUretAciklamasi(s)} onClick={() => void yenidenUret()}>
+                    Yeniden üret
+                  </IslemDugmesi>
+                )}
                 {s.pr?.url && (
                   <a className="dugme dugme-ikincil" href={s.pr.url} target="_blank" rel="noopener noreferrer">
                     PR'ı GitHub'da aç
