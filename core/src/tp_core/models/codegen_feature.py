@@ -59,7 +59,8 @@ ENGEL_TURU = frozenset(
         "case_changed",  # case onaydan sonra değişti
     }
 )
-BREAK_DURUM = frozenset({"not_started", "running", "passed", "weak", "failed"})
+# `not_applicable` (B22, 0064): testin alanına uygun mutasyon yok — zayıf sayılmaz.
+BREAK_DURUM = frozenset({"not_started", "running", "passed", "weak", "failed", "not_applicable"})
 # 013: üretimi başlatan (portal/MCP düğmesi = elle, case onayı = otomatik)
 TETIK = frozenset({"elle", "otomatik"})
 KONTROL_TUR = frozenset(

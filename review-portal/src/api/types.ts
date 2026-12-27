@@ -1167,6 +1167,24 @@ export interface YayinOnizleme {
   jira_browse_url?: string | null;
   /** Bu gereksinimin case'lerini içeren son yayın işi (core `son_yayin`); yenilemede sonuç kartı buradan çizilir. */
   son_yayin?: SonYayin | null;
+  /** B16: Xray hedefinde son bağlantı kontrolü (kısa önbellek); null → portal kontrolü ister. Jira hedefinde null. */
+  baglanti?: XrayBaglanti | null;
+}
+
+/** B16: Xray kimlik doğrulama denemesinin sonucu (core `publish.xray_baglanti` işi). */
+export interface XrayBaglanti {
+  ok: boolean;
+  /** `lisans` | `kimlik` | `erisim` | `yapilandirma`; başarılıysa null. */
+  sinif: string | null;
+  mesaj: string;
+  zaman: string | null;
+}
+
+/** B16: kimlik doğrulama hatası yayının tamamını durdurdu (case başına satır yok). */
+export interface YayinTopluHata {
+  tur: string;
+  sinif: string | null;
+  mesaj: string;
 }
 
 export interface SonYayin {
@@ -1176,6 +1194,7 @@ export interface SonYayin {
   sonuclar: YayinSonucKalemi[];
   hata: string | null;
   bitis: string | null;
+  toplu_hata?: YayinTopluHata | null;
 }
 
 export interface YayinSonucKalemi {
@@ -1190,6 +1209,8 @@ export interface YayinSonucKalemi {
 export interface YayinSonucu {
   hedef: YayinHedefi;
   sonuclar: YayinSonucKalemi[];
+  /** B16: kimlik doğrulama (Xray lisansı vb.) yayını başlamadan/ortasında durdurdu: tek hata. */
+  toplu_hata?: YayinTopluHata | null;
 }
 
 // ---------------------------------------------------------------- Kod üretimi
@@ -1278,9 +1299,22 @@ export interface MergeGirdisi {
 
 export type BreakAsamasi = "baseline" | "broken" | "restored";
 
+/** B22: kırarak doğrulamada denenen mutasyon (`break_campaign` ya da demo uygulama `TP_FAULT` kodu). */
+export interface KirmaMutasyonu {
+  kod: string;
+  ad: string;
+  /** `etkisiz` (Ö3): yeşil kaldı ama testin verisine uygulanabilirliği belirlenemedi (zayıf değil). */
+  sonuc: "pending" | "yakalandi" | "yesil" | "etkisiz" | "hata";
+}
+
 export interface BreakVerify {
-  /** `failed`: doğrulama tamamlanamadı (ör. bayraksız koşu kırmızı ya da ortam hatası). */
-  durum: "not_started" | "running" | "passed" | "weak" | "failed";
+  /**
+   * `failed`: doğrulama tamamlanamadı (ör. bayraksız koşu kırmızı ya da ortam hatası).
+   * `not_applicable` (B22): testin alanına uygun mutasyon yok — koşu yapılmaz, zayıf sayılmaz.
+   */
+  durum: "not_started" | "running" | "passed" | "weak" | "failed" | "not_applicable";
+  /** B22: alana göre seçilen mutasyonlar ve sonuçları (core gönderirse). */
+  mutasyonlar?: KirmaMutasyonu[];
   /** Tamamlanamadıysa ya da zayıfsa core'un nedeni. */
   neden?: string | null;
   asamalar: {

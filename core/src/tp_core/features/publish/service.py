@@ -32,6 +32,7 @@ koyar (`request_publish`) ve sonucunu bekler (`await_job`).
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -57,6 +58,7 @@ from tp_core.integrations.testmgmt import (
     case_description_adf,
     case_labels,
 )
+from tp_core.integrations.xray import XrayAuthError
 from tp_core.models import (
     AppUser,
     ExternalRef,
@@ -79,7 +81,22 @@ from tp_core.workflow.service import (
     transition,
 )
 
+log = logging.getLogger(__name__)
+
 PUBLISH_JOB = "publish.cases"
+# B16: Xray bağlantı ön kontrolü (kimlik doğrulama denemesi). Xray kimliği yalnızca core-worker'da
+# olduğundan core-api işi kuyruğa koyar; sonuç `job.sonuc`'ta kısa süre önbellek sayılır.
+XRAY_BAGLANTI_JOB = "publish.xray_baglanti"
+XRAY_BAGLANTI_TTL_S = 300
+XRAY_BAGLANTI_TAZE_S = 60
+XRAY_BAGLANTI_BEKLEME_S = 20.0
+# `yenile` ile bile bu süreden yeni sonuç varsa Xray'e yeni istek atılmaz (art arda tıklama).
+XRAY_BAGLANTI_YENILE_ALT_S = 30
+# Beklenmeyen (sınıflanamayan) hata: yayın engellenmez, kullanıcıya açıkça söylenir (review N7).
+XRAY_BILINMEYEN_MESAJ = (
+    "Xray bağlantısı beklenmeyen bir hatayla doğrulanamadı. Yayın yine denenebilir; her case'in "
+    "sonucu ayrı gösterilir. Sorun sürerse yöneticinize başvurun."
+)
 # Taze `intent` (başka iş yazıyor) bu süre boyunca beklenir; daha eskisi yarım kalmış sayılır ve
 # adaptörün `tp-<uuid>` aramasıyla (find_existing) güvenle yeniden denenir.
 INTENT_KILIT_S = 120
@@ -449,7 +466,84 @@ def preview(session: Session, requirement_id: uuid.UUID) -> dict[str, Any]:
         "kalemler": kalemler,
         "uyarilar": uyarilar,
         "son_yayin": son_yayin(session, req.id),
+        # B16: Xray hedefinde son bağlantı kontrolü (kısa önbellek); None → portal kontrolü ister.
+        "baglanti": xray_baglanti_son(session) if hedef == "xray" else None,
     }
+
+
+def xray_baglanti_son(
+    session: Session, ttl_s: float = XRAY_BAGLANTI_TTL_S
+) -> dict[str, Any] | None:
+    """Oturum projesindeki son Xray bağlantı kontrolünün sonucu (`ttl_s` içinde bittiyse).
+
+    `{ok, sinif, mesaj, zaman}`; yoksa ya da eskiyse None (portal kontrolü yeniden ister)."""
+    row = session.execute(
+        text(
+            "SELECT sonuc, bitis FROM job WHERE tur = :t AND project_id = :pid AND durum = 'done' "
+            "AND bitis >= now() - make_interval(secs => :ttl) ORDER BY bitis DESC LIMIT 1"
+        ),
+        pid_param(t=XRAY_BAGLANTI_JOB, ttl=float(ttl_s)),
+    ).first()
+    if row is None or not isinstance(row.sonuc, dict):
+        return None
+    # Ham hata ayrıntısı yalnız denetimdedir (review N1); eski kayıtlarda kalmışsa da dönmez.
+    sonuc = {k: v for k, v in row.sonuc.items() if k != "ayrinti"}
+    return {**sonuc, "zaman": row.bitis}
+
+
+def request_xray_baglanti(session: Session, user: Principal) -> uuid.UUID:
+    """Xray bağlantı kontrolü işini kuyruğa koyar (yazma yok; yalnızca kimlik doğrulama).
+
+    Projede kuyrukta/süren kontrol varsa o iş döner (review N2: art arda istek tek kontrol)."""
+    suren = session.execute(
+        text(
+            "SELECT id FROM job WHERE tur = :t AND project_id = :pid "
+            "AND durum IN ('queued', 'retry', 'running') ORDER BY olusturma DESC LIMIT 1"
+        ),
+        pid_param(t=XRAY_BAGLANTI_JOB),
+    ).first()
+    if suren is not None:
+        return suren.id
+    job_id = enqueue(session.connection(), XRAY_BAGLANTI_JOB, {"isteyen": user.kullanici_adi})
+    audit_on_commit(
+        session, user.kullanici_adi, "publish.xray_check_requested", f"job:{job_id}", {}
+    )
+    return job_id
+
+
+def run_xray_baglanti(ctx: JobContext) -> dict[str, Any]:
+    """`publish.xray_baglanti` (worker): hedefin `check_connection`'ı. Sonuç her zaman döner
+    (iş başarısız sayılmaz); hata sınıfı `XrayAuthError.sinif`."""
+    hedef = get_jira_settings().test_mgmt
+    if hedef != "xray":
+        return {"ok": True, "hedef": hedef, "sinif": None, "mesaj": "Hedef Xray değil."}
+    try:
+        t = _targets_factory()
+        kontrol = getattr(t.tm, "check_connection", None)
+        if callable(kontrol):
+            kontrol()
+    except XrayAuthError as exc:
+        _xray_kontrol_hatasi_denetle(ctx, exc.sinif, str(exc))
+        return {"ok": False, "hedef": hedef, "sinif": exc.sinif, "mesaj": exc.kullanici_mesaji}
+    except Exception as exc:  # beklenmeyen: ayrı sınıf, yayını engellemez (N7); ayrıntı denetimde
+        _xray_kontrol_hatasi_denetle(ctx, "bilinmeyen", f"{type(exc).__name__}: {exc}")
+        return {"ok": False, "hedef": hedef, "sinif": "bilinmeyen", "mesaj": XRAY_BILINMEYEN_MESAJ}
+    return {"ok": True, "hedef": hedef, "sinif": None, "mesaj": "Xray bağlantısı çalışıyor."}
+
+
+def _xray_kontrol_hatasi_denetle(ctx: JobContext, sinif: str, ayrinti: str) -> None:
+    """Ham hata ayrıntısı API yanıtına girmez; yalnız denetime yazılır (review N1)."""
+    try:
+        with session_scope() as s:
+            audit_on_commit(
+                s,
+                str((ctx.yuk or {}).get("isteyen") or "system"),
+                "publish.xray_check_failed",
+                f"job:{ctx.job_id}",
+                {"sinif": sinif, "ayrinti": ayrinti[:500]},
+            )
+    except Exception:  # denetim yazılamasa da kontrol sonucu döner
+        log.exception("Xray bağlantı kontrolü hatası denetime yazılamadı")
 
 
 def son_yayin(session: Session, requirement_id: uuid.UUID) -> dict[str, Any] | None:
@@ -489,6 +583,7 @@ def son_yayin(session: Session, requirement_id: uuid.UUID) -> dict[str, Any] | N
             if isinstance(r, dict) and r.get("case_id") in kume
         ],
         "hata": (row.son_hata or "")[:500] or None,
+        "toplu_hata": sonuc.get("toplu_hata"),
         "olusturma": row.olusturma,
         "bitis": row.bitis,
     }
@@ -780,6 +875,9 @@ def _publish_one(
                 "publish.failed",
                 {"case_id": cid, "requirement_id": rid, "hedef": hedef, "hata": ref.hata},
             )
+        if isinstance(exc, XrayAuthError):
+            # B16: kimlik doğrulama hatası bütün işi etkiler; run_publish kalan case'leri denemez.
+            return _sonuc(cid, "failed", kismi, hata=exc.kullanici_mesaji, kimlik_hatasi=exc.sinif)
         return _sonuc(cid, "failed", kismi, hata=str(exc)[:500])
     with session_scope() as s:
         ref = s.scalars(select(ExternalRef).where(ExternalRef.idempotency_key == anahtar)).one()
@@ -960,13 +1058,28 @@ def run_publish(ctx: JobContext, engine: Engine, targets: Targets | None = None)
         ids = [uuid.UUID(str(c)) for c in yuk.get("case_ids") or []]
     except ValueError as exc:
         raise PermanentJobError("geçersiz case kimliği") from exc
-    t = targets or _targets_factory()
+    toplu_hata: dict[str, Any] | None = None
+    try:
+        t = targets or _targets_factory()
+    except XrayAuthError as exc:
+        return _toplu_kimlik_hatasi(ctx, aktor, kanal, ids, exc)
+    # B16: hedefin bağlantı ön kontrolü (Xray: kimlik doğrulama). Başarısızsa hiçbir case
+    # denenmez; kullanıcı case başına ayrı kırmızı satır yerine tek, sınıflı hata görür.
+    on_kontrol = getattr(t.tm, "check_connection", None)
+    if callable(on_kontrol):
+        try:
+            on_kontrol()
+        except XrayAuthError as exc:
+            return _toplu_kimlik_hatasi(ctx, aktor, kanal, ids, exc, hedef=t.tm.name)
+        except Exception:  # sınıflanamayan ön kontrol hatası yayını engellemez (review N7)
+            log.warning("Xray ön kontrolü beklenmeyen hata verdi; yayın denenecek", exc_info=True)
     po_engelleri = _po_etiket_engelleri(ids)
     for cid, guard_engeli in _guard_engelleri(ids).items():
         po_engelleri.setdefault(cid, guard_engeli)
     kapi_onbellegi: dict[Any, Any] = {}
-    sonuclar = [
-        _publish_one(
+    sonuclar: list[dict[str, Any]] = []
+    for cid in ids:
+        r = _publish_one(
             t,
             cid,
             aktor,
@@ -974,8 +1087,14 @@ def run_publish(ctx: JobContext, engine: Engine, targets: Targets | None = None)
             po_engeli=po_engelleri.get(cid),
             kapi_onbellegi=kapi_onbellegi,
         )
-        for cid in ids
-    ]
+        sinif = r.pop("kimlik_hatasi", None)
+        sonuclar.append(r)  # kimlik hatası alan case de sonuçta görünür (review N3)
+        if sinif is not None:
+            # İş sırasında token yenilenemedi: kalan case'ler denenmez, tek hata gösterilir.
+            kalan = len(ids) - len(sonuclar)
+            ek = f" Kalan case'ler yayınlanmadı ({kalan})." if kalan else ""
+            toplu_hata = _toplu_hata_govdesi(sinif, (r.get("hata") or "") + ek)
+            break
 
     with session_scope() as s:
         req_ids = set(s.scalars(select(TestCase.requirement_id).where(TestCase.id.in_(ids))).all())
@@ -1008,6 +1127,7 @@ def run_publish(ctx: JobContext, engine: Engine, targets: Targets | None = None)
                 "sonuclar": [
                     {k: r[k] for k in ("case_id", "durum", "external_key")} for r in sonuclar
                 ],
+                **({"toplu_hata": toplu_hata} if toplu_hata else {}),
             },
         )
         # Portal 202 (bekleme) modundan bu olayla çıkar; requirement_id konu eşlemesi içindir.
@@ -1029,6 +1149,7 @@ def run_publish(ctx: JobContext, engine: Engine, targets: Targets | None = None)
                     }
                     for r in sonuclar
                 ],
+                **({"toplu_hata": toplu_hata} if toplu_hata else {}),
             },
         )
     tamamlanan = _complete_requirements(req_ids, aktor)
@@ -1038,4 +1159,57 @@ def run_publish(ctx: JobContext, engine: Engine, targets: Targets | None = None)
         "sonuclar": sonuclar,
         "tamamlanan_gereksinimler": tamamlanan,
         "uyarilar": uyarilar,
+        **({"toplu_hata": toplu_hata} if toplu_hata else {}),
+    }
+
+
+def _toplu_hata_govdesi(sinif: str, mesaj: str) -> dict[str, Any]:
+    return {"tur": "xray_kimlik", "sinif": sinif, "mesaj": mesaj}
+
+
+def _toplu_kimlik_hatasi(
+    ctx: JobContext,
+    aktor: str,
+    kanal: str,
+    ids: Sequence[uuid.UUID],
+    exc: XrayAuthError,
+    *,
+    hedef: str = "xray",
+) -> dict[str, Any]:
+    """B16: yayın başlamadan kimlik doğrulama başarısız. Hiçbir case'e dokunulmaz (intent yok);
+    tek denetim kaydı + `publish.completed` (portal bekleme kipinden çıkar) + tek hata."""
+    toplu = _toplu_hata_govdesi(exc.sinif, exc.kullanici_mesaji)
+    with session_scope() as s:
+        req_ids = set(s.scalars(select(TestCase.requirement_id).where(TestCase.id.in_(ids))).all())
+        audit_on_commit(
+            s,
+            aktor,
+            "publish.blocked",
+            f"job:{ctx.job_id}",
+            {
+                "hedef": hedef,
+                "kanal": kanal,
+                "case_ids": [str(i) for i in ids],
+                "toplu_hata": toplu,
+                "ayrinti": str(exc)[:500],
+            },
+        )
+        publish_tx(
+            s.connection(),
+            "publish.completed",
+            {
+                "job_id": ctx.job_id,
+                "requirement_id": next(iter(req_ids)) if len(req_ids) == 1 else None,
+                "requirement_ids": sorted(str(r) for r in req_ids),
+                "hedef": hedef,
+                "sonuclar": [],
+                "toplu_hata": toplu,
+            },
+        )
+    return {
+        "hedef": hedef,
+        "sonuclar": [],
+        "tamamlanan_gereksinimler": [],
+        "uyarilar": [],
+        "toplu_hata": toplu,
     }

@@ -3,6 +3,8 @@
 | Yöntem | Yol | Rol |
 |---|---|---|
 | GET  | `/publish/preview?requirement_id=` | `publish.preview` — hedef başına gövde (dry-run) |
+| GET  | `/publish/xray-baglanti` | `publish.preview` — son Xray bağlantı kontrolü (B16) |
+| POST | `/publish/xray-baglanti?yenile=` | `publish.preview` — kontrol işi, kısa bekler (B16) |
 | POST | `/publish` `{case_ids[]}` | `case.publish` (Test Uzmanı) — yayın işini başlatır, sonucu bekler |
 | MCP  | `/mcp` | `Authorization: Bearer tpt_…` — `tp_core.mcp_server` (çerez kullanılmaz) |
 
@@ -42,6 +44,51 @@ class PublishIn(BaseModel):
 @router.get("/publish/preview")
 def preview(requirement_id: uuid.UUID, session: DbSession, _user: Onizleyici) -> dict[str, Any]:
     return service.preview(session, requirement_id)
+
+
+@router.get("/publish/xray-baglanti")
+def xray_baglanti(session: DbSession, _user: Onizleyici) -> dict[str, Any]:
+    hedef = get_jira_settings().test_mgmt
+    return {
+        "hedef": hedef,
+        "baglanti": service.xray_baglanti_son(session) if hedef == "xray" else None,
+    }
+
+
+@router.post("/publish/xray-baglanti")
+async def xray_baglanti_test(
+    user: Onizleyici, response: Response, yenile: bool = False
+) -> dict[str, Any]:
+    """Xray kimlik doğrulama denemesi (worker işi). `yenile` yoksa son `XRAY_BAGLANTI_TAZE_S`,
+    varsa son `XRAY_BAGLANTI_YENILE_ALT_S` içindeki sonuç döner (Xray'e art arda istek atılmaz);
+    kuyrukta/süren kontrol işi yeniden kullanılır."""
+    hedef = get_jira_settings().test_mgmt
+    if hedef != "xray":
+        return {"hedef": hedef, "durum": "done", "baglanti": None}
+
+    def taze_ya_da_kuyruk() -> tuple[dict[str, Any] | None, uuid.UUID | None]:
+        with session_scope() as s:
+            # `yenile` ile bile son XRAY_BAGLANTI_YENILE_ALT_S içindeki sonuç döner (review N2:
+            # art arda tıklama Xray'e istek yağdırmaz); süren kontrol varsa o iş beklenir.
+            taze = service.XRAY_BAGLANTI_YENILE_ALT_S if yenile else service.XRAY_BAGLANTI_TAZE_S
+            son = service.xray_baglanti_son(s, taze)
+            if son is not None:
+                return son, None
+            return None, service.request_xray_baglanti(s, user)
+
+    son, job_id = await run_in_threadpool(taze_ya_da_kuyruk)
+    if son is not None:
+        return {"hedef": hedef, "durum": "done", "baglanti": son}
+    assert job_id is not None
+    durum, sonuc, hata = await service.await_job(
+        get_engine(), job_id, service.XRAY_BAGLANTI_BEKLEME_S
+    )
+    if durum == "done" and isinstance(sonuc, dict):
+        return {"hedef": hedef, "durum": durum, "job_id": str(job_id), "baglanti": sonuc}
+    if durum in ("failed", "cancelled"):
+        raise HTTPException(502, f"Xray bağlantı kontrolü başarısız: {hata or durum}")
+    response.status_code = 202
+    return {"hedef": hedef, "durum": durum, "job_id": str(job_id), "baglanti": None}
 
 
 @router.post("/publish")

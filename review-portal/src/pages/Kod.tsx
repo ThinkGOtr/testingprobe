@@ -526,7 +526,9 @@ export function Kod() {
                               ? "Sürüyor…"
                               : s.break_verify.durum === "failed"
                                 ? "Tamamlanamadı"
-                                : "—"}
+                                : s.break_verify.durum === "not_applicable"
+                                  ? "Uygulanamaz (mutasyon yok)"
+                                  : "—"}
                       </td>
                       <td className="sutun-tarih sutun-ikincil" data-etiket="Oluşturma">
                         {tarih(s.olusturma)}
