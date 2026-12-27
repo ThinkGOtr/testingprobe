@@ -268,6 +268,15 @@ def _tasarim_modellerini_gecersizle(
 def supersede_reviews(session: Session, req_id: uuid.UUID, actor: Actor) -> None:
     for rr in active_reviews(session, req_id):
         transition(session, rr, "superseded", actor, rr.durum)
+    # B2: portalda yazılan PO cevapları geçersizlenen incelemenin sorularına aittir; yeni
+    # incelemenin aynı kimlikli sorusuna (Q1…) bağlanmasın. Jira kanallı cevaplar korunur.
+    req = session.get(Requirement, req_id)
+    if req is not None and any(_portal_cevabi_mi(c) for c in req.po_cevaplari or []):
+        req.po_cevaplari = [c for c in req.po_cevaplari or [] if not _portal_cevabi_mi(c)]
+
+
+def _portal_cevabi_mi(c: Any) -> bool:
+    return isinstance(c, Mapping) and c.get("kanal") == "portal"
 
 
 def findings_of(
@@ -866,7 +875,9 @@ def review_comment(
             gosterim = " / ".join(
                 p.strip() for p in (son_hal.get(hedef) or "").splitlines() if p.strip()
             )
-            satirlar.append(f"- {hedef_ad(hedef)}: {gosterim[:500] or '(madde kaldırıldı)'}")
+            if len(gosterim) > 500:
+                gosterim = gosterim[:499].rstrip() + "…"
+            satirlar.append(f"- {hedef_ad(hedef)}: {gosterim or '(madde kaldırıldı)'}")
     if ozet:
         if degisen:
             # Ön inceleme özgün metne göre yapıldı; düzeltilen maddeler için özet bayat olabilir.
@@ -1551,7 +1562,10 @@ def run_consistency(engine: Engine, job_id: uuid.UUID, yuk: dict[str, Any]) -> d
 # B10: kullanıcının gördüğü davranışı (mesaj, buton, uyarı, ekran) anlatan öneri metni.
 _ARAYUZ_DAVRANISI = re.compile(
     r"gösteril|görüntülen|görünür|buton|düğme|mesaj|uyarı|hata metni|ekran|pasif|"
-    r"devre dışı|tıkla|basıl|\bform\b|sayfa",
+    r"devre dışı|tıkla|basıl|\bform\b|sayfa|"
+    # İngilizce dokümanlar
+    r"\bis (?:shown|displayed)\b|\bdisplay|\bvisible\b|\bbutton|\bmessage|\bwarning|"
+    r"\berror (?:text|message)|\bscreen\b|\bdisabled\b|\bclick|\bpage\b",
     re.IGNORECASE,
 )
 _ARAYUZ_KATMANLARI = frozenset({"web", "desktop", "mobile"})
@@ -2525,6 +2539,14 @@ def _po_kaydet(s: Session, req: Requirement, onaylayan: str, zaman: datetime, ka
 
 
 PO_CEVAP_UST_SINIR = 4000
+# Ö2: kontrol karakterleri (sekme / satır sonu hariç) reddedilir (ci/parse.py CTRL_RE ile aynı).
+_KONTROL_KARAKTERI = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _cevap_metni(ham: Any) -> str:
+    """Satır sonlarını koruyarak sadeleştirir (liste biçimli cevap düzleşmez)."""
+    satirlar = [" ".join(s.split()) for s in str(ham or "").replace("\r\n", "\n").split("\n")]
+    return "\n".join(satirlar).strip("\n").strip()
 
 
 def portal_po_answers(
@@ -2535,14 +2557,17 @@ def portal_po_answers(
     Jira yolundaki PO yorumuyla aynı veri modeli (`{id, yazar, metin, zaman}`; metin
     ``Qn: cevap``) kullanılır: `serialize.map_po_answers` soruya eşler, case üretimi / tasarım
     modeli / derinleştirme girdisi (`cases.service._po_cevaplari_metni`) Jira cevabı gibi okur.
-    Yalnız etkin ön incelemenin soru kimlikleri kabul edilir; boş cevap atlanır.
+    Yalnız etkin ön incelemenin soru kimlikleri kabul edilir; boş cevap atlanır. Kayıt soru
+    kimliğini (`soru`) ve etkin incelemeyi (`inceleme`) yapısal alan olarak taşır: eşleme metni
+    bölmez (cevap içinde "Q3:" geçse de) ve başka incelemenin aynı kimlikli sorusuna bağlanmaz.
     """
     if not cevaplar:
         return []
     aktif = active_reviews(s, req.id)
+    rr = aktif[-1] if aktif else None
     gecerli = {
         str(q.get("id") or "").upper(): str(q.get("id") or "")
-        for q in (aktif[-1].sorular if aktif else [])
+        for q in (rr.sorular if rr is not None else [])
         if isinstance(q, Mapping)
     }
     out: list[dict[str, Any]] = []
@@ -2550,7 +2575,9 @@ def portal_po_answers(
         qid = gecerli.get(str(ham_id or "").strip().upper())
         if qid is None:
             raise FlowInputError(f"Ön incelemede böyle bir soru yok: {str(ham_id)[:20]}")
-        metin = " ".join(str(ham_metin or "").split())
+        if _KONTROL_KARAKTERI.search(str(ham_metin or "")):
+            raise FlowInputError(f"{qid} cevabında izin verilmeyen kontrol karakteri var")
+        metin = _cevap_metni(ham_metin)
         if not metin:
             continue
         if len(metin) > PO_CEVAP_UST_SINIR:
@@ -2559,13 +2586,16 @@ def portal_po_answers(
             {
                 "id": f"portal:{qid}",
                 "yazar": yazar,
+                "soru": qid,
+                "cevap": metin,
                 "metin": f"{qid}: {metin}",
                 "zaman": zaman.isoformat(),
                 "kanal": "portal",
+                "inceleme": str(rr.id) if rr is not None else None,
             }
         )
     sira = {k: i for i, k in enumerate(gecerli.values())}
-    out.sort(key=lambda c: sira.get(str(c["id"]).split(":", 1)[1], 0))
+    out.sort(key=lambda c: sira.get(c["soru"], 0))
     return out
 
 
@@ -2603,7 +2633,7 @@ def po_approve_portal(
             f"requirement:{req.id}",
             {
                 "kanal": "portal",
-                "sorular": [str(c["id"]).split(":", 1)[1] for c in po_cevaplari],
+                "sorular": [c["soru"] for c in po_cevaplari],
                 "cevaplar_hash": content_hash([c["metin"] for c in po_cevaplari]),
             },
         )

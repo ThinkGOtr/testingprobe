@@ -409,6 +409,8 @@ export interface Bulgu {
   severity: "blocking" | "warning";
   mevcut_doc_text: string | null;
   suggested_doc_text: string | null;
+  /** B10: öneri istemci kapsamı eksik olduğu için geri tutulduysa nedeni (yoksa null/undefined). */
+  oneri_geri_tutuldu?: string | null;
   karar: BulguKarari | null;
   karar_metni: string | null;
   gerekce: string | null;

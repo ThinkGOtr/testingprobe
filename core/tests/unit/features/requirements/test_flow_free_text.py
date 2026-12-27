@@ -764,11 +764,12 @@ def test_b2_serbest_metinde_po_soru_cevaplari_portalda_yazilir_ve_uretime_akar(
     assert g["durum"] == "po_approved"
     sorular = {q["id"]: q for q in g["on_inceleme"]["questions"]}
     assert sorular["Q1"]["cevap"] == "6 öde 1 bedava."
-    assert sorular["Q3"]["cevap"] == "Boş sepet mesajı gösterilir, sayaç 0 olur."
+    # Satır sonu korunur (liste biçimli cevap düzleşmez); satır içi boşluk sadeleşir.
+    assert sorular["Q3"]["cevap"] == "Boş sepet mesajı gösterilir,\nsayaç 0 olur."
     assert sorular["Q2"]["cevap"] is None  # boş cevap yazılmaz
     assert [c["metin"] for c in g["po_cevaplari"]] == [
         "Q1: 6 öde 1 bedava.",
-        "Q3: Boş sepet mesajı gösterilir, sayaç 0 olur.",
+        "Q3: Boş sepet mesajı gösterilir,\nsayaç 0 olur.",
     ]
     assert all(c["kanal"] == "portal" for c in g["po_cevaplari"])
     with new_session() as s:
@@ -853,6 +854,11 @@ def test_b10_oneri_kapsam_kurali_birim() -> None:
     assert istemci_katmani("e2e/pages/LoginPage.ts") is None
     assert istemci_katmani("web/tests/login.test.tsx") is None
     assert istemci_katmani("README.md") is None
+    # Review Ö5: yalnız ilk iki klasör; derindeki paket adı ve `client` katman değildir.
+    assert istemci_katmani("apps/web/src/LoginPage.tsx") == "web"
+    assert istemci_katmani("src/main/java/com/acme/web/LoginController.java") is None
+    assert istemci_katmani("src/main/java/com/acme/client/Http.java") is None
+    assert istemci_katmani("client/src/App.tsx") is None
 
     def bulgu(oneri: str | None, tur: str = "missing_in_doc") -> dict[str, Any]:
         return {
@@ -868,6 +874,9 @@ def test_b10_oneri_kapsam_kurali_birim() -> None:
     f = bulgu(oneri)
     assert withhold_unchecked_suggestion(f, Verification(True), gorulen, set())
     assert f["suggested_doc_text"] is None
+    # İngilizce doküman da kapsanır.
+    f = bulgu("AC3: A validation error message is shown when the field is empty.")
+    assert withhold_unchecked_suggestion(f, Verification(True), gorulen, set())
     # Web okunduysa öneri kalır.
     f = bulgu(oneri)
     assert not withhold_unchecked_suggestion(
@@ -883,3 +892,73 @@ def test_b10_oneri_kapsam_kurali_birim() -> None:
     )
     assert not withhold_unchecked_suggestion(bulgu(oneri), Verification(False), gorulen, set())
     assert not withhold_unchecked_suggestion(bulgu(oneri), Verification(True), set(), set())
+
+
+def test_b2_eski_inceleme_cevabi_yeni_incelemenin_ayni_kimlikli_sorusuna_baglanmaz(
+    api: TestClient, analist: Any, engine: Engine, make_user
+) -> None:
+    """Review Ö1: cevaplı PO onayı → içerik değişir (gereksinim `new`) → yeni inceleme aynı
+    kimlikli soruları (Q1…) üretir; eski portal cevabı yeni soruya bağlanmaz, alan açık kalır."""
+    from tp_core.features.requirements import flow
+    from tp_core.models import Requirement
+
+    d = _serbest_pending_po(api, engine)
+    rid = d["id"]
+    po = make_user("po")
+    login(api, po)
+    r = api.post(
+        f"/requirements/{rid}/po-approve",
+        json={"icerik_hash": d["icerik_hash"], "cevaplar": {"Q1": "Eski cevap"}},
+    )
+    assert r.status_code == 200, r.text
+    with new_session() as s:
+        req = s.get(Requirement, r.json()["id"])
+        assert req is not None
+        flow.apply_content_change(
+            s, req, SERBEST["baslik"], SERBEST["aciklama"], SERBEST["ac"], "test", sebep="test"
+        )
+        assert req.durum == "new" and req.po_cevaplari == []
+        s.commit()
+    login(api, make_user("analyst"))
+    assert api.post(f"/requirements/{rid}/review").status_code == 202
+    run_jobs(engine)
+    d2 = api.get(f"/requirements/{rid}").json()
+    assert d2["on_inceleme"]["id"] != r.json()["on_inceleme"]["id"]
+    sorular = {q["id"]: q for q in d2["on_inceleme"]["questions"]}
+    assert "Q1" in sorular and sorular["Q1"]["cevap"] is None
+    assert d2["po_cevaplari"] == []
+
+
+def test_b2_po_cevabi_girdi_sinirlari_ve_satir_sonlari(
+    api: TestClient, analist: Any, engine: Engine, make_user
+) -> None:
+    """Review Ö2/Ö3: kontrol karakteri ve uzun soru kimliği 422; satır sonları korunur; cevap
+    içinde başka soru etiketi ("Q3:") geçse de cevap yazıldığı soruda kalır."""
+    d = _serbest_pending_po(api, engine)
+    rid = d["id"]
+    login(api, make_user("po"))
+    yol = f"/requirements/{rid}/po-approve"
+    h = d["icerik_hash"]
+    assert api.post(yol, json={"icerik_hash": h, "cevaplar": {"Q1": "a\x07b"}}).status_code == 422
+    assert api.post(yol, json={"icerik_hash": h, "cevaplar": {"Q" * 11: "a"}}).status_code == 422
+    assert api.post(yol, json={"icerik_hash": h, "cevaplar": {"Q1": "x" * 4001}}).status_code == 422
+    r = api.post(
+        yol, json={"icerik_hash": h, "cevaplar": {"Q1": "Evet, Q3: ile aynı.\r\n- madde  1\n- 2"}}
+    )
+    assert r.status_code == 200, r.text
+    sorular = {q["id"]: q for q in r.json()["on_inceleme"]["questions"]}
+    assert sorular["Q1"]["cevap"] == "Evet, Q3: ile aynı.\n- madde 1\n- 2"
+    assert sorular["Q3"]["cevap"] is None
+    [kayit] = r.json()["po_cevaplari"]
+    assert kayit["soru"] == "Q1" and kayit["inceleme"] == r.json()["on_inceleme"]["id"]
+
+
+def test_b2_map_po_answers_portal_kaydini_bolmez_ve_incelemeye_baglar() -> None:
+    from tp_core.features.requirements.serialize import map_po_answers
+
+    sorular = [{"id": "Q1"}, {"id": "Q3"}]
+    portal = {"kanal": "portal", "soru": "Q1", "cevap": "Q3: ile aynı", "inceleme": "r1"}
+    jira = {"metin": "Q1: jira bir Q3: jira üç"}
+    assert map_po_answers(sorular, [portal], "r1") == {"Q1": "Q3: ile aynı"}
+    assert map_po_answers(sorular, [portal], "r2") == {}
+    assert map_po_answers(sorular, [jira], "r2") == {"Q1": "jira bir", "Q3": "jira üç"}

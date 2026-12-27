@@ -542,7 +542,17 @@ yeni turda aynı fark tekrar raporlanırsa yeni kopya `stale` ("aynı bulgu önc
 Tam inceleme ve gerçek içerik değişikliği bulguları yine `stale` yapar. Detayda
 `on_inceleme.questions[].kararla_cozuldu: string|null`: soru güncel döngüde `fix_doc` /
 `accept_difference` kararıyla kapandıysa açıklama (ör. "doküman düzeltmesiyle cevaplandı: F1 (tur
-1)"); bu sorular PO yorumunda sorulmaz, "Çözüldü" başlığında bilgi için listelenir. `failed`
+1)"); bu sorular PO yorumunda sorulmaz, "Çözüldü" başlığında bilgi için listelenir.
+`on_inceleme.ozet_sonra_degisen: string[]` (B11): ön inceleme özeti özgün metne göredir; sonradan
+doküman düzeltmesiyle değişen maddeler (`"AC3"`, `"Açıklama"`). PO yorumu bu maddelerin son hal
+metnini özetten önce deterministik olarak yazar (yeniden model çağrısı yok). Portal PO cevabı
+kaydı (B2) `soru` ve `inceleme` (etkin ön inceleme kimliği) taşır; yalnız o incelemenin sorusuna
+eşlenir, inceleme geçersizlenince (`supersede`) portal kanallı cevaplar silinir. Bulgu
+`oneri_geri_tutuldu: string|null` (B10): kullanıcının gördüğü davranışı anlatan
+(`missing_in_doc` / `doc_vs_code` / `missing_in_code`) öneri, denetimde aramada çıkan bir arayüz
+istemcisinin (ilk iki yol bölümü web/desktop/mobile) hiçbir dosyası okunmadıysa geri tutulur:
+`suggested_doc_text` null, neden `observed`'a ve `dogrulama` izine (`kind: istemci_kapsami`) yazılır;
+analist düzeltme metnini kendisi yazar (replay'de araç izi olmadığından etkisiz). `failed`
 gereksinimde (case üretimi hatası) PO onayı `onaylanan_hash` güncel içerikle eşleşiyorsa `po.durum`
 `approved` döner; eşleşmiyorsa `not_requested`. `case-metrics` yanıtında `uyarilar: string[]`
 (Faz 5: ölçüm de varsayılan da yoksa "Manuel baz değer girilmedi (bu story için ölçüm yok,

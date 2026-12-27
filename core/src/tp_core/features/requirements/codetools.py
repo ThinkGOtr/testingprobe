@@ -24,10 +24,11 @@ MAX_SEARCH_RESULTS = 50
 MAX_LINES = 400
 MAX_LIST = 300
 
-# B10: istemci katmanları (web / desktop / mobile / api). Yol bölümü adlarından (klasör) türetilir;
-# eşleşmeyen yol hiçbir katmana atanmaz (bilinmeyen = kural dışı). Sıra önemlidir: ilk eşleşen.
+# B10: istemci katmanları (web / desktop / mobile / api). Yalnız ilk iki yol bölümünün (klasör)
+# adından türetilir (`web/…`, `apps/web/…`); derindeki paket adları (Java `com/acme/web/…`)
+# katman sayılmaz. Eşleşmeyen yol hiçbir katmana atanmaz (bilinmeyen = kural dışı).
 _KATMAN_ADLARI: tuple[tuple[str, frozenset[str]], ...] = (
-    ("web", frozenset({"web", "frontend", "webapp", "web-app", "ui", "spa", "portal", "client"})),
+    ("web", frozenset({"web", "frontend", "webapp", "web-app", "ui", "spa", "portal"})),
     ("desktop", frozenset({"desktop", "wpf", "winforms", "electron", "masaustu"})),
     ("mobile", frozenset({"mobile", "android", "ios", "mobil"})),
     ("api", frozenset({"api", "backend", "server", "service", "services", "sunucu"})),
@@ -39,12 +40,12 @@ _KATMAN_DISI = frozenset({"test", "tests", "e2e", "spec", "specs", "__tests__", 
 def istemci_katmani(path: str) -> str | None:
     """Yolun ait olduğu istemci katmanı (`web`, `desktop`, `mobile`, `api`) ya da None.
 
-    Yol bölümleri küçük harfle, soldan sağa okunur; test/araç klasöründeki dosya katman dışıdır.
+    Yalnız ilk iki klasör adı okunur (küçük harf); test/araç klasöründeki dosya katman dışıdır.
     """
     bolumler = [b.lower() for b in path.strip().lstrip("/").split("/")[:-1]]
     if any(b in _KATMAN_DISI or b.startswith("e2e") for b in bolumler):
         return None
-    for b in bolumler:
+    for b in bolumler[:2]:
         for ad, adlar in _KATMAN_ADLARI:
             if b in adlar:
                 return ad

@@ -391,12 +391,14 @@ function GereksinimDetayTam() {
                                 {s.kararla_cozuldu}
                               </p>
                             ) : s.cevap ? (
-                              <p className="cevap">↳ {s.cevap}</p>
+                              <p className="cevap" style={{ whiteSpace: "pre-line" }}>
+                                ↳ {s.cevap}
+                              </p>
                             ) : (
                               <p className="soluk kucuk">
                                 {g.po.durum !== "approved"
                                   ? "Cevap bekleniyor"
-                                  : poCevaplari.length > 0
+                                  : poCevaplari.length > 0 && g.kaynak === "jira"
                                     ? "PO Jira'da yanıtladı (aşağıda)"
                                     : "Ayrı cevap yazılmadı; PO içeriği onayladı."}
                               </p>

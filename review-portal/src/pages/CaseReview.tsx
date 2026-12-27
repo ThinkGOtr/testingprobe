@@ -1267,7 +1267,8 @@ export function CaseReview({ yeniRotasi = false }: { yeniRotasi?: boolean } = {}
           eylemler={
             <>
               <GherkinIndir requirementId={id} anahtar={g?.jira_key ?? id} caseler={liste} />
-              {kisitli ? null : yayinYetkili ? (
+              {/* B3: serbest metinde Jira story'si yok, yayın çıkmaz sokak: düğme gösterilmez. */}
+              {kisitli || g?.kaynak === "free_text" ? null : yayinYetkili ? (
                 <Link className={`dugme ${yayinBirincil ? "dugme-birincil" : "dugme-ikincil"}`} to={yayinYolu}>
                   Yayın önizleme
                 </Link>

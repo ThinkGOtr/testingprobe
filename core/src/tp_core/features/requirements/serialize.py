@@ -229,7 +229,9 @@ _SORU_ETIKETI = re.compile(r"(?<![\w])Q(\d{1,2})\s*[:.)\-–]\s*", re.IGNORECASE
 
 
 def map_po_answers(
-    sorular: Sequence[dict[str, Any]], cevaplar: Sequence[dict[str, Any]]
+    sorular: Sequence[dict[str, Any]],
+    cevaplar: Sequence[dict[str, Any]],
+    inceleme: str | None = None,
 ) -> dict[str, str]:
     """PO yorumlarındaki ``Qn: …`` bölümlerini soru kimliklerine eşler (deterministik).
 
@@ -240,6 +242,15 @@ def map_po_answers(
     gecerli = {str(q.get("id") or "").upper() for q in sorular}
     out: dict[str, list[str]] = {}
     for c in cevaplar:
+        if c.get("kanal") == "portal":
+            # Portal kaydı (B2) soruyu yapısal alanda taşır; metin bölünmez ("Q3:" içerse de) ve
+            # yalnız yazıldığı incelemeye aittir (`inceleme` verildiyse).
+            qid = str(c.get("soru") or "").upper()
+            cevap = str(c.get("cevap") or "").strip()
+            ayni_inceleme = inceleme is None or c.get("inceleme") in (None, inceleme)
+            if qid in gecerli and ayni_inceleme and cevap:
+                out.setdefault(qid, []).append(cevap)
+            continue
         metin = str(c.get("metin") or "")
         eslesmeler = list(_SORU_ETIKETI.finditer(metin))
         for i, m in enumerate(eslesmeler):
@@ -259,7 +270,7 @@ def _on_inceleme(s: Session, req: Requirement) -> dict[str, Any] | None:
         return None
     rr = aktif[-1]
     ek = s.get(RequirementReviewEk, rr.id)
-    cevaplar = map_po_answers(rr.sorular, req.po_cevaplari or [])
+    cevaplar = map_po_answers(rr.sorular, req.po_cevaplari or [], str(rr.id))
     degisen = (
         changed_targets(ek.aciklama, ek.kabul_kriterleri, req.aciklama, req.kabul_kriterleri)
         if ek is not None
@@ -467,6 +478,15 @@ def finding_out(
         "severity": f.severity,
         "mevcut_doc_text": ek.mevcut_doc_text if ek else None,
         "suggested_doc_text": ek.ai_onerisi if ek else f.onerilen_metin,
+        # B10: öneri istemci kapsamı eksik diye geri tutulduysa nedeni (portal ipucu).
+        "oneri_geri_tutuldu": next(
+            (
+                str(c.get("neden") or "")
+                for c in (ek.dogrulama if ek else []) or []
+                if isinstance(c, dict) and c.get("kind") == "istemci_kapsami"
+            ),
+            None,
+        ),
         "karar": f.analist_karari,
         "karar_metni": f.onerilen_metin if f.analist_karari == "fix_doc" else None,
         "gerekce": f.gerekce,

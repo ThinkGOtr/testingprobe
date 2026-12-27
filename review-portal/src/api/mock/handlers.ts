@@ -820,9 +820,20 @@ function poOnayla(id: string, govde: unknown): GereksinimDetay {
   const cevaplar: Array<[string, string]> = [];
   if (hamCevaplar && typeof hamCevaplar === "object") {
     for (const [ham, deger] of Object.entries(hamCevaplar as Record<string, unknown>)) {
+      // core ile aynı sınırlar: soru kimliği ≤ 10, cevap ≤ 4000, kontrol karakteri yok (satır sonu korunur).
+      if (ham.length > 10) throw new ApiError(422, "Soru kimliği en fazla 10 karakter olabilir.");
+      const ham2 = String(deger ?? "");
+      // eslint-disable-next-line no-control-regex
+      if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(ham2)) throw new ApiError(422, "Cevapta izin verilmeyen kontrol karakteri var.");
+      if (ham2.length > 4000) throw new ApiError(422, "Cevap en fazla 4000 karakter olabilir.");
       const soru = sorular.find((q) => q.id.toUpperCase() === ham.trim().toUpperCase());
       if (!soru) throw new ApiError(422, `Ön incelemede böyle bir soru yok: ${ham}`);
-      const m = String(deger ?? "").replace(/\s+/g, " ").trim();
+      const m = ham2
+        .replace(/\r\n/g, "\n")
+        .split("\n")
+        .map((s) => s.replace(/\s+/g, " ").trim())
+        .join("\n")
+        .trim();
       if (m) cevaplar.push([soru.id, m]);
     }
   }

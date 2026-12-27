@@ -186,7 +186,8 @@ describe("mock: review (P8) ve denetim (P9) akışı", () => {
     expect(kodBagi).toHaveAttribute("href", "/kod");
     expect(kodBagi.closest("p, div")).toHaveTextContent("onaylı case'lerden kod üretin");
     expect(screen.queryByRole("link", { name: "Yayın önizleme →" })).toBeNull();
-    expect(screen.getByRole("link", { name: "Yayın önizleme" })).toHaveClass("dugme-ikincil");
+    // Yayın düğmesi de gizli (çıkmaz sokak).
+    expect(screen.queryByRole("link", { name: "Yayın önizleme" })).toBeNull();
   });
 
   it("durum şeridi: sayılar ve bölüm bağlantıları; tek birincil eylem", async () => {
