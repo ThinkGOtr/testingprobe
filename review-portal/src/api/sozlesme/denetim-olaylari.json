@@ -85,6 +85,7 @@
   "ci.github_artifacts_mirrored",
   "ci.github_dispatch_recovered",
   "ci.github_dispatched",
+  "ci.nightly_skipped",
   "ci.pr_comment",
   "ci.queued",
   "ci.started",
