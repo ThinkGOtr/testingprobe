@@ -147,6 +147,23 @@ describe("IA-13 Kod üretimi: dikkat nedeni ve grup", () => {
     expect(ilkCumle("x".repeat(200))).toHaveLength(140);
   });
 
+  it("B14: eksik metotta önerilen imza bağlantının yanında; diğer engellerde yok", () => {
+    const imza = "LoginPage.expectSubmitDisabled(): Promise<void>";
+    const eksik = dikkatNedeni(
+      script({ durum: "blocked", engel: { tur: "missing_method", neden: "S5: eksik metot", onerilen_imzalar: [imza] } }),
+    )!;
+    expect(eksik.eylem).toEqual({ tur: "baglanti", etiket: "Page object'e metot ekle (script'i aç)", yol: "/kod/s1" });
+    expect(eksik.onerilenImzalar).toEqual([imza]);
+    // Alan yoksa (eski core) boş; başka engel türünde gösterilmez.
+    expect(dikkatNedeni(script({ durum: "blocked", engel: { tur: "missing_method", neden: null } }))!.onerilenImzalar).toEqual([]);
+    expect(
+      dikkatNedeni(script({ durum: "blocked", engel: { tur: "unknown_method", neden: null, onerilen_imzalar: [imza] } }))!.onerilenImzalar,
+    ).toEqual([]);
+    // Uyarlayıcı: core `engel.onerilen_imzalar` metin listesi; metin olmayanlar ve tekrarlar atılır.
+    const uyarlanan = scriptUyarla({ id: "s9", durum: "blocked", engel: { tur: "missing_method", neden: "x", onerilen_imzalar: [imza, 3, null, imza] } });
+    expect(uyarlanan.engel).toEqual({ tur: "missing_method", neden: "x", onerilen_imzalar: [imza] });
+  });
+
   it("B6: eski ortam hatası ve yerine yenisi geçmiş hata dikkatten düşer; defect ve eksik metot düşmez", () => {
     const simdi = Date.parse("2026-12-27T10:00:00Z");
     const ortam = script({ id: "a1", durum: "failed", platform: "android", case_ids: ["c1"], olusturma: "2026-12-22T09:00:00Z", engel: { tur: "environment", neden: "app-mcp'ye bağlanılamadı" } });
@@ -174,23 +191,6 @@ describe("IA-13 Kod üretimi: dikkat nedeni ve grup", () => {
     expect(eskiHataMi(ikili, [ikili, yeni], simdi)).toBe(false);
     expect(eskiHataMi(ikili, [ikili, yeni, { ...yeni, id: "a3", case_ids: ["c2"] }], simdi)).toBe(true);
     expect(eskiHataMi(taze, [taze, { ...yeni, durum: "closed" }], simdi)).toBe(false);
-  });
-
-  it("B14: eksik metotta önerilen imza bağlantının yanında; diğer engellerde yok", () => {
-    const imza = "LoginPage.expectSubmitDisabled(): Promise<void>";
-    const eksik = dikkatNedeni(
-      script({ durum: "blocked", engel: { tur: "missing_method", neden: "S5: eksik metot", onerilen_imzalar: [imza] } }),
-    )!;
-    expect(eksik.eylem).toEqual({ tur: "baglanti", etiket: "Page object'e metot ekle (script'i aç)", yol: "/kod/s1" });
-    expect(eksik.onerilenImzalar).toEqual([imza]);
-    // Alan yoksa (eski core) boş; başka engel türünde gösterilmez.
-    expect(dikkatNedeni(script({ durum: "blocked", engel: { tur: "missing_method", neden: null } }))!.onerilenImzalar).toEqual([]);
-    expect(
-      dikkatNedeni(script({ durum: "blocked", engel: { tur: "unknown_method", neden: null, onerilen_imzalar: [imza] } }))!.onerilenImzalar,
-    ).toEqual([]);
-    // Uyarlayıcı: core `engel.onerilen_imzalar` metin listesi; metin olmayanlar ve tekrarlar atılır.
-    const uyarlanan = scriptUyarla({ id: "s9", durum: "blocked", engel: { tur: "missing_method", neden: "x", onerilen_imzalar: [imza, 3, null, imza] } });
-    expect(uyarlanan.engel).toEqual({ tur: "missing_method", neden: "x", onerilen_imzalar: [imza] });
   });
 });
 

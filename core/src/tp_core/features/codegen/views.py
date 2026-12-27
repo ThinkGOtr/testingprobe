@@ -383,7 +383,16 @@ def _break_verify(sc: Script, cg: ScriptCodegen) -> dict[str, Any]:
         {"ad": ad, "sonuc": "pending", "run_id": None, "zaman": None}
         for ad in ("baseline", "broken", "restored")
     ]
-    return {"durum": cg.break_durum, "asamalar": asamalar, "neden": kd.get("neden")}
+    if cg.break_durum == "not_applicable" and not kd.get("mutasyonlar"):
+        asamalar = []  # B22: koşu yapılmadı (uygun mutasyon yok)
+    return {
+        "durum": cg.break_durum,
+        "asamalar": asamalar,
+        "neden": kd.get("neden"),
+        # B22: denenen mutasyonlar `{kod, ad, sonuc: pending|yakalandi|yesil|etkisiz|hata}`;
+        # `etkisiz`: yeşil kaldı ama testin verisine uygulanabilirliği belirlenemedi (Ö3).
+        "mutasyonlar": list(kd.get("mutasyonlar") or []),
+    }
 
 
 log = logging.getLogger(__name__)
@@ -750,6 +759,13 @@ def uyarilar(sc: Script, cg: ScriptCodegen) -> list[str]:
         out.append("Kırarak doğrulama henüz yapılmadı (merge öncesi önerilir).")
     if cg.break_durum == "weak":
         out.append("Zayıf test: uygulama kırıldığında test yeşil kaldı.")
+    if cg.break_durum == "not_applicable":
+        out.append(
+            "Mutasyon etkisiz/uygulanamaz: testin verisinin mutasyondan etkilendiği belirlenemedi "
+            "(zayıf test değil)."
+            if (sc.kirma_dogrulama or {}).get("mutasyonlar")
+            else "Kırarak doğrulama uygulanamaz: testin alanı için mutasyon yok (zayıf test değil)."
+        )
     return out
 
 

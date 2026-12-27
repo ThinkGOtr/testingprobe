@@ -560,6 +560,22 @@ describe("Daha ayrıntılı incele ve otomatik yükseltme", () => {
     expect(ozet.closest("details")).not.toHaveAttribute("open");
   });
 
+  it("B25: rozeti 'Kaynakla doğrulandı' olan ön cevap otomatik yükseltilse de başlık 'doğrulanamadı' demez", async () => {
+    await oturumAc("analist");
+    const u = userEvent.setup();
+    yalnizPanel();
+    const p = await paneliAc(u);
+    isle(await sor(u, "Ön inceleme bekleyen kaç gereksinim var?"));
+    const kart = await within(p).findByRole("article", { name: "Ön cevap (model emin olmadığını belirtti)" }, { timeout: 5000 });
+    expect(within(kart).getByText("Kaynakla doğrulandı")).toBeInTheDocument();
+    expect(within(p).queryByText("Ön cevap (kaynakla doğrulanamadı)")).toBeNull();
+    expect(await within(p).findByTestId("asistan-bekleme")).toHaveTextContent("Ayrıntılı inceleme sürüyor…");
+    isle(asistanMockBekleyenler()[0]);
+    await within(p).findByRole("article", { name: "Ayrıntılı inceleme" }, { timeout: 5000 });
+    expect(within(p).getByText("Ön cevap (model emin olmadığını belirtti)", { selector: "summary" })).toBeInTheDocument();
+    expect(within(p).queryByText("Ön cevap (kaynakla doğrulanamadı)")).toBeNull();
+  });
+
   it("otomatik inceleme durdurulursa ön cevap kalır ve yeniden başlatılamaz notu görünür", async () => {
     await oturumAc("testci");
     const u = userEvent.setup();

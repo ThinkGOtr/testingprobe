@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 
 from tp_core.db import get_engine
 from tp_core.features.ci.projeler import her_projede
-from tp_core.features.codegen import kurulum_pr, service, views
+from tp_core.features.codegen import kirma, kurulum_pr, service, views
 from tp_core.features.codegen.toolchain import varsayilan_check_timeout_s
 from tp_core.features.otomasyon import otokod
 from tp_core.workflow.jobs import ANLIK_SERIT, JobContext, job_handler
@@ -34,7 +34,8 @@ from tp_core.workflow.jobs import ANLIK_SERIT, JobContext, job_handler
 # toolchain zinciri, `check_timeout_s()`); aksi halde en kötü durumda worker işi öldürür.
 AJAN_BUTCESI_S = 900  # doğrulama ajanı (≤25 araç çağrısı, iki tur) + sembol tablosu + forge
 URETIM_KONTROL_SAYISI = 2  # yerel kontrol + tek yeniden eşleme turunun kontrolü
-KIRMA_KONTROL_SAYISI = 3  # başlangıç (yeşil) + kırık (kırmızı) + geri alınmış (yeşil)
+# başlangıç (yeşil) + en çok MAKS_MUTASYON kırık deneme (B22) + geri alınmış (yeşil)
+KIRMA_KONTROL_SAYISI = 2 + kirma.MAKS_MUTASYON
 URETIM_ZAMAN_ASIMI_S = int(AJAN_BUTCESI_S + URETIM_KONTROL_SAYISI * varsayilan_check_timeout_s())
 KIRMA_ZAMAN_ASIMI_S = int(120 + KIRMA_KONTROL_SAYISI * varsayilan_check_timeout_s())
 

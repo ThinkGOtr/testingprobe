@@ -2173,6 +2173,16 @@ def _merge_kaydet(
         except Exception as exc:  # merge yapıldı; CI hatası denetime yazılır
             ci_run = None
             audit_on_commit(s, actor, "repair.ci_failed", f"script:{sid}", {"hata": str(exc)[:300]})
+        depo = sc.depo or ""
+    # B23: onarım main'i ilerletti; aynı depodaki açık TP test PR'larının dalı main'in gerisinde
+    # kaldı (eski kırmızı CI ile "merge kapısı kapalı"). Merge kaydı commit edildikten SONRA ayrı
+    # işlemde, en iyi çabayla dallar güncellenir (hata merge kaydını ve denetimini etkilemez).
+    from tp_core.features.codegen.service import main_ilerledi_sonra
+
+    main_ilerledi_sonra(
+        depo, merge_sha, f"Onarım PR #{number} merge edildi; main ilerledi",
+        aktor=actor, nesne=f"script:{sid}", onarim=True,
+    )  # fmt: skip
     return ci_run
 
 

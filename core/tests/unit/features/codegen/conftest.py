@@ -159,7 +159,8 @@ class FakeToolchain:
         if request.url.path == "/check":
             if self.check_status != 200:
                 return httpx.Response(self.check_status, json={"detail": "Commit bulunamadı"})
-            kirma = body.get("env", {}).get("BREAK_CAMPAIGN") == "1"
+            # B22: kırma kampanya bayrağıyla ya da mutasyon koduyla (`fault`, TP_FAULT) olabilir.
+            kirma = body.get("env", {}).get("BREAK_CAMPAIGN") == "1" or bool(body.get("fault"))
             sira = self.kirik if kirma else self.kontroller
             rapor = sira.pop(0) if sira else gecti()
             if callable(rapor):
