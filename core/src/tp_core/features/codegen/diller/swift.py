@@ -327,7 +327,9 @@ def build_context(
             "args": [(etiketler_[i], r._gizli_arg(a, gizli)) for i, a in enumerate(args)],
         }
 
-    steps = r.adim_gruplari(inp.mapping.get("step_mapping") or [], adimlar, maske, cagri)
+    steps = r.adim_gruplari(
+        inp.mapping.get("step_mapping") or [], adimlar, maske, cagri, case.get("test_data")
+    )
     expects = [cagri(e) for e in inp.mapping.get("expects") or []]
     story = inp.story_key if inp.story_key and r._STORY_RE.fullmatch(inp.story_key) else None
     dealer = r._pinned_dealer(inp.mapping, inp.dealers, LOGIN_METOTLARI)

@@ -383,7 +383,9 @@ def build_context(
             args = [_Arg(a, t) for a, t in zip(args, tur, strict=True)]
         return {"fixture": kotlin_ident(fixture_name(po)), "method": metot, "args": args}
 
-    steps = _r.adim_gruplari(inp.mapping.get("step_mapping") or [], adimlar, maske, cagri)
+    steps = _r.adim_gruplari(
+        inp.mapping.get("step_mapping") or [], adimlar, maske, cagri, case.get("test_data")
+    )
     expects = [cagri(e) for e in inp.mapping.get("expects") or []]
     story = inp.story_key if inp.story_key and _r._STORY_RE.fullmatch(inp.story_key) else None
     dealer = _r._pinned_dealer(inp.mapping, inp.dealers, LOGIN_METOTLARI | _r.LOGIN_METOTLARI)

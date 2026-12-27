@@ -219,3 +219,153 @@ def test_etiket_gizli_degeri_maskeler() -> None:
     g = render.adim_gruplari([m("S1"), m("S2")], adimlar, ("Gizli123!",), lambda i: i)
     assert len(g) == 1
     assert "Gizli123!" not in g[0]["label"]
+
+
+# --------------------------------------------------------------------------- B32
+# E2E 2026-12-28 Tur 4: serbest metin (v3) FT #1 — S2 kullanıcı adı, S3 parola, S4 Giriş yap üçü
+# de `LoginPage.login("bayi1", <parola>)`'ya eşlendi; v3 case değeri adımda değil `test_data`'da
+# taşıdığı (adım veriye ADIYLA atıf yaptığı) için B24 kuralı adımların argüman topladığını
+# göremedi, giriş üç kez yapıldı.
+
+V3_TEST_VERISI = [
+    {"name": "kullanici_adi", "value": "bayi1", "class": None},
+    {"name": "parola", "value": "Demo123!", "class": None},
+]
+
+
+def _grupla_v3(
+    eslemeler: list[dict[str, Any]], adimlar: dict[str, dict[str, Any]], td: Any = V3_TEST_VERISI
+) -> list:
+    g = render.adim_gruplari(eslemeler, adimlar, (), lambda i: (i["method"], tuple(i["args"])), td)
+    return [(x["label"].split(" — ")[0], x["calls"]) for x in g]
+
+
+def _login(sid: str) -> dict[str, Any]:
+    return {"step_id": sid, "po": "LoginPage", "method": "login", "args": ["bayi1", "Demo123!"]}
+
+
+def test_b32_v3_adla_atif_tek_giris() -> None:
+    """Adım verisi test verisinin adı (`kullanici_adi`, `parola`), S4 verisiz → tek çağrı."""
+    adimlar = {
+        "S2": {"action": "Kullanıcı adı alanına yaz", "data": "kullanici_adi"},
+        "S3": {"action": "Parola alanına yaz", "data": "parola"},
+        "S4": {"action": '"Giriş yap" düğmesine tıkla', "data": None},
+    }
+    es = [_login(s) for s in ("S2", "S3", "S4")]
+    assert _grupla_v3(es, adimlar) == [("S2–S4", [("login", ("bayi1", "Demo123!"))])]
+    # Sonraki ikinci "Giriş yap" (tetiklenmiş grup) ayrı çağrıdır.
+    adimlar["S5"] = dict(adimlar["S4"])
+    assert [s for s, _ in _grupla_v3([*es, _login("S5")], adimlar)] == ["S2–S4", "S5"]
+
+
+def test_b32_v3_eylemde_ad_tek_giris() -> None:
+    """Veri boş; eylem test verisinin adını Türkçe ekle anıyor ("kullanıcı adını", "parolayı")."""
+    adimlar = {
+        "S2": {"action": "Kullanıcı adı alanına kullanıcı adını yaz", "data": None},
+        "S3": {"action": "Parola alanına parolayı yaz", "data": ""},
+        "S4": {"action": "Giriş yap'a tıkla", "data": None},
+    }
+    es = [_login(s) for s in ("S2", "S3", "S4")]
+    assert [s for s, _ in _grupla_v3(es, adimlar)] == ["S2–S4"]
+
+
+def test_b32_kaynagi_gorunmeyen_zincir_birlesir() -> None:
+    """Hiçbir adım argümanın kaynağını göstermiyor (test verisine çözülemeyen ad): farklı eylemli
+    ardışık adımlar tek bileşik çağrıdır."""
+    adimlar = {
+        "S2": {"action": "Bayi hesabının kimliğini gir", "data": "bayi hesabı"},
+        "S3": {"action": "Gizli bilgiyi gir", "data": None},
+        "S4": {"action": "Oturumu başlat", "data": None},
+    }
+    es = [_login(s) for s in ("S2", "S3", "S4")]
+    assert [s for s, _ in _grupla_v3(es, adimlar, td=None)] == ["S2–S4"]
+
+
+def test_b32_ayni_eylem_tekrari_ayri_kalir() -> None:
+    """Kilitlenme testi: üç kez aynı eylem ("Hatalı parolayla giriş yap") → üç ayrı çağrı."""
+    adimlar = {f"S{i}": {"action": "Hatalı parolayla giriş yap", "data": None} for i in (2, 3, 4)}
+    es = [_login(s) for s in ("S2", "S3", "S4")]
+    assert len(_grupla_v3(es, adimlar, td=None)) == 3
+
+
+def test_b32_v3_render_tek_giris() -> None:
+    """Uçtan uca (ts): v3 biçimli ince adımlar tek adımlı testle aynı kod satırlarını üretir."""
+    kaynak_case, kaynak_esleme = golden_case(2), golden_mapping(2)
+    case, mapping = uc_adima_bol(kaynak_case, kaynak_esleme)
+    login = next(m for m in mapping["step_mapping"] if m["step_id"] == "S2")
+    u, p = login["args"][:2]
+    case["test_data"] = [{"name": "kullanici_adi", "value": u}, {"name": "parola", "value": p}]
+    for a in case["steps"]:
+        if a["id"] == "S2":
+            a.update(action="Kullanıcı adı alanına yaz", data="kullanici_adi")
+        elif a["id"] == "S3":
+            a.update(action="Parola alanına yaz", data="parola")
+    bolunmus = _uret("ts", "web", case, mapping)
+    tek = _uret("ts", "web", kaynak_case, kaynak_esleme)
+    assert _kod_satirlari(bolunmus.content) == _kod_satirlari(tek.content)
+    assert "S2–S4 — Kullanıcı adı alanına yaz; Parola alanına yaz" in bolunmus.content
+
+
+def _denetim(case: dict, mapping: dict) -> list[dict[str, Any]]:
+    from tp_core.features.codegen import checks
+
+    from .test_checks import symbols
+
+    return [b.as_dict() for b in checks.check_mapping(mapping, case, symbols()).bulgular]
+
+
+def _ince_v3(veriler: tuple[Any, Any, Any], eylemler: tuple[str, str, str] | None = None):
+    case, mapping = uc_adima_bol(golden_case(2), golden_mapping(2))
+    login = next(m for m in mapping["step_mapping"] if m["step_id"] == "S2")
+    u, p = login["args"][:2]
+    case["test_data"] = [{"name": "kullanici_adi", "value": u}, {"name": "parola", "value": p}]
+    for i, a in enumerate(x for x in case["steps"] if x["id"] in ("S2", "S3", "S4")):
+        a["data"] = veriler[i]
+        if eylemler:
+            a["action"] = eylemler[i]
+    return case, mapping
+
+
+def test_b32_denetim_birlesen_kosu_bulgusuz() -> None:
+    case, mapping = _ince_v3(("kullanici_adi", "parola", None))
+    assert not [b for b in _denetim(case, mapping) if "ardışık" in b["mesaj"]]
+
+
+def test_b32_denetim_birlesemeyen_bilesik_tekrar_bulgu() -> None:
+    """S2 iki argümanı da verdi (çağrı tek adımda tamam); S3/S4 verisiz farklı eylemler →
+    şablon birleştiremez, test girişi tekrarlardı → kod üretilmeden açık bulgu."""
+    case, mapping = uc_adima_bol(golden_case(2), golden_mapping(2))
+    login = next(m for m in mapping["step_mapping"] if m["step_id"] == "S2")
+    u, p = login["args"][:2]
+    for a in case["steps"]:
+        if a["id"] == "S2":
+            a.update(action="Giriş bilgilerini gir", data=f"{u} / {p}")
+        elif a["id"] == "S3":
+            a.update(action="Bilgileri kontrol et", data=None)
+    bulgular = [b for b in _denetim(case, mapping) if "ardışık" in b["mesaj"]]
+    assert len(bulgular) == 1
+    assert bulgular[0]["tur"] == "unverified_step"
+    assert bulgular[0]["step_id"] == "S2"
+    assert bulgular[0]["mesaj"].startswith(
+        "S2–S4: LoginPage.login aynı argümanlarla ardışık 3 adımda tekrar çağrılıyor"
+    )
+
+
+def test_b32_denetim_bilincli_tekrar_bulgusuz() -> None:
+    """Kendi verisiyle aynı argümanı yineleyen adım (aynı ürünü iki kez ekle) bulgu değildir."""
+    case = copy.deepcopy(golden_case(2))
+    mapping = copy.deepcopy(golden_mapping(2))
+    s3 = next(a for a in case["steps"] if a["id"] == "S3")
+    case["steps"] = [
+        *[a for a in case["steps"] if a["id"] in ("S1", "S2", "S3")],
+        {**s3, "id": "S4"},
+        *[{**a, "id": "S5"} for a in case["steps"] if a["id"] == "S4"],
+    ]
+    m3 = next(m for m in mapping["step_mapping"] if m["step_id"] == "S3")
+    m4 = next(m for m in mapping["step_mapping"] if m["step_id"] == "S4")
+    mapping["step_mapping"] = [
+        *[m for m in mapping["step_mapping"] if m["step_id"] in ("S1", "S2", "S3")],
+        {**m3, "step_id": "S4"},
+        {**m4, "step_id": "S5"},
+    ]
+    assert not [b for b in _denetim(case, mapping) if "ardışık" in b["mesaj"]]

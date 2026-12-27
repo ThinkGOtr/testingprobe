@@ -350,12 +350,53 @@ def _ham_cagri(item: Mapping[str, Any]) -> tuple[str, str, str]:
     )
 
 
-def _katki(adim: Mapping[str, Any] | None, args: Sequence[Any]) -> frozenset[int]:
-    """Adımın (eylem + veri metni) kaynağı olduğu çağrı argümanlarının sıraları."""
+_AD_KATLAMA = str.maketrans("ıiğüşöç", "iigusoc")
+
+
+def _ad_norm(metin: Any) -> str:
+    """Test verisi adı / adım metni karşılaştırma normu: Türkçe küçük harf, ASCII katlama
+    (`kullanici_adi` ≡ "Kullanıcı adı"), `_`/`-` boşluk, noktalama boşluk."""
+    from tp_core.features.codegen.normalize import tr_lower
+
+    m = tr_lower(unicodedata.normalize("NFC", str(metin or ""))).translate(_AD_KATLAMA)
+    return " ".join(re.sub(r"[\W_]+", " ", m).split())
+
+
+def _adim_metinleri(
+    adim: Mapping[str, Any] | None, test_verisi: Sequence[Mapping[str, Any]] = ()
+) -> list[str]:
+    """Adımın argüman kaynağı sayılan metinleri: veri + eylem + adımın ADIYLA atıf yaptığı v3
+    test verisi değerleri (B32).
+
+    v3 case girdiyi `test_data[].value`'da taşır; adım veriye adıyla atıf yapar (`data:
+    "kullanici_adi"` ya da eylemde "… parola değerini yaz"). Adım metninde değer geçmediği için
+    eski kural adımın hangi argümanı verdiğini göremiyor, bileşik çağrı (S2 kullanıcı adı, S3
+    parola, S4 Giriş yap → `login(u, p)`) üç ayrı çağrı olarak basılıyordu (3 kez giriş). Atıf:
+    adım verisi test verisinin adına eşit ya da ad (en az 3 harf) adım verisinde / eyleminde
+    sözcük başında geçiyor (Türkçe ek serbest: "parola" → "parolayı")."""
+    a = adim or {}
+    veri, eylem = str(a.get("data") or ""), str(a.get("action") or "")
+    metinler = [veri, eylem]
+    vn, en = f" {_ad_norm(veri)} ", f" {_ad_norm(eylem)} "
+    for v in test_verisi:
+        if not isinstance(v, Mapping) or not isinstance(v.get("value"), str):
+            continue
+        ad = _ad_norm(v.get("name"))
+        if len(ad) >= 3 and (vn.strip() == ad or f" {ad}" in vn or f" {ad}" in en):
+            metinler.append(v["value"])
+    return metinler
+
+
+def _katki(
+    adim: Mapping[str, Any] | None,
+    args: Sequence[Any],
+    test_verisi: Sequence[Mapping[str, Any]] = (),
+) -> frozenset[int]:
+    """Adımın (eylem + veri metni + adla atıf yaptığı test verisi) kaynağı olduğu çağrı
+    argümanlarının sıraları."""
     from tp_core.features.codegen.normalize import find_source
 
-    a = adim or {}
-    metinler = [str(a.get("data") or ""), str(a.get("action") or "")]
+    metinler = _adim_metinleri(adim, test_verisi)
     return frozenset(
         i
         for i, arg in enumerate(args)
@@ -369,23 +410,34 @@ def _veri_var_mi(adim: Mapping[str, Any] | None) -> bool:
     return bool(str((adim or {}).get("data") or "").strip())
 
 
-def _birlesir_mi(g: Mapping[str, Any], adim: Mapping[str, Any] | None, args: Sequence[Any]) -> bool:
-    """B24 (review tur 1 Ö1): bileşik çağrının sonraki adımı gruba katılır mı? Dar kural (emin
-    değilse ayrı çağrı):
+def _eylem_norm(adim: Mapping[str, Any] | None) -> str:
+    return " ".join(str((adim or {}).get("action") or "").casefold().split())
+
+
+def _birlesir_mi(
+    g: Mapping[str, Any], adim: Mapping[str, Any] | None, katki: frozenset[int], n_arg: int
+) -> bool:
+    """B24/B32: bileşik çağrının sonraki adımı gruba katılır mı? (Emin değilse ayrı çağrı.)
 
     1. Toplama: adım çağrıya grubun önceki adımlarının vermediği YENİ bir argüman veriyor (S2
        kullanıcı adı, S3 parola → `login(u, p)`).
-    2. Tetik: adımın verisi yok ve hiçbir argümanın kaynağı değil (ör. "Giriş yap'a bas"); grup
-       argümanlarını birden çok adımdan topladı ve henüz tetiklenmedi.
-
-    Kendi verisi olup yalnız aynı argümanı yineleyen adım ("Bir adet daha ekle (P-004×1)") ve
-    tek adımda tamamlanmış çağrıdan sonraki verisiz adım ("Tekrar giriş yap") ayrı çağrıdır."""
-    katki = _katki(adim, args)
-    if katki - g["_katki"]:
-        return not g["_tetik"]
-    if katki or _veri_var_mi(adim):
+    2. Bilinçli tekrar: adım kendi verisiyle grubun zaten verdiği argümanı yineliyor ("Bir adet
+       daha ekle (P-004×1)") ya da eylemi gruptaki bir eylemle aynı (kilitlenme testi: üç kez
+       "Hatalı parolayla giriş yap") → ayrı çağrı.
+    3. Kaynağı görünmeyen adım (hiçbir argümanın kaynağı değil: "Giriş yap'a bas" ya da veriye
+       çözülemeyen bir adla atıf): grup henüz tetiklenmediyse VE grup argümanları birden çok
+       adımdan topladıysa ya da grubun argümanlarının kaynağı tam görünmüyorsa (B32: v3 case,
+       değer test verisinde) gruba katılır. Verisiz adım grubu tetikler (sonraki verisiz adım
+       ayrı çağrıdır; kaynağı görünmeyen zincirde tetik yoktur, yalnız aynı eylem ayırır). Tek
+       adımda tamamlanmış çağrıdan sonraki verisiz adım ("Tekrar giriş yap") ayrı çağrıdır."""
+    if g["_tetik"] or _eylem_norm(adim) in g["_eylem_normlari"]:
         return False
-    return not g["_tetik"] and g["_katkili_adim"] >= 2
+    if katki - g["_katki"]:
+        return True
+    if katki:
+        return False
+    eksik = g["_katki"] != frozenset(range(n_arg))
+    return g["_katkili_adim"] >= 2 or eksik
 
 
 def _aralik(sidler: Sequence[str]) -> str:
@@ -406,6 +458,7 @@ def adim_gruplari(
     adimlar: Mapping[str, Mapping[str, Any]],
     maske: Iterable[str],
     cagri: Any,
+    test_verisi: Any = None,
 ) -> list[dict[str, Any]]:
     """Şablonun adım grupları: `[{sid, label, calls}]` (tüm diller aynı kuralı kullanır).
 
@@ -415,41 +468,49 @@ def adim_gruplari(
       `LoginPage.login(u, p)`) çağrı bir kez basılır; etiket aralığı gösterir (`S2–S4 — <eylem>;
       …`). Bileşik metodu her adım için yeniden çağırmak (3 kez giriş) hesap kilidi / hız sınırı
       olan sistemde testi bozar. Bilinçli tekrar ayrı çağrı kalır.
+    - B32: `test_verisi` (v3 `case.test_data`) verilirse adımın adıyla atıf yaptığı değerler de
+      adımın katkısı sayılır (`_adim_metinleri`).
     - Yalnız render katmanıdır: eşleme kaydı ve eşleme hash'i grupları değil eşleme satırlarını
       kullanır (`girdi_mapping_hash`).
     """
     maske = tuple(maske)
+    td = [v for v in (test_verisi or []) if isinstance(v, Mapping)]
     gruplar: list[dict[str, Any]] = []
     for m in eslemeler:
         sid = str(m.get("step_id"))
         args = list(m.get("args") or [])
         adim = adimlar.get(sid)
+        katki = _katki(adim, args, td)
         if gruplar and gruplar[-1]["sid"] == sid:
             g = gruplar[-1]
             g["calls"].append(cagri(m))
             g["_son"] = _ham_cagri(m)
-            g["_katki"] = _katki(adim, args)
-            g["_katkili_adim"] = 1 if g["_katki"] else 0
+            g["_katki"] = katki
+            g["_katkili_adim"] = 1 if katki else 0
             g["_tetik"] = False
             continue
         if (
             gruplar
+            and args
             and gruplar[-1]["_son"] == _ham_cagri(m)
             and sid not in gruplar[-1]["_sidler"]
-            and _birlesir_mi(gruplar[-1], adim, args)
+            and _birlesir_mi(gruplar[-1], adim, katki, len(args))
         ):
             g = gruplar[-1]
-            katki = _katki(adim, args)
             if katki:
                 g["_katki"] = g["_katki"] | katki
                 g["_katkili_adim"] += 1
-            else:
+            elif not _veri_var_mi(adim) and (
+                g["_katkili_adim"] >= 2 or g["_katki"] == frozenset(range(len(args)))
+            ):
+                # Tetik yalnız argümanlar görünür biçimde toplandıktan sonra (B32: kaynağı
+                # görünmeyen zincirde "Parolayı yaz" adımı tetik sayılmaz).
                 g["_tetik"] = True
             g["_sidler"].append(sid)
             g["_eylemler"].append(str((adim or {}).get("action") or ""))
+            g["_eylem_normlari"].add(_eylem_norm(adim))
             g["sid"] = sid
             continue
-        katki = _katki(adim, args)
         gruplar.append(
             {
                 "sid": sid,
@@ -457,6 +518,7 @@ def adim_gruplari(
                 "_son": _ham_cagri(m),
                 "_sidler": [sid],
                 "_eylemler": [str((adim or {}).get("action") or "")],
+                "_eylem_normlari": {_eylem_norm(adim)},
                 "_katki": katki,
                 "_katkili_adim": 1 if katki else 0,
                 "_tetik": False,
@@ -470,6 +532,7 @@ def adim_gruplari(
                 "sid": g["sid"],
                 "label": _maskeli(f"{_aralik(g['_sidler'])} — {eylem}", maske),
                 "calls": g["calls"],
+                "sidler": list(g["_sidler"]),
             }
         )
     return out
@@ -510,7 +573,9 @@ def build_context(inp: RenderInput, template_hash: str) -> dict[str, Any]:
             "args": _kosu_arglari(item, inp.dealers, frozenset({"login"}), gizli),
         }
 
-    steps = adim_gruplari(inp.mapping.get("step_mapping") or [], adimlar, maske, cagri)
+    steps = adim_gruplari(
+        inp.mapping.get("step_mapping") or [], adimlar, maske, cagri, case.get("test_data")
+    )
     expects = [cagri(e) for e in inp.mapping.get("expects") or []]
     story = inp.story_key if inp.story_key and _STORY_RE.fullmatch(inp.story_key) else None
     case_ref = f"{story or 'SERBEST'}-C{int(inp.sira_no)}"
@@ -791,7 +856,9 @@ def build_java_context(inp: RenderInput, platform: str, template_hash: str) -> d
             "args": _kosu_arglari(item, inp.dealers, LOGIN_METOTLARI, gizli),
         }
 
-    steps = adim_gruplari(inp.mapping.get("step_mapping") or [], adimlar, maske, cagri)
+    steps = adim_gruplari(
+        inp.mapping.get("step_mapping") or [], adimlar, maske, cagri, case.get("test_data")
+    )
     expects = [cagri(e) for e in inp.mapping.get("expects") or []]
     story = inp.story_key if inp.story_key and _STORY_RE.fullmatch(inp.story_key) else None
     gruplar = [JAVA_URETILEN_GRUBU, platform, f"tp-case-{inp.case_id}"] + ([story] if story else [])
