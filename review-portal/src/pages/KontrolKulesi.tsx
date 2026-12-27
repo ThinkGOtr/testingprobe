@@ -24,6 +24,7 @@ import { OrtamSuzgeci, suzgecOrtamlari, useOrtamlar } from "../components/Ortam"
 import { ortamMetni } from "../lib/ortam";
 import { TabloSarici } from "../components/tasarim";
 import { testAdiGoster } from "../lib/etiketler";
+import { acikDefectMi } from "../lib/kodDikkat";
 import { Sekmeler, useSekmeSecimi, type DetaySekmesi } from "../components/DetaySayfasi";
 
 /** IA-19: Kule bölüm sekmeleri (`?bolum=`); eski çapalar ilgili sekmeyi açar. */
@@ -43,7 +44,8 @@ export function platformDagilimi(scriptler: Script[]): { platform: Platform; top
       toplam: ps.length,
       pr_acik: ps.filter((s) => s.pr?.durum === "open").length,
       birlesti: ps.filter((s) => s.pr?.durum === "merged" || s.durum === "merged").length,
-      defect: ps.filter((s) => s.yerel_sinif === "defect_adayi").length,
+      // Tur 3: yalnız açık (triage kararı bekleyen) defect adayları; "Açık defect adayı" kutusuyla aynı kural.
+      defect: ps.filter(acikDefectMi).length,
     };
   });
 }
@@ -69,7 +71,7 @@ function PlatformDagilimiKarti({ scriptler, secim, acik }: { scriptler: Script[]
                 Birleşti
               </th>
               <th scope="col" className="sayi">
-                Defect adayı
+                Açık defect adayı
               </th>
             </tr>
           </thead>
@@ -80,7 +82,7 @@ function PlatformDagilimiKarti({ scriptler, secim, acik }: { scriptler: Script[]
                 <td className="sayi" data-etiket="Üretilen test">{r.toplam}</td>
                 <td className="sayi" data-etiket="PR açık">{r.pr_acik}</td>
                 <td className="sayi" data-etiket="Birleşti">{r.birlesti}</td>
-                <td className="sayi" data-etiket="Defect adayı">{r.defect}</td>
+                <td className="sayi" data-etiket="Açık defect adayı">{r.defect}</td>
               </tr>
             ))}
           </tbody>

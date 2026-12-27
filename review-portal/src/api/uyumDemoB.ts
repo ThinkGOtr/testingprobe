@@ -472,6 +472,8 @@ export function scriptUyarla(s: Ham): Script {
         : null,
     yerel_sinif: SINIF[sinifHam] ?? yk?.sinif ?? null,
     failure_id: metinYaDaNull(kimlik(s.failure_id)),
+    // Tur 3 (Kule): defect adayı insan kararıyla kapandı (core `defect_kapali`); eski core'da yok → false.
+    defect_kapali: s.defect_kapali === true,
     platform,
     // 011: core `dil` gönderir; alan yoksa (011 öncesi core / eski kayıt) platformun varsayılanı
     // (web → ts, uygulama → java). Tanınmayan değer ya da bilinmeyen platformda null (uydurulmaz).

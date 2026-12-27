@@ -490,7 +490,7 @@ export function Kod() {
                   /* Not başlık hücresinin dışında: grup başlığının erişilebilir adı kısa kalır. */
                   <tr className="kod-grup-satiri kod-grup-notu">
                     <td className="yigin-baslik kucuk soluk" colSpan={eylemSutunu ? 6 : 5} id="eski-hata-notu" data-testid="eski-hata-notu">
-                      Yerine yenisi üretilmiş ya da {ESKI_HATA_GUN} günden eski ortam/bağlantı hataları; ortam o günden beri değişmiş olabilir. Gerekirse yeniden üretin.
+                      Yerine yenisi üretilmiş ya da {ESKI_HATA_GUN} günden eski ortam/bağlantı hataları (ortam o günden beri değişmiş olabilir; gerekirse yeniden üretin) ve triage kararı verilmiş defect adayları.
                     </td>
                   </tr>
                 )}

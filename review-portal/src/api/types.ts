@@ -1359,6 +1359,12 @@ export interface Script {
   /** Defect adayının triage kaydı (core `script.failure_id`); yoksa null/yok. */
   failure_id?: string | null;
   /**
+   * Tur 3 (Kule): defect adayı insan kararıyla kapandı (core `triage.defect_durumu`: son triage kaydının bug
+   * taslağı yayınlandı/bağlandı ve Jira'da silinmedi ya da "bug değil"). Kule kutusu, platform tablosu ve
+   * Kod üretimi › Dikkat gerekenler aynı kural. Eski core göndermez (yok = açık).
+   */
+  defect_kapali?: boolean;
+  /**
    * 009: testin platformu (core `script.platform`: web | android | ios | windows). 009 öncesi core
    * alanı göndermez; o zaman yalnız web üretilebildiği için uyarlayıcı `web` yazar.
    */

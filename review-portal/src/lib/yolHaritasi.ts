@@ -16,6 +16,7 @@ import type {
 } from "../api/types";
 import { api } from "../api/client";
 import { AKIS_ADIMLARI, testAdiGoster } from "./etiketler";
+import { acikDefectMi } from "./kodDikkat";
 import { poOnaylayanGoster } from "./format";
 import { kipDugmeMetni, VARSAYILAN_URETIM_KIPI } from "./uretimSecenekleri";
 
@@ -455,6 +456,8 @@ export function sonrakiAdimlar(x: SonrakiGirdi): YolAdimi[] {
   // 12 — Triage (story'nin script'lerinden ürün hatası)
   const storyHatalari = x.hatalar.filter((h) => (h.script_id && ssIds.has(h.script_id)) || (h.oneri?.tur === "bug_draft" && x.bugTaslaklari.some((b) => b.id === (h.oneri as { bug_draft_id: string }).bug_draft_id && b.icerik.story_key === g?.jira_key)));
   // Ana yolun anı C3 defect adayıdır (kırma koşusunun kasıtlı kırmızısı değil): önce defect adayı script'lerinin hatası.
+  // Tur 3: "triage bekliyor" yalnız açık aday için (Kule ve Kod üretimiyle aynı kural, kodDikkat.acikDefectMi).
+  const acikDefect = defect.filter(acikDefectMi);
   const defectIds = new Set(ss.filter((s) => s.yerel_sinif === "defect_adayi" || s.engel?.tur === "defect_candidate").map((s) => s.id));
   // Kasıtlı kırma koşusunun (BREAK_CAMPAIGN) kırmızısı ürün hatası anı değildir.
   const kirmaKosulari = new Set(x.kosular.filter(kirmaKosusuMu).map((k) => k.id));
@@ -471,11 +474,11 @@ export function sonrakiAdimlar(x: SonrakiGirdi): YolAdimi[] {
         baglanti: { yol: `/hatalar/${kodla(urunHatasi.id)}`, etiket: "Triage" },
         mode: urunHatasi.mode,
       })
-    : defect.length > 0
+    : acikDefect.length > 0
       ? adim(12, {
           hal: "suruyor",
-          kanit: `Defect adayı ${etiketliListe(defect, cs)} triage bekliyor.`,
-          baglanti: defect[0].failure_id ? { yol: `/hatalar/${kodla(defect[0].failure_id)}`, etiket: "Triage" } : { yol: `/kod/${kodla(defect[0].id)}`, etiket: "Script" },
+          kanit: `Defect adayı ${etiketliListe(acikDefect, cs)} triage bekliyor.`,
+          baglanti: acikDefect[0].failure_id ? { yol: `/hatalar/${kodla(acikDefect[0].failure_id)}`, etiket: "Triage" } : { yol: `/kod/${kodla(acikDefect[0].id)}`, etiket: "Script" },
         })
       : adim(12, { hal: "bekliyor", kanit: "Story için triage kaydı yok." });
 
