@@ -782,6 +782,15 @@ services:
       DEMOAPP_ASISTAN_SERVIS_TOKEN: ${DEMOAPP_ASISTAN_SERVIS_TOKEN:-}
       DEMOAPP_ASISTAN_SERVIS_BAYI: ${DEMOAPP_ASISTAN_SERVIS_BAYI:-apbayi}
       DEMOAPP_ASISTAN_GUNLUK_TAVAN_USD: ${DEMOAPP_ASISTAN_GUNLUK_TAVAN_USD:-2.00}
+      # Bayi asistanı → Agent Probe etkileşim kaydı (e2e D-16; demoapp_api/ap_rapor.py). Dördü boşsa
+      # kapalı. Anahtar AP'de "Bayi Portalı" projesine `interactions:ingest` (korumada `guard:check`)
+      # kapsamlı üretilir; yalnız bu serviste olabilir.
+      DEMOAPP_AP_URL: ${DEMOAPP_AP_URL:-}
+      DEMOAPP_AP_API_KEY: ${DEMOAPP_AP_API_KEY:-}
+      DEMOAPP_AP_PROJECT: ${DEMOAPP_AP_PROJECT:-}
+      DEMOAPP_AP_AI_SYSTEM_ID: ${DEMOAPP_AP_AI_SYSTEM_ID:-}
+      DEMOAPP_AP_ORG: ${DEMOAPP_AP_ORG:-}
+      DEMOAPP_AP_GUARD: ${DEMOAPP_AP_GUARD:-}
     # demo-egress-net: yalnızca asistanın model API'sine çıkışı için (internal değil; başka servis
     # bu ağda değil, host portu yok). data-net / demo-net internal kalır.
     networks: [data-net, demo-net, demo-egress-net]

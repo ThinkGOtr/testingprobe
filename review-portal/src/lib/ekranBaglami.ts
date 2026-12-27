@@ -52,6 +52,7 @@ export const EKRAN_ADLARI: Record<string, string> = {
   "/test-verisi": "Test verisi",
   "/otomasyon": "Otomasyon",
   "/ayarlar": "Ayarlar",
+  "/asistan/oturum/:id": "Asistan oturumu",
 };
 
 /** `:id` taşıyan desenin varlık türü. */

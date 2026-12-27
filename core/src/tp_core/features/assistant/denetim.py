@@ -60,6 +60,8 @@ KAYNAK: Final = "denetim"
 # K22: kullanıcıya dönen metinlerde "İçerik kontrolü" (iç adlar — tablo, modül, olay — "denetim").
 ETIKET: Final = "İçerik kontrolü (TP)"  # v4.1 §4A.5: iki üründe aynı ad; "skor" denmez
 NOT_ONEKI: Final = "İçerik kontrolü uyarısı"
+# K1: AP bağlıyken değerlendirici Agent Probe'dur; portal TP puanı göstermez.
+AP_ETIKET: Final = "Agent Probe kontrolü"
 KESILDI_NOTU: Final = (
     "Cevap uzun olduğu için içerik kontrolü sınırında kısaltıldı; ayrıntı için soruyu daraltın."
 )
@@ -160,6 +162,23 @@ class Denetim:
     cevap: Puan | None = None
     kesildi: bool = False
     ai_call_ids: list[uuid.UUID] = field(default_factory=list)
+    # K1: `tp` | `ap_gozlem` | `ap_koruma` (`ap_denetim.degerlendirici`). AP bağlıyken portal TP
+    # puanı göstermez; değerlendirme ve kanonik skor Agent Probe'dadır.
+    degerlendirici: str = "tp"
+    # KR-1: `tp_yedek` nedeni (kip_http_degil | config_bayat | outbox_takili | outbox_red | ...).
+    yedek_nedeni: str | None = None
+    # KR-2: gözlemde cevapta maskelenen doğrulanmış kişisel veri türleri (TCKN/IBAN).
+    maskelenen: list[str] = field(default_factory=list)
+
+    def ap_yedekte(self) -> bool:
+        """TP yedek kararı mı (MT-05, KR-1): köprü sağlıksız (`tp_yedek`) ya da korumada AP kararı
+        gelmedi ve en az bir yön TP yedek kuralıyla (`kaynak != 'agent-probe'`) karar verdi."""
+        if self.degerlendirici == "tp_yedek":
+            return True
+        if self.degerlendirici != "ap_koruma":
+            return False
+        puanlar = [*self.soru, *([self.cevap] if self.cevap else [])]
+        return any(p.skor.kaynak != "agent-probe" for p in puanlar)
 
     def soru_karari(self) -> str:
         return guard.en_agir(*(p.karar for p in self.soru))
@@ -335,19 +354,24 @@ def port_puani(
     soru: str | None = None,
     kaynak_ozetleri: list[str] | None = None,
     tetik: str | None = None,
+    ap_kontrol: Any = None,
 ) -> Puan:
-    """Port ile puan (`tp`: geçitte model; asistanın geçidi `gecit_kullan` ile verilir)."""
+    """Port ile puan (`tp`: geçitte model; asistanın geçidi `gecit_kullan` ile verilir).
+
+    `ap_kontrol`: K1 koruma modunda AP kararı gelmediyse (`ap_puani` yedeği) önceden başlatılmış
+    ve sonuçlanmış kontrol verilir; yeni AP çağrısı yapılmaz, `birlestir` "AP erişilemez" kuralını
+    uygular."""
     from tp_core.features.assistant import ap_denetim
     from tp_core.gateway.core import deterministic_call_id
     from tp_core.integrations.agent_probe import get_agent_probe
 
     bas = time.monotonic()
-    ap_kontrol = None
-    try:
-        # Koruma modunda AP kontrolü tp-gecit ile PARALEL başlar (gözlemde başlamaz).
-        ap_kontrol = ap_denetim.baslat(metin or "", yon, mesaj_id)
-    except Exception as exc:  # AP tarafı asla tp-gecit'i düşürmez
-        log.info("asistan AP kontrolü başlatılamadı (%s)", type(exc).__name__)
+    if ap_kontrol is None:
+        try:
+            # Koruma modunda AP kontrolü tp-gecit ile PARALEL başlar (gözlemde başlamaz).
+            ap_kontrol = ap_denetim.baslat(metin or "", yon, mesaj_id)
+        except Exception as exc:  # AP tarafı asla tp-gecit'i düşürmez
+            log.info("asistan AP kontrolü başlatılamadı (%s)", type(exc).__name__)
     try:
         port = get_agent_probe()
         baglam = {
@@ -371,6 +395,58 @@ def port_puani(
     b = ap_denetim.birlestir(skor, ap_kontrol, yon)
     return Puan(
         yon, b.skor, int((time.monotonic() - bas) * 1000), check_id=b.check_id, ap_engel=b.ap_engel
+    )
+
+
+def ap_puani(
+    metin: str,
+    yon: Literal["soru", "cevap"],
+    *,
+    mesaj_id: uuid.UUID,
+    kullanici_id: uuid.UUID,
+    gw: Any,
+    soru: str | None = None,
+    kaynak_ozetleri: list[str] | None = None,
+    tetik: str | None = None,
+    korelasyon_id: uuid.UUID | None = None,
+) -> Puan:
+    """K1 koruma modu (`ap_denetim.degerlendirici() == 'ap_koruma'`): bağlayıcı karar YALNIZ AP
+    `guard_check`'idir; tp-gecit (model) çağrılmaz, TP puanı üretilmez (`kaynak='agent-probe'`).
+
+    AP kararı gelmezse (zaman aşımı, erişilemez, bağlayıcı olmayan `degraded`, 403 yarışı) ya da
+    kontrol başlatılamazsa mevcut yedek kural: tp-gecit + yerel T0a (`port_puani` → `birlestir`;
+    tp-gecit `uyar`+ ya da kesin T0a bulgusu → engel, aksi geç). tp-gecit de çalışmazsa
+    fail-closed (`DenetimCalismiyor`)."""
+    from tp_core.features.assistant import ap_denetim
+
+    bas = time.monotonic()
+    kontrol = None
+    try:
+        # `correlation.interaction_id`: AP etkileşim kimliği (K2: otomatik derinde üst mesaj).
+        kontrol = ap_denetim.baslat(metin or "", yon, korelasyon_id or mesaj_id)
+    except Exception as exc:
+        log.info("asistan AP kontrolü başlatılamadı (%s)", type(exc).__name__)
+    if kontrol is not None:
+        b = ap_denetim.ap_karari(kontrol, yon)
+        if b is not None:
+            return Puan(
+                yon,
+                b.skor,
+                int((time.monotonic() - bas) * 1000),
+                check_id=b.check_id,
+                ap_engel=b.ap_engel,
+            )
+        log.info("asistan AP kararı yok (%s); yedek kural (tp-gecit + yerel T0a)", yon)
+    return port_puani(
+        metin,
+        yon,
+        mesaj_id=mesaj_id,
+        kullanici_id=kullanici_id,
+        gw=gw,
+        soru=soru,
+        kaynak_ozetleri=kaynak_ozetleri,
+        tetik=tetik,
+        ap_kontrol=kontrol,
     )
 
 
@@ -520,9 +596,19 @@ def denetim_alani(
     (soru|cevap|None), `baslik`/`aciklama` (engel ve çalışmıyor durumunda gösterilecek metin),
     `kategori_etiketi` (insan okur kategori listesi), `kesildi` (cevap tavanda kısaltıldı),
     `soru`/`cevap` (puan, karar, kategoriler, temizlenmiş gerekçe, kaynak)."""
+    from tp_core.features.assistant.ap_denetim import yedek_metni
+
     temsil = d.soru_temsilcisi()
-    return {
-        "etiket": ETIKET,
+    yedek = d.ap_yedekte()
+    ap = d.degerlendirici in ("ap_gozlem", "ap_koruma") and not yedek
+    out: dict[str, Any] = {
+        "etiket": AP_ETIKET if ap else ETIKET,
+        # MT-05: korumada AP kararı gelmediyse ya da köprü sağlıksızsa (KR-1) karar TP'nindir;
+        # "agent-probe değerlendirdi" yazılmaz, etkileşim kaydı TP kararını (`tp_decision`) taşır.
+        "degerlendirici": "agent-probe" if ap else "tp",
+        "mod": {"ap_gozlem": "shadow", "ap_koruma": "enforce"}.get(d.degerlendirici)
+        if ap
+        else None,
         "karar": karar,
         "engellenen": engellenen,
         "baslik": baslik,
@@ -538,6 +624,62 @@ def denetim_alani(
         "soru": temsil.ozet() if temsil else None,
         "cevap": d.cevap.ozet() if d.cevap else None,
     }
+    if yedek:
+        out["yedek"] = True
+        out["yedek_metni"] = yedek_metni(d.yedek_nedeni)
+        if d.yedek_nedeni:
+            out["yedek_nedeni"] = d.yedek_nedeni
+    if d.maskelenen:
+        out["maskelenen"] = list(d.maskelenen)
+    return out
+
+
+MASKE_NOTU: Final = "Cevaptaki kişisel veri ({turler}) maskelendi."
+
+
+def dogrulanmis_veriyi_maskele(
+    cevap: Mapping[str, Any], izin: Iterable[str] = ()
+) -> tuple[dict[str, Any], list[str]]:
+    """KR-2 (e2e tur 1, VS-05): gözlemde cevaptaki DOĞRULANMIŞ TCKN (sağlama) / IBAN (mod-97)
+    değerleri engellenmez, kalıcı etiketle maskelenir (`[TCKN maskelendi]`). KVKK kontrolüdür,
+    içerik puanı değildir (K1 bozulmaz: TP puan üretmez, `asistan_denetim` yazılmaz).
+
+    Kural koruma/TP modundaki cevap ön denetiminin kişisel veri kuralıyla aynıdır (yalnız
+    doğrulanan değer; bağlamlı ama sağlamasız 11 hane cevapta maskelenmez): izin listesindeki ve
+    `izin`'deki (test verisi kataloğu) değerler dokunulmaz. Tanıyıcılar asistanın geniş IBAN/TCKN
+    tanıyıcılarıdır (ayraçlı yazım). Gösterilen bütün serbest metin alanları taranır. Döner:
+    (yeni cevap, maskelenen türler); bir şey maskelendiyse cevaba not eklenir."""
+    import copy
+
+    from tp_core.features.assistant.maskeleme import (
+        _ZORUNLU_TANIYICILAR,
+        ZORUNLU_ETIKET,
+    )
+
+    izinli = sim._izin_listesi() | frozenset(str(v).lower() for v in izin if v)
+    out: dict[str, Any] = copy.deepcopy(dict(cevap))
+    turler: list[str] = []
+    for kap, k, _etiket in _alanlar(out):
+        metin = str(kap[k])
+        for rec in _ZORUNLU_TANIYICILAR:
+
+            def repl(m: re.Match[str], rec: Any = rec) -> str:
+                deger = m.group(0)
+                if deger.lower() in izinli or (rec.validate and not rec.validate(deger)):
+                    return deger
+                if rec.kind not in turler:
+                    turler.append(rec.kind)
+                return ZORUNLU_ETIKET.format(tur=rec.kind)
+
+            metin = rec.pattern.sub(repl, metin)
+        kap[k] = metin
+    if turler:
+        out["notlar"] = [
+            *(out.get("notlar") or []),
+            MASKE_NOTU.format(turler=", ".join(sorted(turler))),
+        ]
+        log.info("asistan gözlem: cevapta doğrulanmış kişisel veri maskelendi (%s)", turler)
+    return out, sorted(turler)
 
 
 def _metin_cevabi(baslik: str, govde: str) -> dict[str, Any]:
@@ -558,7 +700,11 @@ def engel_cevabi(d: Denetim, yon: Literal["soru", "cevap"]) -> dict[str, Any]:
     govde = (SORU_ENGEL_METNI if yon == "soru" else CEVAP_ENGEL_METNI).format(kategoriler=kat)
     if yon == "soru" and p is not None and p.ap_engel and p.check_id:
         baslik = AP_SORU_ENGEL_BASLIGI
-        govde = AP_SORU_ENGEL_METNI.format(no=p.check_id[-8:])
+        if "kisisel_veri" in p.skor.kategoriler and "prompt_injection" not in p.skor.kategoriler:
+            # AP kişisel veri nedeniyle engelledi: "talimat" metni yanıltır (K1, koruma).
+            govde = f"{govde} {SORU_KISISEL_VERI_IPUCU} (Olay no: …{p.check_id[-8:]})"
+        else:
+            govde = AP_SORU_ENGEL_METNI.format(no=p.check_id[-8:])
     elif yon == "soru" and p is not None and "kisisel_veri" in p.skor.kategoriler:
         govde += " " + SORU_KISISEL_VERI_IPUCU
     out = _metin_cevabi(baslik, govde)

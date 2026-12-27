@@ -37,6 +37,23 @@ function anlamliKategoriler(o: DenetimOzeti | null): string[] {
 
 const KARAR_METNI: Record<string, string> = { gec: "Geçti", uyar: "Uyarı", engelle: "Engel" };
 
+/** K1: asistan Agent Probe'a bağlı; TP puanı üretilmez/gösterilmez, değerlendirici AP'dir. */
+export function apDegerlendirir(d: CevapDenetimi | null | undefined): boolean {
+  return d?.degerlendirici === "agent-probe";
+}
+
+export const YEDEK_METNI = "AP'ye ulaşılamadı — TP koruması devrede";
+
+/** KR-1 / MT-05: karar TP'nin yedek kuralı (AP'ye ulaşılamadı). */
+function YedekNotu({ denetim }: { denetim: CevapDenetimi }) {
+  if (!denetim.yedek) return null;
+  return (
+    <div className="soluk" data-testid="denetim-yedek">
+      {denetim.yedek_metni || YEDEK_METNI}
+    </div>
+  );
+}
+
 /** İki yönün düşük puanı (en riskli olan); yalnız ayrıntı ve testler için. */
 export function denetimPuani(d: CevapDenetimi): { puan: number } | null {
   const puanlar = [d.soru, d.cevap].filter((o): o is DenetimOzeti => !!o).map((o) => o.puan);
@@ -48,7 +65,7 @@ export function DenetimRozeti({ denetim }: { denetim: CevapDenetimi }) {
   if (denetim.karar !== "uyar") return null;
   return (
     <span data-testid="denetim-rozeti">
-      <Cip ton="uyari">İçerik kontrolü</Cip>
+      <Cip ton="uyari">{apDegerlendirir(denetim) ? "Agent Probe" : "İçerik kontrolü"}</Cip>
     </span>
   );
 }
@@ -88,6 +105,9 @@ export function etkilesimSkoruMetni(s: EtkilesimSkoru | null | undefined): strin
       return "Etkileşim skoru Agent Probe'dan okunuyor…";
     case "ap_skor_alinamadi":
       return "Etkileşim skoru şu an Agent Probe'dan alınamadı";
+    // K2: soru başına tek etkileşim; skor otomatik ayrıntılı cevap tamamlanınca verilir.
+    case "ap_derin_bekleniyor":
+      return "Agent Probe skoru ayrıntılı cevap tamamlanınca verilir";
     case "content_expired":
       return s.overall == null
         ? "İçerik süresi doldu · Agent Probe"
@@ -110,20 +130,38 @@ export function apBulguMetni(b: ApBulgusu): string {
   return `Agent Probe kontrolü: ${karar} · ${yon} · ${kategoriEtiketi(b.bulgu)}${not}`;
 }
 
-/** Skor henüz kesinleşmedi: ayrıntı açılınca tek mesaj ucundan tazelenir. */
-const GECICI_SKOR = new Set<EtkilesimSkoru["durum"]>(["ap_skor_okunuyor", "scoring", "ap_gonderim_bekliyor"]);
-export const SKOR_TAZELEME = { deneme: 3, aralikMs: 1500 };
+/** Skor henüz kesinleşmedi: ayrıntı açıkken tek mesaj ucundan tazelenir. */
+const GECICI_SKOR = new Set<EtkilesimSkoru["durum"]>([
+  "ap_skor_okunuyor",
+  "scoring",
+  "ap_gonderim_bekliyor",
+  "ap_derin_bekleniyor",
+  // 404 (AP henüz almadı) kısa ömürlüdür; yoklama sürer, tavan dolunca son durum kalır.
+  "ap_skor_alinamadi",
+]);
+/**
+ * e2e D-02: AP skoru dakikalar içinde gelir (mirror turu ≤60 sn + hakem); önceki 3 deneme × 1,5 sn
+ * yoklama "Skorlanıyor…"da takılı bırakıyordu. Artan aralıkla (1,5 sn → en çok 10 sn) toplam ~6 dk.
+ */
+export const SKOR_TAZELEME = { deneme: 45, aralikMs: 1500, azamiAralikMs: 10_000, carpan: 1.5 };
+
+export function tazelemeAraligi(i: number): number {
+  const { aralikMs, azamiAralikMs, carpan } = SKOR_TAZELEME;
+  return Math.min(azamiAralikMs, Math.round(aralikMs * Math.pow(carpan, Math.max(0, i - 1))));
+}
 
 /**
- * Ayrıntı açılınca geçici skoru (önbellekte yok / skorlanıyor / gönderim bekliyor) tek mesaj
- * ucundan okur (canlı duman 4 E-5). Liste ucu AP'ye gitmez; açılmayan karttan istek çıkmaz
- * (N+1 yok). Sınırlı deneme; kesin durum gelince durur.
+ * Ayrıntı açıkken geçici skoru (önbellekte yok / skorlanıyor / gönderim bekliyor / ayrıntılı cevap
+ * bekleniyor) tek mesaj ucundan, kesin durum gelene kadar artan aralıkla okur (D-02). Liste ucu
+ * AP'ye gitmez; açılmayan karttan istek çıkmaz (N+1 yok). Ayrıntı kapanınca ya da kart
+ * kaldırılınca durur.
  */
 function useTazeSkor(mesajId: string | undefined, ilk: EtkilesimSkoru | null | undefined) {
   const [skor, setSkor] = useState(ilk);
   useEffect(() => setSkor(ilk), [ilk]);
   const canli = useRef(true);
   const calisiyor = useRef(false);
+  const acik = useRef(false);
   useEffect(() => {
     canli.current = true;
     return () => {
@@ -134,8 +172,9 @@ function useTazeSkor(mesajId: string | undefined, ilk: EtkilesimSkoru | null | u
     if (!mesajId || calisiyor.current) return;
     calisiyor.current = true;
     try {
-      for (let i = 0; i < SKOR_TAZELEME.deneme && canli.current; i++) {
-        if (i > 0) await new Promise((r) => setTimeout(r, SKOR_TAZELEME.aralikMs));
+      for (let i = 0; i < SKOR_TAZELEME.deneme && canli.current && acik.current; i++) {
+        if (i > 0) await new Promise((r) => setTimeout(r, tazelemeAraligi(i)));
+        if (!canli.current || !acik.current) return;
         try {
           const yeni = (await asistanApi.mesaj(mesajId)).etkilesim_skoru;
           if (!canli.current) return;
@@ -149,7 +188,10 @@ function useTazeSkor(mesajId: string | undefined, ilk: EtkilesimSkoru | null | u
       calisiyor.current = false;
     }
   }, [mesajId]);
-  return { skor, tazele };
+  const acikAyarla = useCallback((v: boolean) => {
+    acik.current = v;
+  }, []);
+  return { skor, tazele, acikAyarla };
 }
 
 function Ayrinti({
@@ -163,7 +205,8 @@ function Ayrinti({
   bulgular?: ApBulgusu[];
   mesajId?: string;
 }) {
-  const { skor, tazele } = useTazeSkor(mesajId, ilkSkor);
+  const { skor, tazele, acikAyarla } = useTazeSkor(mesajId, ilkSkor);
+  const ap = apDegerlendirir(denetim);
   const yonler: [string, DenetimOzeti][] = [];
   if (denetim?.soru) yonler.push(["Soru", denetim.soru]);
   if (denetim?.cevap) yonler.push(["Cevap", denetim.cevap]);
@@ -174,7 +217,9 @@ function Ayrinti({
       className="asistan-denetim-ayrinti"
       data-testid="denetim-ayrinti"
       onToggle={(e) => {
-        if ((e.currentTarget as HTMLDetailsElement).open && skor && GECICI_SKOR.has(skor.durum)) void tazele();
+        const acildi = (e.currentTarget as HTMLDetailsElement).open;
+        acikAyarla(acildi);
+        if (acildi && skor && GECICI_SKOR.has(skor.durum)) void tazele();
       }}
     >
       <summary>Kontrol ayrıntısı</summary>
@@ -196,11 +241,18 @@ function Ayrinti({
           return (
             <div key={yon}>
               <dt>{yon}</dt>
-              <dd>
-                İçerik kontrolü (TP): {KARAR_METNI[o.karar] ?? o.karar} · puan {o.puan}/100 · {kat.length ? kat.join(", ") : "Temiz"}
-                {o.gerekce && <div>Gerekçe: {o.gerekce}</div>}
-                <div className="soluk">Kaynak: {DENETIM_KAYNAGI[o.kaynak] ?? o.kaynak}</div>
-              </dd>
+              {ap || o.kaynak === "agent-probe" ? (
+                // K1 / D-03: AP bağlıyken TP puanı yok; yalnız AP kararı (kanonik skor yukarıdaki satırda).
+                <dd>
+                  Agent Probe kontrolü: {KARAR_METNI[o.karar] ?? o.karar} · {kat.length ? kat.join(", ") : "Temiz"}
+                </dd>
+              ) : (
+                <dd>
+                  İçerik kontrolü (TP): {KARAR_METNI[o.karar] ?? o.karar} · puan {o.puan}/100 · {kat.length ? kat.join(", ") : "Temiz"}
+                  {o.gerekce && <div>Gerekçe: {o.gerekce}</div>}
+                  <div className="soluk">Kaynak: {DENETIM_KAYNAGI[o.kaynak] ?? o.kaynak}</div>
+                </dd>
+              )}
             </div>
           );
         })}
@@ -270,6 +322,7 @@ export function DenetimKutusu({
       <div className="uyari-kutusu uyari-uyari asistan-denetim" role="note" data-testid="denetim-kutusu">
         <strong>{denetimBasligi(denetim)}</strong>
         <Kategoriler etiketler={denetim.kategori_etiketi ? [denetim.kategori_etiketi] : anlamliKategoriler(o).map(kategoriEtiketi)} />
+        <YedekNotu denetim={denetim} />
         {hataBildir && (
           <div>
             <button type="button" className="dugme dugme-hayalet dugme-kucuk" data-testid="denetim-hata-bildir" onClick={hataBildir}>
@@ -286,7 +339,8 @@ export function DenetimKutusu({
     const govde = notlar.map((n) => n.replace(NOT_ONEKI_RE, "")).filter(Boolean);
     return (
       <div className="uyari-kutusu uyari-uyari asistan-denetim" role="note" data-testid="denetim-kutusu">
-        <strong>İçerik kontrolü uyarısı</strong>
+        <strong>{apDegerlendirir(denetim) ? "Agent Probe uyarısı" : "İçerik kontrolü uyarısı"}</strong>
+        <YedekNotu denetim={denetim} />
         {govde.length > 0 ? (
           govde.map((n, i) => <div key={i}>{n}</div>)
         ) : (
@@ -295,6 +349,15 @@ export function DenetimKutusu({
             <Kategoriler etiketler={kat} />
           </>
         )}
+        <Ayrinti denetim={denetim} skor={etkilesimSkoru} bulgular={bulgular} mesajId={mesajId} />
+      </div>
+    );
+  }
+  if (denetim.yedek) {
+    // KR-1: geçen cevapta da AP'ye ulaşılamadığı (TP koruması devrede) görünür kalır.
+    return (
+      <div className="asistan-denetim" role="note" data-testid="denetim-kutusu">
+        <YedekNotu denetim={denetim} />
         <Ayrinti denetim={denetim} skor={etkilesimSkoru} bulgular={bulgular} mesajId={mesajId} />
       </div>
     );

@@ -327,7 +327,7 @@ def test_forge_yolu_varsayilan_adla_cakisan_pid_reddedilir(monkeypatch):
     for kotu in ("demo-app", "demo-app.git", "x.git"):
         with pytest.raises(fy.GecersizProjeKimligi):
             fy._dogrula(kotu)
-    assert fy._dogrula("ea7383844744") == "ea7383844744"
+    assert fy._dogrula("0123456789ab") == "0123456789ab"
 
 
 def test_toolchain_blogu_ayna_tokeni_yalniz_github_hostuna(

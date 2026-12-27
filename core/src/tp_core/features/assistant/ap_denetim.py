@@ -162,6 +162,281 @@ def kanal_modu(pid: str | None = None) -> str:
         return "off"
 
 
+Degerlendirici = Literal["tp", "tp_yedek", "ap_gozlem", "ap_koruma"]
+
+# KR-1 (e2e tur 1, GV-02): AP köprüsü sağlık ölçütleri.
+KOPRU_GECIKME_S: Final = 5 * 60  # `guard.mirror` turu 60 sn; daha uzun bekleyen satır = takıldı
+KOPRU_RED_ESIGI: Final = 3  # son N etkileşim teslimi hep `rejected` → köprü sağlıksız
+CONFIG_BAYAT_S: Final = 15 * 60  # Home config yenileme ≤60 sn; 15 dk alınamadıysa bayat
+SAGLIK_TTL_S: Final = 15.0  # yalnız SAĞLIKLI sonuç önbelleklenir (kesinti hemen yansısın)
+YEDEK_METNI: Final = "AP'ye ulaşılamadı — TP koruması devrede"
+# MG-K3: AP erişilemez değil, bu projede değerlendirmiyor (sim kipi, onay/kurulum yok).
+YEDEK_METNI_KIP: Final = "AP bu projede şu an değerlendirme yapmıyor — TP koruması devrede"
+
+
+def yedek_metni(neden: str | None) -> str:
+    """Yedek notunun metni nedene göre (MG-K3)."""
+    return YEDEK_METNI_KIP if neden == "kip_http_degil" else YEDEK_METNI
+
+
+_SAGLIK_KILIT = threading.Lock()
+_SAGLIK: dict[str, float] = {}
+# MG-05: süreç içi son durum (pid → yedek nedeni; None = AP değerlendiriyor). Geçişte denetim olayı.
+_SON_DURUM: dict[str, str | None] = {}
+
+
+@dataclass(frozen=True)
+class KopruSagligi:
+    saglikli: bool
+    neden: str | None = None  # kip_http_degil | config_bayat | outbox_takili | outbox_red
+
+
+def saglik_onbellegini_temizle() -> None:
+    with _SAGLIK_KILIT:
+        _SAGLIK.clear()
+        _SON_DURUM.clear()
+
+
+def _yedek_gecisi(pid: str, neden: str | None) -> None:
+    """MG-05 (tur 1 açığı): proje `tp_yedek`'e girince/çıkınca denetim olayı yazar.
+
+    `agent_probe.tp_yedek_girdi` {neden} / `agent_probe.tp_yedek_cikti` {onceki_neden}. Durum süreç
+    içidir: her örnek kendi geçişini bir kez yazar (örnek açılışında ilk ölçüm sağlıklıysa olay yok,
+    yedekteyse `girdi`). Yedekte kalırken neden değişimi olay yazmaz (gürültü). Yazım hatası
+    akışı bozmaz."""
+    with _SAGLIK_KILIT:
+        bilinen = pid in _SON_DURUM
+        onceki = _SON_DURUM.get(pid)
+        if bilinen and (onceki is None) == (neden is None):
+            return
+        if len(_SON_DURUM) > 10_000:
+            _SON_DURUM.clear()
+        _SON_DURUM[pid] = neden
+    if neden is None and not bilinen:
+        return
+    try:
+        from tp_core.audit.chain import append_audit
+        from tp_core.db import get_engine
+
+        with get_engine().begin() as c:
+            if neden is not None:
+                log.warning("asistan: AP köprüsü sağlıksız (%s); TP koruması devrede", neden)
+                append_audit(
+                    c,
+                    "system",
+                    "agent_probe.tp_yedek_girdi",
+                    None,
+                    {"neden": neden},
+                    project_id=pid,
+                )
+            else:
+                log.info("asistan: AP köprüsü yeniden sağlıklı (önceki: %s)", onceki)
+                append_audit(
+                    c,
+                    "system",
+                    "agent_probe.tp_yedek_cikti",
+                    None,
+                    {"onceki_neden": onceki},
+                    project_id=pid,
+                )
+    except Exception as exc:
+        log.warning("tp_yedek geçiş olayı yazılamadı (%s)", type(exc).__name__)
+
+
+def _config_yasi(pid: str) -> float | None:
+    try:
+        from tp_core.home_config import durum
+
+        return durum.config_yasi(pid)
+    except Exception:
+        return None
+
+
+def _etkilesim_teslim_edilebilir() -> bool:
+    """`interaction` türünün kurucusu ve göndericisi kayıtlı mı (değilse mirror satırı bilerek
+    bekletir: `bekleyen_tursuz`; köprü kesintisi sayılmaz)."""
+    try:
+        from tp_core.integrations.agent_probe.guard import gonderim
+
+        return gonderim.kurucu("interaction") is not None and "interaction" in gonderim.GONDERICILER
+    except Exception:
+        return True  # ölçülemezse ölç (fail-closed)
+
+
+def _outbox_sagligi(pid: str) -> str | None:
+    """Outbox köprüsü: takılı ETKİLEŞİM satırı (teslim edilmemiş ve `KOPRU_GECIKME_S`'den eski)
+    ya da son `KOPRU_RED_ESIGI` etkileşim teslimi hep `rejected` → neden kodu; sağlıklıysa None.
+    Okuma hatası sağlıksız sayılır (fail-closed: TP geçidi çalışır).
+
+    MG-05 (e2e tur 2): yalnız `tur='interaction'` satırları ölçülür. Mirror'ın TASARIM GEREĞİ
+    beklettiği satırlar köprü kesintisi değildir ve sayılmaz:
+    - `silme` (AP `skipped_legacy` → 6 saat geri çekilme, süresiz kalıcılık; 404 uç yok);
+    - `guard_event` (asistan dışı ai_call/tool_call aynası; ucu yoksa `ApUcYok` ile bekler);
+    - kurucusu/göndericisi kayıtlı olmayan tür (`bekleyen_tursuz`): etkileşim için kayıt yoksa
+      takılı ölçümü yapılmaz (`_etkilesim_teslim_edilebilir`).
+    Terminal sonuçlar (`skipped`, `expired`, `accepted/ap_bulunamadi` …) `guard_gonderildi`
+    satırıdır, takılı sayılmaz. Etkileşim ucu AP'de yoksa (404) satır gerçekten AP'ye ulaşmıyordur;
+    gözlemde AP değerlendirmesi hiç oluşmadığından `tp_yedek` doğru sonuçtur (sayılır)."""
+    from sqlalchemy import text
+
+    from tp_core.db import get_engine
+
+    olcer = _etkilesim_teslim_edilebilir()
+    try:
+        with get_engine().connect() as c:
+            takili = (
+                None
+                if not olcer
+                else c.execute(
+                    text(
+                        "SELECT 1 FROM guard_outbox o WHERE o.project_id = :pid "
+                        "AND o.tur = 'interaction' "
+                        "AND o.olusturma < now() - make_interval(secs => :s) "
+                        "AND o.olusturma > now() - interval '1 day' AND NOT EXISTS ("
+                        "SELECT 1 FROM guard_gonderildi g WHERE g.outbox_id = o.id "
+                        "AND g.project_id = o.project_id) LIMIT 1"
+                    ),
+                    {"pid": pid, "s": KOPRU_GECIKME_S},
+                ).first()
+            )
+            if takili is not None:
+                return "outbox_takili"
+            sonlar = list(
+                c.execute(
+                    text(
+                        "SELECT g.sonuc FROM guard_gonderildi g JOIN guard_outbox o "
+                        "ON o.id = g.outbox_id AND o.project_id = g.project_id "
+                        "WHERE g.project_id = :pid AND o.tur = 'interaction' "
+                        "ORDER BY o.olusturma DESC LIMIT :n"
+                    ),
+                    {"pid": pid, "n": KOPRU_RED_ESIGI},
+                ).scalars()
+            )
+    except Exception as exc:
+        log.warning("AP köprü sağlığı okunamadı (%s); TP koruması", type(exc).__name__)
+        return "saglik_okunamadi"
+    if len(sonlar) >= KOPRU_RED_ESIGI and all(x == "rejected" for x in sonlar):
+        return "outbox_red"
+    return None
+
+
+def kopru_sagligi(pid: str, ap: Any = None) -> KopruSagligi:
+    """KR-1: AP bu projede asistanı GERÇEKTEN değerlendirebiliyor mu.
+
+    Hepsi gerekir: guard kipi `http` (AP kurulu/onaylı, `TP_AGENT_PROBE=sim` değil), Home config
+    bayat değil (`CONFIG_BAYAT_S`), outbox köprüsü takılı değil ve son teslimler hep red değil.
+    Sağlıklı sonuç `SAGLIK_TTL_S` önbelleklenir; sağlıksız her mesajda yeniden ölçülür."""
+    from tp_core.integrations.agent_probe.guard.kip import guard_kipi
+
+    if guard_kipi(pid, ap=ap) != "http":
+        return KopruSagligi(False, "kip_http_degil")
+    simdi = time.monotonic()
+    with _SAGLIK_KILIT:
+        t = _SAGLIK.get(pid)
+    if t is not None and simdi - t < SAGLIK_TTL_S:
+        return KopruSagligi(True)
+    yas = _config_yasi(pid)
+    if yas is not None and yas > CONFIG_BAYAT_S:
+        return KopruSagligi(False, "config_bayat")
+    neden = _outbox_sagligi(pid)
+    if neden is not None:
+        return KopruSagligi(False, neden)
+    with _SAGLIK_KILIT:
+        if len(_SAGLIK) > 10_000:
+            _SAGLIK.clear()
+        _SAGLIK[pid] = simdi
+    return KopruSagligi(True)
+
+
+def degerlendirici_ayrinti(pid: str | None = None) -> tuple[Degerlendirici, str | None]:
+    """K1 + KR-1: asistan sorusunu/cevabını kim değerlendirir ve (yedekte) neden.
+
+    - `tp`: AP bu projede asistanı izlemiyor (kanal `off`, AP yok, onay yok, "AP'ye bağlı" kapalı)
+      ya da eval koşusu (`guard_kapali`): TP içerik kontrolü eskisi gibi çalışır ve engeller.
+    - `tp_yedek` (KR-1): AP asistanı izliyor (gözlem/koruma) AMA köprü sağlıklı değil
+      (`kopru_sagligi`): TP kendi geçidine döner (eski davranış) ve bu durum kayda/ekrana
+      `YEDEK_METNI` olarak yansır; etkileşim AP'ye TP kararıyla (`tp_decision`) gider.
+    - `ap_gozlem` (`shadow`, köprü sağlıklı): TP kendi geçidiyle ENGELLEMEZ, puan üretmez; içerik
+      AP'ye etkileşim kaydıyla gider. Tek istisna (KR-2): cevaptaki doğrulanmış TCKN/IBAN
+      maskelenir.
+    - `ap_koruma` (`enforce`, köprü sağlıklı): bağlayıcı karar yalnız AP `guard_check`'idir; AP
+      kararı gelmezse mevcut yedek kural (`birlestir`) ve kayıt yine "TP yedek kararı" (MT-05).
+    Görünüm okunamazsa `tp` (güvenli taraf)."""
+    from tp_core.integrations.agent_probe.guard.kip import kapali_mi
+
+    if kapali_mi():
+        return "tp", None
+    if pid is None:
+        from tp_core.proje import mevcut_pid
+
+        pid = mevcut_pid()
+    mod = kanal_modu(pid)
+    if mod not in ("shadow", "enforce"):
+        return "tp", None
+    try:
+        saglik = kopru_sagligi(pid)
+    except Exception as exc:
+        log.warning("AP köprü sağlığı ölçülemedi (%s); TP koruması", type(exc).__name__)
+        saglik = KopruSagligi(False, "saglik_okunamadi")
+    if not saglik.saglikli:
+        neden = saglik.neden or "bilinmiyor"
+        _yedek_gecisi(pid, neden)
+        return "tp_yedek", neden
+    _yedek_gecisi(pid, None)
+    return ("ap_gozlem" if mod == "shadow" else "ap_koruma"), None
+
+
+def degerlendirici(pid: str | None = None) -> Degerlendirici:
+    """`degerlendirici_ayrinti`'nin yalnız değeri."""
+    return degerlendirici_ayrinti(pid)[0]
+
+
+def ap_karari(kontrol: ApKontrolu, yon: Literal["soru", "cevap"]) -> Birlesim | None:
+    """K1 koruma modu: YALNIZ AP kararı → bağlayıcı puan (`kaynak='agent-probe'`).
+
+    None → AP kararı yok (zaman aşımı, erişilemez, `degraded` bağlayıcı değil, 403 yarışı): çağıran
+    mevcut yedek kuralı uygular (`denetim.port_puani(..., ap_kontrol=kontrol)` → `birlestir`).
+    Kota kaynaklı `degraded` (`on_degraded=block`) AP kararıdır: engel."""
+    from tp_core.vendor.ap_contracts.guard import guard_to_tp, legacy_puan
+
+    sonuc = _sonuc_bekle(kontrol)
+    if sonuc is None or sonuc.yaris:
+        return None
+    if sonuc.kota:
+        talep = (sonuc.ap_karar.check_id if sonuc.ap_karar else None) or ""
+        skor = MessageScore(
+            puan=0,
+            kategoriler=["kota"],
+            karar="engelle",
+            gerekce="Agent Probe kotası doldu (on_degraded=block).",
+            talep_no=talep,
+            kaynak="agent-probe",
+        )
+        return Birlesim(skor, check_id=talep or None, ap_engel=True, ap_erisilemedi=True)
+    if sonuc.erisilemedi or sonuc.karar.kaynak not in ("ap", "sim"):
+        return None
+    k = sonuc.karar
+    karar = guard_to_tp(k.decision, yon)
+    kat: list[str] = []
+    for f in k.findings:
+        c = _kategori(f.check)
+        if c and c not in kat:
+            kat.append(c)
+    try:
+        puan = legacy_puan(k.scores)
+    except Exception:
+        puan = 100 if karar == "gec" else 0
+    skor = MessageScore(
+        puan=puan,
+        kategoriler=kat or (["temiz"] if karar == "gec" else ["prompt_injection"]),
+        karar=karar,  # type: ignore[arg-type]
+        gerekce="",
+        talep_no=k.check_id or "",
+        kaynak="agent-probe",
+    )
+    return Birlesim(skor, check_id=k.check_id, ap_engel=karar == "engelle")
+
+
 def baslat(metin: str, yon: Literal["soru", "cevap"], mesaj_id: uuid.UUID) -> ApKontrolu | None:
     """Koruma modundaysa AP `guard_check`'i arka planda başlatır (tp-gecit ile paralel)."""
     from tp_core.integrations.agent_probe.ap_kurulum import kurulum

@@ -16,6 +16,8 @@ export interface AcmaSecenegi {
   soru?: string;
   /** Soru bu sohbette sorulur (AI öneri kartının "Bunu sor"u: ek öneri sohbeti). */
   sohbetId?: string;
+  /** Bu sohbeti soru göndermeden aç (AP "TP kaydı" bağlantısı: `/asistan/oturum/<id>`; e2e A-05). */
+  sohbetAc?: string;
 }
 
 export interface AcmaIstegi extends AcmaSecenegi {

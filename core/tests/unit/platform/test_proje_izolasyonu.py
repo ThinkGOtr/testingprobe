@@ -30,11 +30,12 @@ from typing import Any
 import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine
+from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session
 
 from tp_core.api import main
 from tp_core.api.registry import route_table
+from tp_core.audit import append_audit
 from tp_core.auth.deps import current_user
 from tp_core.models import (
     BugDraft,
@@ -171,6 +172,17 @@ class Tohum:
                 )
             )
             s.commit()
+        # Projenin denetim zincirine işaretli bir olay: `/audit` (yalnız oturum projesinin zinciri)
+        # B oturumunda bunu göstermemeli.
+        with engine.begin() as conn:
+            append_audit(
+                conn,
+                f"izolasyon-{self.etiket.lower()}",
+                "case.approve",
+                f"case:{self.case_id}",
+                {"baslik": self.baslik, "jira_key": self.jira_key},
+                project_id=pid,
+            )
 
 
 def _get_rotalari(app: FastAPI) -> list[str]:
@@ -214,6 +226,39 @@ def _cagir(c: TestClient, yol: str) -> tuple[int, str, str]:
     return son
 
 
+def _b_kendi_izi_haric(yol: str, govde: str, cagrilar: set[str]) -> str:
+    """`/audit` gövdesinden B oturumunun bu testteki kendi isteklerinin izini çıkarır.
+
+    Faz 1'de B oturumu, yolu A'nın kimlikleriyle doldurulmuş uçları çağırır; izin reddi alan
+    (403) her çağrı `authz.denied` olarak **B'nin** zincirine, `nesne` = B'nin kendi istek yolu
+    olacak biçimde yazılır (`auth/yetki.denetle_red`). Faz 2'de `/audit` bu satırları döner; A
+    işaretini B'nin kendi URL'si taşır, A projesinden okunmuş veri değildir. Bu satırlar işaret
+    aramasından çıkarılır; satırların gerçekten B zincirine ait olduğu ayrıca DB'den doğrulanır.
+    """
+    if yol != "/audit":
+        return govde
+    veri = json.loads(govde)
+    veri["events"] = [
+        e
+        for e in veri.get("events", [])
+        if not (e.get("eylem") == "authz.denied" and e.get("nesne") in cagrilar)
+    ]
+    return json.dumps(veri, ensure_ascii=False)
+
+
+def _audit_satirlari_b_zincirinde(engine: Engine, govde: str, b_pid: str) -> list[int]:
+    """`/audit` yanıtındaki olaylardan B projesine ait olmayanların kimlikleri."""
+    kimlikler = [e["id"] for e in json.loads(govde).get("events", [])]
+    if not kimlikler:
+        return []
+    with engine.connect() as c:
+        rows = c.execute(
+            text("SELECT id FROM audit_event WHERE id = ANY(:ids) AND project_id::text <> :pid"),
+            {"ids": kimlikler, "pid": str(b_pid)},
+        ).all()
+    return [r[0] for r in rows]
+
+
 def test_b_oturumu_a_verisini_gormez(
     b_istemcisi: TestClient, engine: Engine, iki_proje: tuple[str, str]
 ) -> None:
@@ -236,11 +281,19 @@ def test_b_oturumu_a_verisini_gormez(
     a.yaz(engine, a_pid)
     faz2 = {y: _cagir(b_istemcisi, y) for y in cagrilar}
 
+    kendi_yollari = set(cagrilar)
     sizinti: list[str] = []
     for y in cagrilar:
         d1, _, _ = faz1[y]
         d2, govde, rol = faz2[y]
-        bulunan = [i for i in a.isaretler() if i in govde]
+        if (
+            y == "/audit"
+            and d2 == 200
+            and (yabanci := _audit_satirlari_b_zincirinde(engine, govde, b_pid))
+        ):
+            sizinti.append(f"{y} [{rol}]: B dışı zincir satırları {yabanci[:5]}")
+        aranan = _b_kendi_izi_haric(y, govde, kendi_yollari) if d2 == 200 else govde
+        bulunan = [i for i in a.isaretler() if i in aranan]
         if bulunan:
             sizinti.append(f"{y} [{rol}] {d2}: A işaretleri {bulunan[:3]}")
         elif d1 != d2:

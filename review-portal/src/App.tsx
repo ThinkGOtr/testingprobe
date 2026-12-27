@@ -34,6 +34,7 @@ import { IzinGerekli, OzellikGerekli } from "./components/IzinGerekli";
 import { useKimlikKipi } from "./lib/kimlikKipi";
 import { AiprobeGirisineYonlendir } from "./pages/AiprobeGiris";
 import { RolSec } from "./pages/RolSec";
+import { AsistanOturumu } from "./pages/AsistanOturumu";
 import { KararTablolari } from "./pages/kalite/KararTablolari";
 
 function OturumGerekli({ children }: { children: ReactNode }) {
@@ -149,6 +150,8 @@ export function Rotalar() {
         {/* AP-ÜRÜNLEŞTİRME G7: yalnız tp.* düzenlenir; ortak ayarlar salt okunur ("AI Probe'da düzenle →"). */}
         <Route path="ayarlar" element={<Korumali yol="/ayarlar"><Ayarlar /></Korumali>} />
         <Route path="demo" element={<Korumali yol="/demo"><DemoKontrolleri /></Korumali>} />
+        {/* AP "TP kaydı" bağlantısı (e2e A-05): asistan oturumunu panelde açar. */}
+        <Route path="asistan/oturum/:id" element={<IzinGerekli izin="assistant.use"><AsistanOturumu /></IzinGerekli>} />
         <Route path="*" element={<Bulunamadi />} />
       </Route>
     </Routes>

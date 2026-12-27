@@ -1,5 +1,6 @@
 // AP ürünleştirme v4.1 §4A.5, §11.2-2: kanonik "Etkileşim skoru" yalnız "Kontrol ayrıntısı"nda; TP'nin
 // kendi puanı "İçerik kontrolü (TP)"; cevabın yanında rozet yok; engelde "Bunun bir hata olduğunu düşünüyorum".
+import { readFileSync } from "node:fs";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
@@ -7,7 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import { asistanApi, type AsistanMesaji, type CevapDenetimi, type EtkilesimSkoru } from "../../api/asistan";
 import { BildirimProvider } from "../Bildirim";
 import { CevapKarti } from "./CevapKarti";
-import { SKOR_TAZELEME, etkilesimSkoruMetni } from "./DenetimKutusu";
+import { SKOR_TAZELEME, YEDEK_METNI, etkilesimSkoruMetni, tazelemeAraligi } from "./DenetimKutusu";
 
 const GEC: CevapDenetimi = {
   karar: "gec",
@@ -154,5 +155,117 @@ describe("Etkileşim skoru · Agent Probe", () => {
     await userEvent.click(screen.getByTestId("denetim-hata-bildir"));
     expect(geri).toHaveBeenCalledWith(-1);
     expect(screen.getByTestId("etkilesim-skoru")).toHaveTextContent("TP engelledi");
+  });
+});
+
+describe("e2e 2026-12-26 · TP şeridi", () => {
+  it("D-02: skor birkaç denemeden sonra gelse de ayrıntı açıkken yoklama sürer (Skorlanıyor… takılmaz)", async () => {
+    const eski = SKOR_TAZELEME.aralikMs;
+    SKOR_TAZELEME.aralikMs = 1;
+    const m = mesaj(null, { durum: "scoring", overall: null, karar: null });
+    const sk = (durum: EtkilesimSkoru["durum"], overall: number | null = null): AsistanMesaji => ({
+      ...m,
+      etkilesim_skoru: { durum, overall, karar: overall == null ? null : "pass" },
+    });
+    const oku = vi
+      .spyOn(asistanApi, "mesaj")
+      .mockResolvedValueOnce(sk("scoring"))
+      .mockResolvedValueOnce(sk("scoring"))
+      .mockResolvedValueOnce(sk("scoring"))
+      .mockResolvedValueOnce(sk("scoring"))
+      .mockResolvedValueOnce(sk("scored", 88));
+    try {
+      kart(m);
+      await userEvent.click(screen.getByText("Kontrol ayrıntısı"));
+      await waitFor(() => expect(screen.getByTestId("etkilesim-skoru")).toHaveTextContent("Etkileşim skoru 88/100 · Agent Probe"));
+      expect(oku).toHaveBeenCalledTimes(5);
+    } finally {
+      oku.mockRestore();
+      SKOR_TAZELEME.aralikMs = eski;
+    }
+  });
+
+  it("D-02: aralık artar ve üst sınırı aşmaz", () => {
+    expect(tazelemeAraligi(1)).toBe(SKOR_TAZELEME.aralikMs);
+    expect(tazelemeAraligi(3)).toBeGreaterThan(tazelemeAraligi(2));
+    expect(tazelemeAraligi(40)).toBe(SKOR_TAZELEME.azamiAralikMs);
+  });
+
+  it("D-03 / K1: AP bağlıyken TP puanı ve 'İçerik kontrolü (TP)' görünmez; yalnız AP skoru", async () => {
+    const ap: CevapDenetimi = {
+      karar: "uyar",
+      engellenen: null,
+      soru: null,
+      cevap: { puan: 60, karar: "uyar", kategoriler: ["kisisel_veri"], gerekce: "x", kaynak: "agent-probe" },
+      degerlendirici: "agent-probe",
+      mod: "enforce",
+    };
+    kart(mesaj(ap, { durum: "scored", overall: 88, karar: "pass" }));
+    await userEvent.click(screen.getByText("Kontrol ayrıntısı"));
+    expect(screen.getByTestId("etkilesim-skoru")).toHaveTextContent("Etkileşim skoru 88/100 · Agent Probe");
+    const ayrinti = screen.getByTestId("denetim-ayrinti");
+    expect(ayrinti).not.toHaveTextContent("İçerik kontrolü (TP)");
+    expect(ayrinti).not.toHaveTextContent("puan 60/100");
+    expect(ayrinti).toHaveTextContent("Agent Probe kontrolü: Uyarı");
+    expect(screen.getByTestId("denetim-kutusu")).toHaveTextContent("Agent Probe uyarısı");
+  });
+
+  it("K1 gözlem: TP denetimi yok, kutu yok; ayrıntıda yalnız AP skoru", () => {
+    const gozlem: CevapDenetimi = { karar: "gec", engellenen: null, soru: null, cevap: null, degerlendirici: "agent-probe", mod: "shadow" };
+    kart(mesaj(gozlem, { durum: "ap_derin_bekleniyor", overall: null, karar: null }));
+    expect(screen.queryByTestId("denetim-kutusu")).toBeNull();
+    expect(screen.getByTestId("etkilesim-skoru")).toHaveTextContent("Agent Probe skoru ayrıntılı cevap tamamlanınca verilir");
+    expect(etkilesimSkoruMetni({ durum: "ap_derin_bekleniyor", overall: null, karar: null })).toContain("ayrıntılı cevap");
+  });
+
+  it("KR-1/MT-05: AP'ye ulaşılamadıysa TP yedek kararı ekranda yazar (geçen ve engellenen cevapta)", () => {
+    const tpOzet = { puan: 93, karar: "gec" as const, kategoriler: ["temiz"], gerekce: "", kaynak: "tp-gecit" };
+    const gec: CevapDenetimi = {
+      karar: "gec",
+      engellenen: null,
+      soru: tpOzet,
+      cevap: tpOzet,
+      degerlendirici: "tp",
+      mod: null,
+      yedek: true,
+      yedek_metni: YEDEK_METNI,
+    };
+    const { unmount } = kart(mesaj(gec, null));
+    expect(screen.getByTestId("denetim-yedek")).toHaveTextContent("AP'ye ulaşılamadı — TP koruması devrede");
+    expect(screen.getByTestId("denetim-ayrinti")).toHaveTextContent("İçerik kontrolü (TP)");
+    unmount();
+    const engel: CevapDenetimi = { ...gec, karar: "engelle", engellenen: "soru", soru: { ...tpOzet, karar: "engelle", puan: 20 } };
+    kart(mesaj(engel, null));
+    expect(screen.getByTestId("denetim-kutusu")).toHaveTextContent("AP'ye ulaşılamadı — TP koruması devrede");
+  });
+
+  it("UX2-02: uyarı/engel kutusunda yedek notu tam satır (styles.css `.uyari-kutusu > div { flex: 1 }` ezmez)", () => {
+    const tpOzet = { puan: 60, karar: "uyar" as const, kategoriler: ["rakip"], gerekce: "", kaynak: "tp-gecit" };
+    const uyar: CevapDenetimi = {
+      karar: "uyar",
+      engellenen: null,
+      soru: tpOzet,
+      cevap: null,
+      degerlendirici: "tp",
+      mod: null,
+      yedek: true,
+      yedek_metni: YEDEK_METNI,
+    };
+    const { unmount } = kart(mesaj(uyar, null));
+    const kutu = screen.getByTestId("denetim-kutusu");
+    // Not kutunun doğrudan çocuğu bir <div>; aşağıdaki CSS kuralı bu yapıyı hedefler.
+    expect(kutu.matches(".uyari-kutusu.asistan-denetim")).toBe(true);
+    expect(screen.getByTestId("denetim-yedek").parentElement).toBe(kutu);
+    expect(screen.getByTestId("denetim-yedek").tagName).toBe("DIV");
+    unmount();
+    const engel: CevapDenetimi = { ...uyar, karar: "engelle", engellenen: "soru", soru: { ...tpOzet, karar: "engelle", puan: 20 } };
+    kart(mesaj(engel, null));
+    const engelKutu = screen.getByTestId("denetim-kutusu");
+    expect(engelKutu.matches(".uyari-kutusu.asistan-denetim")).toBe(true);
+    expect(screen.getByTestId("denetim-yedek").parentElement).toBe(engelKutu);
+
+    // Özgüllük: (0,2,1) > styles.css `.uyari-kutusu > div` (0,1,1); yükleme sırasından bağımsız.
+    const css = readFileSync("src/components/asistan/asistan.css", "utf8");
+    expect(css).toMatch(/\.uyari-kutusu\.asistan-denetim > div,[^{]*\{\s*flex: 1 1 100%;/);
   });
 });
