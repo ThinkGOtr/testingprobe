@@ -121,6 +121,59 @@ def _kopru_acik(pid: str) -> bool:
     return guard_kipi(pid) == "http"
 
 
+TETIK_OTOMATIK: Final = "otomatik"
+
+
+def etkilesim_kimligi(
+    mesaj_id: uuid.UUID, *, tetik: str | None, ust_mesaj_id: uuid.UUID | None
+) -> uuid.UUID:
+    """K2 (e2e 2026-12-26): soru başına TEK AP etkileşimi. Hızlı cevap ve onun otomatik derin
+    çocuğu (`tetik='otomatik'`) aynı etkileşimin sürümleridir: etkileşim kimliği hızlı cevabın
+    (üst mesajın) kimliğidir. KR-3 (tur 1): hızlı cevap gösterildiği anda `derin: false` ile,
+    derin cevap tamamlanınca aynı kimlikle `derin: true` sürüm olarak gider (AP revizyon geçmişi;
+    skor son sürümden). `derin_dustu` yalnız eski/yarış durumunda hızlı cevap hiç yazılmadıysa
+    onu gönderir. Elle "Daha ayrıntılı" (tetik `kullanici`) ayrı bir
+    kullanıcı isteğidir: kendi kimliğiyle ayrı etkileşim (hızlı cevap o an çoktan gönderilmiştir;
+    AP aynı kimliği yinelenen sayıp yok sayar)."""
+    if tetik == TETIK_OTOMATIK and ust_mesaj_id is not None:
+        return ust_mesaj_id
+    return mesaj_id
+
+
+def derin_dustu(conn: Connection, mesaj_id: uuid.UUID) -> uuid.UUID | None:
+    """K2: otomatik derin çocuk `done` olmadan kapandı (hata, iptal, uzlaştırma) → üst (hızlı)
+    cevabın etkileşimi gönderilir (üst `done` ve henüz outbox'ta yoksa). Hata akışı düşürmez."""
+    pid = mevcut_pid()
+    try:
+        if not _gozlemleniyor(pid):
+            return None
+        with conn.begin_nested():
+            ust = conn.execute(
+                text(
+                    "SELECT c.ust_mesaj_id FROM asistan_mesaj c JOIN asistan_mesaj u "
+                    "ON u.id = c.ust_mesaj_id AND u.project_id = c.project_id "
+                    "WHERE c.id = :i AND c.project_id = :pid AND c.tetik = :t "
+                    "AND u.durum = 'done' AND u.tetik <> 'ap'"
+                ),
+                pid_param(i=mesaj_id, t=TETIK_OTOMATIK),
+            ).scalar()
+            if ust is None:
+                return None
+            var = conn.execute(
+                text(
+                    "SELECT 1 FROM guard_outbox WHERE project_id = :pid AND tur = :tur AND "
+                    "(kaynak_id = :u OR meta->>'etkilesim_id' = :us) LIMIT 1"
+                ),
+                pid_param(tur=TUR_ETKILESIM, u=ust, us=str(ust)),
+            ).first()
+        if var is not None:
+            return None
+        return outbox_yaz(conn, ust)
+    except Exception as exc:
+        log.warning("derin düşünce hızlı cevap etkileşimi yazılamadı (%s)", type(exc).__name__)
+        return None
+
+
 def gonderim_durumu(conn: Connection, mesaj_id: uuid.UUID, *, pid: str | None = None) -> str | None:
     """Asistan etkileşiminin (outbox `interaction`) AP'ye teslim durumu (canlı duman 4 E-2).
 
@@ -137,24 +190,31 @@ def gonderim_durumlari(
     conn: Connection, mesaj_idleri: list[uuid.UUID], *, pid: str | None = None
 ) -> dict[uuid.UUID, str | None]:
     """`gonderim_durumu`nun toplu hâli: sohbet listesi her mesaj için ayrı sorgu atmaz (N+1 yok;
-    canlı duman 4 E-5). Tek sorgu, her mesajın en yeni `interaction` outbox satırı."""
+    canlı duman 4 E-5). Tek sorgu, her kimliğin en yeni `interaction` outbox satırı.
+
+    Kimlikler ETKİLEŞİM kimlikleridir (K2): satırın etkileşimi `meta.etkilesim_id` (otomatik derin
+    cevabın satırı üst mesajın kimliğini taşır), yoksa `kaynak_id`."""
     if not mesaj_idleri:
         return {}
     pid = pid or mevcut_pid()
     satirlar = (
         conn.execute(
             text(
-                "SELECT DISTINCT ON (o.kaynak_id) o.kaynak_id AS m, g.sonuc, "
+                "SELECT DISTINCT ON (e.m) e.m, e.sonuc, e.gecikti FROM ("
+                "SELECT COALESCE(o.meta->>'etkilesim_id', CAST(o.kaynak_id AS text)) AS m, "
+                "g.sonuc, o.olusturma, "
                 "(now() - o.olusturma) > make_interval(secs => :s) AS gecikti "
                 "FROM guard_outbox o LEFT JOIN guard_gonderildi g ON g.outbox_id = o.id "
                 "AND g.project_id = o.project_id WHERE o.project_id = :pid "
-                "AND o.tur = :tur AND o.kaynak_id = ANY(:ids) "
-                "ORDER BY o.kaynak_id, o.olusturma DESC"
+                "AND o.tur = :tur AND (o.kaynak_id = ANY(:ids) "
+                "OR o.meta->>'etkilesim_id' = ANY(:sids))) e "
+                "ORDER BY e.m, e.olusturma DESC"
             ),
             {
                 "pid": pid,
                 "tur": TUR_ETKILESIM,
                 "ids": list(mesaj_idleri),
+                "sids": [str(x) for x in mesaj_idleri],
                 "s": GONDERIM_GECIKME_S,
             },
         )
@@ -188,9 +248,13 @@ def skor_yok_durumlari(
     return False, dict.fromkeys(mesaj_idleri, d)
 
 
-def outbox_yaz(conn: Connection, mesaj_id: uuid.UUID) -> uuid.UUID | None:
+def outbox_yaz(
+    conn: Connection, mesaj_id: uuid.UUID, *, etkilesim_id: uuid.UUID | None = None
+) -> uuid.UUID | None:
     """Etkileşim referansını (içerik değil) aynı işlemde outbox'a ekler; AP kapalıysa no-op.
 
+    `etkilesim_id` (K2): mesaj kendi kimliğinden farklı bir etkileşimin son sürümüyse (otomatik
+    derin cevap → üst mesaj) `meta.etkilesim_id`'ye yazılır; kurucu kaydı o kimlikle gönderir.
     Hata cevabı düşürmez: savepoint içinde denenir, başarısızsa loglanır."""
     pid = mevcut_pid()
     try:
@@ -204,7 +268,14 @@ def outbox_yaz(conn: Connection, mesaj_id: uuid.UUID) -> uuid.UUID | None:
                 kaynak_tablo="asistan_mesaj",
                 kaynak_id=mesaj_id,
                 system=SISTEM,
-                meta={"kaynak": "asistan"},
+                meta={
+                    "kaynak": "asistan",
+                    **(
+                        {"etkilesim_id": str(etkilesim_id)}
+                        if etkilesim_id is not None and etkilesim_id != mesaj_id
+                        else {}
+                    ),
+                },
             )
     except Exception as exc:
         log.warning("etkileşim outbox'a yazılamadı (%s)", type(exc).__name__)
@@ -262,7 +333,13 @@ def silme_yaz(conn: Connection, *, sohbet_id: uuid.UUID | None = None) -> int:
 
     - `sohbet_id` verilirse: o (yumuşak silinen) sohbetin asistan mesajları.
     - verilmezse: kaynağı artık olmayan (saklama temizliğiyle silinen) etkileşimler.
-    Her mesaj için en çok bir silme olayı yazılır."""
+
+    Silinen kimlik AP'nin etkileşimi sakladığı **etkileşim kimliğidir** (MT-02, KVKK): otomatik
+    derin cevabın outbox satırı `kaynak_id=<derin mesaj>` ama `meta.etkilesim_id=<üst mesaj>`
+    taşır; AP etkileşimi üst mesajın kimliğiyle tutar. Bu yüzden kimlik
+    `COALESCE(meta.etkilesim_id, kaynak_id)` ile seçilir ve silme satırının `kaynak_id`'si bu
+    etkileşim kimliğidir (`_silme_kurucusu` onu gönderir). Hızlı cevap + derin sürüm (KR-3) aynı
+    etkileşime iki satır yazsa da etkileşim başına en çok bir silme olayı yazılır."""
     pid = mevcut_pid()
     if sohbet_id is not None:
         kosul = (
@@ -277,23 +354,25 @@ def silme_yaz(conn: Connection, *, sohbet_id: uuid.UUID | None = None) -> int:
     ids = list(
         conn.execute(
             text(
-                "SELECT DISTINCT o.kaynak_id FROM guard_outbox o WHERE o.project_id = :pid "
-                f"AND o.tur = 'interaction' {kosul} AND NOT EXISTS (SELECT 1 FROM guard_outbox x "
-                "WHERE x.project_id = :pid AND x.tur = 'silme' AND x.kaynak_id = o.kaynak_id)"
+                "SELECT DISTINCT e.eid FROM (SELECT CAST(COALESCE(o.meta->>'etkilesim_id', "
+                "CAST(o.kaynak_id AS text)) AS uuid) AS eid FROM guard_outbox o "
+                f"WHERE o.project_id = :pid AND o.tur = 'interaction' {kosul}) e "
+                "WHERE NOT EXISTS (SELECT 1 FROM guard_outbox x WHERE x.project_id = :pid "
+                "AND x.tur = 'silme' AND x.kaynak_id = e.eid)"
             ),
             pid_param(s=sohbet_id),
         ).scalars()
     )
     neden = NEDEN_SOHBET_SILINDI if sohbet_id is not None else NEDEN_SAKLAMA_DOLDU
-    for mid in ids:
+    for eid in ids:
         depo.outbox_ekle(
             conn,
             pid,
             tur=TUR_SILME,
             kaynak_tablo="asistan_mesaj",
-            kaynak_id=mid,
+            kaynak_id=eid,
             system=SISTEM,
-            meta={"neden": neden},
+            meta={"neden": neden, "etkilesim_id": str(eid)},
         )
     return len(ids)
 
@@ -446,7 +525,7 @@ def arac_izi(conn: Connection, ai_call_id: uuid.UUID | None) -> list[dict[str, A
 
 _MESAJ_SQL = text(
     "SELECT m.id, m.sohbet_id, m.sira, m.kullanici_id, m.icerik, m.baglam, m.cevap, m.durum, "
-    "m.kaynak, m.amac, m.kip, m.tetik, m.ai_call_id, m.olusturma, m.tamamlanma, "
+    "m.kaynak, m.amac, m.kip, m.tetik, m.ust_mesaj_id, m.ai_call_id, m.olusturma, m.tamamlanma, "
     "s.oneri_kural_id, s.silindi, u.rol FROM asistan_mesaj m "
     "JOIN asistan_sohbet s ON s.id = m.sohbet_id AND s.project_id = m.project_id "
     "JOIN app_user u ON u.id = m.kullanici_id "
@@ -467,7 +546,13 @@ def etkilesim_kaydi(conn: Connection, mesaj_id: uuid.UUID) -> Any | None:
     cevap = r["cevap"] if isinstance(r["cevap"], Mapping) else {}
     cikti = denetim.gosterilen_metin(cevap) if cevap else ""
     baglam = r["baglam"] if isinstance(r["baglam"], Mapping) else {}
+    tp_decision: dict[str, Any] | None
     tp_decision, check_ids = tp_karari(conn, mesaj_id)
+    if ap_degerlendirdi(cevap):
+        # K1: AP değerlendirici. TP kararı gönderilmez (AP `tp_decision=engelle` görünce kendi
+        # güvenlik/kalite değerlendirmesini atlıyordu; e2e D-01 "Bulgu yok"). Koruma modundaki AP
+        # kararının check_id'leri bağlanır.
+        tp_decision = None
     bag = {
         k: v
         for k, v in {
@@ -488,7 +573,9 @@ def etkilesim_kaydi(conn: Connection, mesaj_id: uuid.UUID) -> Any | None:
     ts = r["tamamlanma"] or r["olusturma"] or datetime.now(UTC)
     try:
         return InteractionRecord(
-            interaction_id=str(mesaj_id),
+            interaction_id=str(
+                etkilesim_kimligi(mesaj_id, tetik=r["tetik"], ust_mesaj_id=r["ust_mesaj_id"])
+            ),
             project_id=mevcut_pid(),
             system=SISTEM,
             ai_system_id=AI_SYSTEM_ID,
@@ -515,6 +602,12 @@ def etkilesim_kaydi(conn: Connection, mesaj_id: uuid.UUID) -> Any | None:
         raise ValueError(f"etkileşim kaydı sözleşmeye uymuyor ({type(exc).__name__})") from None
 
 
+def ap_degerlendirdi(cevap: Any) -> bool:
+    """Cevap K1 kipinde mi üretildi (denetim alanı `degerlendirici='agent-probe'`)."""
+    d = cevap.get("denetim") if isinstance(cevap, Mapping) else None
+    return isinstance(d, Mapping) and d.get("degerlendirici") == "agent-probe"
+
+
 def _ap_baglantisi_kesik(pid: str) -> bool:
     """AP owner'ı "AP'ye bağlı"yı kapattı mı (Home tp-assistant kaydı `linked: false`). Okunamazsa
     False (mevcut kanal kuralları geçerli)."""
@@ -538,11 +631,15 @@ def _etkilesim_kurucusu(conn: Connection, satir: OutboxSatiri) -> Any | None:
 
 @kurucu_kaydet(TUR_SILME)
 def _silme_kurucusu(conn: Connection, satir: OutboxSatiri) -> SilmeOlayi:
-    """Outbox `silme` → `SilmeOlayi` (neden satır meta'sından; eski satırlarda sohbet silme)."""
-    neden = (satir.meta or {}).get("neden")
+    """Outbox `silme` → `SilmeOlayi` (neden satır meta'sından; eski satırlarda sohbet silme).
+
+    Kimlik `meta.etkilesim_id` (MT-02; AP'deki etkileşim kimliği), yoksa `kaynak_id`."""
+    meta = satir.meta or {}
+    neden = meta.get("neden")
+    eid = meta.get("etkilesim_id")
     return SilmeOlayi(
         project_id=satir.project_id,
-        interaction_id=str(satir.kaynak_id),
+        interaction_id=str(eid) if isinstance(eid, str) and eid else str(satir.kaynak_id),
         neden=neden if neden in _NEDENLER else NEDEN_SOHBET_SILINDI,
     )
 
@@ -578,7 +675,7 @@ def skorlama_zaman_asimi(
     return {**skor, "durum": "unchecked"}
 
 
-SKOR_BOS_TTL_S: Final = 15.0  # gönderilmedi/ulaşılamadı: kısa TTL (yeni etkileşim çabuk görünsün)
+SKOR_BOS_TTL_S: Final = 5.0  # gönderilmedi/ulaşılamadı: kısa TTL (yeni etkileşim çabuk görünsün)
 SKOR_ZAMAN_ASIMI_S: Final = 1.0  # skor okuması kullanıcı isteğini bekletmez (kod-tur1 Ö11)
 
 _SKOR_KILIT = threading.Lock()
@@ -613,8 +710,16 @@ def _skor_cek(pid: str, interaction_id: str) -> dict[str, Any] | None:
     return {"durum": durum, "overall": ozet.overall, "karar": ozet.decision}
 
 
+SKOR_GECICI_TTL_S: Final = 5.0  # `scoring`: skor birkaç saniye içinde kesinleşir (e2e D-02)
+
+
 def _ttl(deger: dict[str, Any] | None) -> float:
-    return SKOR_TTL_S if deger is not None else SKOR_BOS_TTL_S
+    if deger is None:
+        return SKOR_BOS_TTL_S
+    if deger.get("durum") == "scoring":
+        # D-02: "Skorlanıyor…" 60 sn önbellekte kalırsa portal yoklaması da eski değeri görür.
+        return SKOR_GECICI_TTL_S
+    return SKOR_TTL_S
 
 
 def _skor_yenile(pid: str, interaction_id: str, saat: Any) -> dict[str, Any] | None:
@@ -737,12 +842,18 @@ class SilmeAck:
     rejected: list[_Ret] | None = None
     bekleyen: list[str] | None = None  # AP'nin dokunmadığı (skipped_legacy) kimlikler: bekler
     skipped_legacy: int = 0
+    # AP'nin `not_found` dediği kimlikler (MT-02): tamamlanmış sayılır (uç idempotent, sonsuz
+    # yeniden deneme yok) ama "silindi" kanıtı DEĞİLDİR; `guard.mirror` satırı
+    # `accepted/ap_bulunamadi` yazar ve turda `agent_probe.silme_bulunamadi` denetimi düşer.
+    bulunamadi: list[str] | None = None
 
     def __post_init__(self) -> None:
         if self.rejected is None:
             self.rejected = []
         if self.bekleyen is None:
             self.bekleyen = []
+        if self.bulunamadi is None:
+            self.bulunamadi = []
 
 
 @gonderici_kaydet(TUR_SILME)
@@ -796,6 +907,7 @@ def _silme_gondericisi(ap: Any, kayitlar: list[Any]) -> SilmeAck:
             return
         ack.accepted += len(yanit.deleted)
         ack.duplicates += len(yanit.already_deleted) + len(yanit.not_found)
+        ack.bulunamadi += [str(x) for x in yanit.not_found]  # type: ignore[operator]
         legacy = int(getattr(yanit, "skipped_legacy", 0) or 0)
         if legacy > 0:
             biten = {*yanit.deleted, *yanit.already_deleted, *yanit.not_found}

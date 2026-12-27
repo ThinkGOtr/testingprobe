@@ -56,6 +56,9 @@ from tp_core.proje import proje_icinde, varsayilan_pid
 
 DEMO_LABEL = "tp-demo"
 AI_LABEL = "AI-generated"
+# Elle yazılmış case'in (015) Test issue'su ``AI-generated`` yerine bu köken etiketini taşır
+# (``testmgmt.MANUAL_LABEL``); koşu kayıtları taramasında ikisi de aranır.
+MANUAL_LABEL = "tp-mod-manuel"
 SEED_ISSUE_COUNT = 7  # TPD-1..TPD-7 (DEMO-VERISI + mükerrer araması Bug'ları)
 TP_UUID_LABEL = re.compile(
     r"^tp-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE
@@ -417,7 +420,7 @@ def plan(jira: RestJira, project: str = "TPD") -> SeedPlan:
             max_results=1000,
         )
     }
-    jql = f'project = "{project}" AND labels = "{AI_LABEL}" ORDER BY key ASC'
+    jql = f'project = "{project}" AND labels in ("{AI_LABEL}", "{MANUAL_LABEL}") ORDER BY key ASC'
     for issue in jira.search(jql, max_results=1000):
         number = _issue_number(issue.key, project)
         if number is not None and number <= SEED_ISSUE_COUNT:

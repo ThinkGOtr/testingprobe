@@ -204,6 +204,22 @@ describe("?pid= bağlantısı (AI Probe 'Testing Probe'da düzenle'; duman)", ()
     expect(mockSeciliProje()).toBe("prj-mobil");
   });
 
+  it("e2e D-07: Home `/?oid=…&pid=…` — oid yok sayılır ve adresten atılır, pid seçilir", async () => {
+    await oturumAc("analist");
+    kabuk("/ayarlar?oid=0123456789ab&pid=prj-mobil");
+    await waitFor(() => expect(gidilen).toEqual(["/ayarlar"]));
+    expect(mockSeciliProje()).toBe("prj-mobil");
+  });
+
+  it("e2e D-07: başka org'un oid/pid'i seçilmez, uyarı gösterilir", async () => {
+    await oturumAc("analist");
+    const put = vi.spyOn(api, "projeDegistir");
+    kabuk("/ayarlar?oid=ffffffffffff&pid=prj-baskasi");
+    expect(await screen.findByText(projeMetni("pidErisimYok", "tr"))).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("konum")).toHaveTextContent(/^\/ayarlar$/));
+    expect(put).not.toHaveBeenCalled();
+  });
+
   it("zaten seçili proje: istek yok, parametre adresten atılır", async () => {
     await oturumAc("analist");
     const put = vi.spyOn(api, "projeDegistir");

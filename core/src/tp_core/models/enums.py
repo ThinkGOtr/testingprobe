@@ -9,7 +9,8 @@ ROLLER = frozenset(
 )
 REQUIREMENT_KAYNAK = frozenset({"jira", "free_text"})
 URETIM_MODU = frozenset({"live", "replay", "replay_miss"})
-CASE_KANAL = frozenset({"portal", "ide"})
+# manuel: Test Uzmanının portalda elle yazdığı case (specs/015, 0062).
+CASE_KANAL = frozenset({"portal", "ide", "manuel"})
 CASE_TUR = frozenset({"positive", "negative", "boundary"})
 RISK = frozenset({"high", "medium", "low"})
 REVIEW_NESNE = frozenset(KARARLAR)

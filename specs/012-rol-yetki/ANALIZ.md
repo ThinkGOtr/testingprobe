@@ -89,6 +89,7 @@ oturumu ve Jira PO kanalını kabul eder).
 | `requirement.po_reject_free_text` | po | `POST /requirements/{id}/po-reject` `{gerekce (1..2000), icerik_hash}` | T04: yalnız `kaynak == free_text` ve `pending_po`; `review` kararı `po_reject` (gerekçe + hash), `pending_po` → `new` (Analist yeniden inceler; ön inceleme kayıtları geçersizlenir), denetim + `po.rejected` olayı. Jira kaynaklı 410 `po_onayi_jira` |
 | `baseline.manage` | po | `PUT/DELETE /requirements/{id}/baseline`, `POST /baseline-file/apply` | K7 |
 | `case.generate` | tester | `POST /requirements/{id}/generate-cases` | gereksinim PO onaylı (mevcut kapı) |
+| `case.create` | tester | `POST /requirements/{id}/cases` (015 elle case), `POST /requirements/{id}/case-draft-assist` (asistan yardımı) | 015 K3; gereksinim `cases_ready\|done` + PO onayı güncel; son onay yine Analistte |
 | `case.decide` | tester | `POST /cases/{id}/decision` karar ∈ `accept`, `edit`, `reject`, `reopen`; `POST /cases/bulk-decision` karar = `accept` (013 toplu kabul); `POST /cases/{id}/viewed` | ret nedeni zorunlu (mevcut) |
 | `case.approve` | analyst | `POST /cases/{id}/decision` karar ∈ `approve`, `send_back`; `POST /cases/bulk-decision` karar = `approve` (013 toplu son onay); `POST /requirements/{id}/review-complete` | yalnız `ready` case; `send_back` gerekçe ister |
 | `case.publish` | tester | `POST /publish` | onaylı + hash değişmemiş (mevcut kapı) |

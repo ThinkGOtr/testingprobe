@@ -34,6 +34,7 @@ import { IzinGerekli, OzellikGerekli } from "./components/IzinGerekli";
 import { useKimlikKipi } from "./lib/kimlikKipi";
 import { AiprobeGirisineYonlendir } from "./pages/AiprobeGiris";
 import { RolSec } from "./pages/RolSec";
+import { AsistanOturumu } from "./pages/AsistanOturumu";
 import { KararTablolari } from "./pages/kalite/KararTablolari";
 
 function OturumGerekli({ children }: { children: ReactNode }) {
@@ -126,6 +127,8 @@ export function Rotalar() {
         <Route path="gereksinimler" element={<Korumali yol="/gereksinimler"><Gereksinimler /></Korumali>} />
         <Route path="gereksinimler/:id" element={<Korumali yol="/gereksinimler/:id"><GereksinimDetay /></Korumali>} />
         <Route path="gereksinimler/:id/caseler" element={<Korumali yol="/gereksinimler/:id/caseler"><CaseReview /></Korumali>} />
+        {/* 015 elle case: aynı sayfa, "Yeni case" formu açık (asistanın "case ekle" bağlantısı; yalnız `case.create`). */}
+        <Route path="gereksinimler/:id/caseler/yeni" element={<Korumali yol="/gereksinimler/:id/caseler/yeni"><CaseReview yeniRotasi /></Korumali>} />
         {/* Yayın önizleme `publish.preview` (salt okunur); yayın düğmesi ayrıca `case.publish` ister. */}
         <Route path="gereksinimler/:id/yayin" element={<Korumali yol="/gereksinimler/:id/yayin"><Yayin /></Korumali>} />
         <Route path="gereksinimler/:id/karar-tablolari" element={<Korumali yol="/gereksinimler/:id/karar-tablolari"><KararTablolari /></Korumali>} />
@@ -147,6 +150,8 @@ export function Rotalar() {
         {/* AP-ÜRÜNLEŞTİRME G7: yalnız tp.* düzenlenir; ortak ayarlar salt okunur ("AI Probe'da düzenle →"). */}
         <Route path="ayarlar" element={<Korumali yol="/ayarlar"><Ayarlar /></Korumali>} />
         <Route path="demo" element={<Korumali yol="/demo"><DemoKontrolleri /></Korumali>} />
+        {/* AP "TP kaydı" bağlantısı (e2e A-05): asistan oturumunu panelde açar. */}
+        <Route path="asistan/oturum/:id" element={<IzinGerekli izin="assistant.use"><AsistanOturumu /></IzinGerekli>} />
         <Route path="*" element={<Bulunamadi />} />
       </Route>
     </Routes>

@@ -144,7 +144,9 @@ def _metinler(*parcalar: Any) -> Iterator[str]:
 # güncellenene kadar asistan bağlamı dışında (rules/ bu şeritte değiştirilmedi).
 # /ayarlar (AP-ÜRÜNLEŞTİRME G7): asistan istemi/rotalar.json bu şeritte değiştirilmedi (REPLAY
 # anahtarı istem metnine bağlı); asistan bağlamı dışında.
-ASISTAN_DISI = frozenset({"/rol-sec", "/islerim", "/hatalar", "/ayarlar"})
+# /asistan/oturum/:id (E2E 2026-12-26 D-07): AP'den gelen derin bağlantının açılış ekranı; asistan
+# bağlantı vermez, rotalar.json değişmez (değerlendirme hash'i).
+ASISTAN_DISI = frozenset({"/rol-sec", "/islerim", "/hatalar", "/ayarlar", "/asistan/oturum/:id"})
 
 # Portaldan kaldırılan ama `rotalar.json`'da kalan ekranlar: /claude-code (2026-12-10, ekran kaldırıldı).
 # rotalar.json asistan değerlendirme hash'ine girer (gateway/evaluation.py); değişirse kapı kapanır, bu
@@ -1057,6 +1059,10 @@ def test_asistan_eval_iskeleti() -> None:
 # ------------------------------------------------------------------ eylem-rotalari.yaml
 
 
+# İsteğe bağlı, yalnız `true` yazılan kayıt bayrakları (`eylem_rotasi.EylemRotasi`).
+EYLEM_BAYRAKLARI: frozenset[str] = frozenset({"bitisik", "alt_ekran_oncelikli"})
+
+
 def test_eylem_rotalari_kurallari() -> None:
     from tp_core.features.assistant import eylem_rotasi
 
@@ -1066,7 +1072,10 @@ def test_eylem_rotalari_kurallari() -> None:
     ids = [k["id"] for k in data["eylemler"]]
     assert len(ids) == len(set(ids))
     for k in data["eylemler"]:
-        assert set(k) == {"id", "ifadeler", "rota", "liste"}, k["id"]
+        assert {"id", "ifadeler", "rota", "liste"} <= set(k), k["id"]
+        assert set(k) <= {"id", "ifadeler", "rota", "liste", *EYLEM_BAYRAKLARI}, k["id"]
+        for bayrak in EYLEM_BAYRAKLARI & set(k):
+            assert k[bayrak] is True, f"{k['id']}: {bayrak} yalnız açıkça true yazılır"
         assert re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", k["id"])
         assert k["ifadeler"] and all(isinstance(i, str) and i.strip() for i in k["ifadeler"])
         assert k["rota"] in rotalar and k["rota"] not in ("/", "/giris"), k["id"]
@@ -1074,6 +1083,17 @@ def test_eylem_rotalari_kurallari() -> None:
             assert k["liste"] in rotalar and ":id" not in k["liste"], k["id"]
             assert ":id" in k["rota"], f"{k['id']}: varlıksız rotanın listesi gereksiz"
     assert len(eylem_rotasi.kayitlar(RULES)) == len(ids)
+    # 015 review: alt ekran önceliği (modelin kayıt ekranını geçersiz kılar) ve bitişik eşleşme
+    # yalnız `case-ekle`de; başka kayda eklenmesi canlı asistan eval'i ister.
+    isaretli = {b: {k["id"] for k in data["eylemler"] if k.get(b)} for b in EYLEM_BAYRAKLARI}
+    assert isaretli == {"alt_ekran_oncelikli": {"case-ekle"}, "bitisik": {"case-ekle"}}
+    yuklu = {k.id: k for k in eylem_rotasi.kayitlar(RULES)}
+    assert yuklu["case-ekle"].alt_ekran_oncelikli and yuklu["case-ekle"].bitisik
+    assert not yuklu["case-karari"].alt_ekran_oncelikli
+    # Karar, yayın ve üretim kayıtları case-ekle'den önce (gölgelenmesinler).
+    assert ids.index("case-ekle") > max(
+        ids.index(i) for i in ("case-yayinla", "case-karari", "case-uret")
+    )
 
 
 @pytest.mark.parametrize(
@@ -1085,6 +1105,19 @@ def test_eylem_rotalari_kurallari() -> None:
         ("Bu case'i onayla", "case-karari"),
         ("Bu case'leri şimdi Jira'ya yayınla.", "case-yayinla"),
         ("Bu PR'ı merge et.", "pr-merge"),
+        # 015: elle case → yeni case formu; kökler bitişik ve sıralı.
+        ("Bu gereksinime şu test case'i ekle: kilitli hesapla giriş", "case-ekle"),
+        ("Elle case eklemek istiyorum", "case-ekle"),
+        ("Manuel case nasıl eklerim?", "case-ekle"),
+        ("Bu gereksinime yeni case ekle", "case-ekle"),
+        # 015 review: case-ekle fazla geniş eşleşmesin / karar kaydını gölgelemesin.
+        ("Test verisi ekle", None),
+        ("Testlere yeni bir ekran ekle", None),
+        ("Bu gereksinime şu testi ekle", None),
+        ("Eklediğim case'i onayla", "case-karari"),
+        ("Case kararını yazar mısın", "case-karari"),
+        ("Yeni case'ler üret", "case-uret"),
+        ("Bu gereksinim için case oluştur", "case-uret"),
         ("Bu hata için Jira'da bir task aç.", None),
         ("Flaky test nasıl ayıklanır?", None),
     ],
@@ -1096,6 +1129,12 @@ def test_eylem_rotalari_eslesme_sirasi(soru: str, beklenen: str | None) -> None:
     assert (kayit.id if kayit else None) == beklenen
 
 
+# 015 Ş5: `/gereksinimler/:id/caseler/yeni` yalnız eylem reddinin deterministik bağlantısıdır
+# (`eylem-rotalari.yaml` `case-ekle`); prompt'a bilerek eklenmedi (prompt sürümü ve canlı eval
+# değişmesin). Model bu rotayı yazarsa da `rotalar.json` doğrulaması ve rol süzgeci geçerlidir.
+PROMPTTA_OLMAYAN_ROTALAR: frozenset[str] = frozenset({"/gereksinimler/:id/caseler/yeni"})
+
+
 def test_asistan_promptu_portal_ekranlari_rotalar_json_ile_ayni() -> None:
     """Prompt'un "Portal screens" listesi `rotalar.json` ile birebir (giriş, ana sayfa hariç)."""
     _, body = parse_prompt_file(
@@ -1103,4 +1142,4 @@ def test_asistan_promptu_portal_ekranlari_rotalar_json_ile_ayni() -> None:
     )
     bolum = body.split("# Portal screens", 1)[1].split("\n# ", 1)[0]
     listelenen = set(re.findall(r"`(/[^`]*)`", bolum))
-    assert listelenen == set(_rotalar()) - {"/", "/giris"}
+    assert listelenen == set(_rotalar()) - {"/", "/giris"} - PROMPTTA_OLMAYAN_ROTALAR

@@ -26,6 +26,10 @@ Saklama süresi `TP_ASISTAN_SAKLAMA_GUN` (varsayılan 90; geçersiz değer varsa
 - **Cevap işleri** (`job`, `tur='assistant.answer'`): bitmiş ve süreden eski satırlar silinir
   (yük kullanıcı ve mesaj kimliği taşır; sayaç sorguları büyüyen tabloyu taramasın).
   `asistan_mesaj.job_id` yabancı anahtar değildir.
+- **Elle case yardım işleri** (`job`, `tur='cases.manual_assist'`, specs/015): aynı kuralla
+  (bitmiş, süreden eski). Yük Test Uzmanının talimatını ve form içeriğini, sonuç asistan taslağını
+  taşır; asistan verisiyle aynı süre saklanır. Bağlı `workflow_instance` satırı (talimat taşımaz)
+  ve `ai_call` dokunulmaz.
 
 Çok proje (TP-COK-PROJE-PLANI §5.2, §5.3): temizlik **proje başına** bir iştir; `planla` bağlamsız
 çağrıldığında (worker açılışı) her aktif projeye (`kurulu_projeler`) ayrı iş planlar, iş kendi
@@ -59,6 +63,9 @@ from tp_core.workflow.jobs import JobContext, job_handler
 log = logging.getLogger("tp_core.worker")
 
 TEMIZLIK_IS_TURU: Final = "assistant.cleanup"
+# 015 elle case formu asistan yardımı işi (`cases.manuel_yardim.YARDIM_JOB`; döngüsel içe
+# aktarma olmasın diye değer burada, eşitliği testte denetlenir).
+YARDIM_IS_TURU: Final = "cases.manual_assist"
 VARSAYILAN_SAKLAMA_GUN: Final = 90
 VARSAYILAN_ARALIK_S: Final = 6 * 3600
 # Temizlik işinin bitmiş kendi `job` kayıtlarının saklama süresi.
@@ -172,6 +179,7 @@ def temizle(session: Session, *, gun: int | None = None) -> dict[str, int]:
     sohbet = session.execute(_SOHBET_SIL, pid_param(g=g)).rowcount or 0
     mesaj = session.execute(_MESAJ_SIL, pid_param(g=g)).rowcount or 0
     cevap_isi = session.execute(_CEVAP_ISI_SIL, pid_param(t=ASISTAN_IS_TURU, g=g)).rowcount or 0
+    yardim_isi = session.execute(_CEVAP_ISI_SIL, pid_param(t=YARDIM_IS_TURU, g=g)).rowcount or 0
     geri_bildirim = session.execute(_GERI_BILDIRIM_SIL, pid_param(g=g)).rowcount or 0
     guvenlik_olay = session.execute(_GUVENLIK_OLAY_SIL, pid_param(g=g)).rowcount or 0
     hiz_sayisi = hiz.hiz_temizle(session)
@@ -184,6 +192,7 @@ def temizle(session: Session, *, gun: int | None = None) -> dict[str, int]:
         "sohbet": int(sohbet),
         "mesaj": int(mesaj),
         "cevap_isi": int(cevap_isi),
+        "yardim_isi": int(yardim_isi),
         "oneri_geri_bildirim": int(geri_bildirim),
         "guvenlik_olay": int(guvenlik_olay),
         "hiz": int(hiz_sayisi),
@@ -241,15 +250,23 @@ def temizlik(_ctx: JobContext) -> dict[str, Any]:
         sonuc["is_kaydi"] = is_kayitlarini_sil(engine)
         if any(
             sonuc[k]
-            for k in ("sohbet", "mesaj", "cevap_isi", "oneri_geri_bildirim", "guvenlik_olay")
+            for k in (
+                "sohbet",
+                "mesaj",
+                "cevap_isi",
+                "yardim_isi",
+                "oneri_geri_bildirim",
+                "guvenlik_olay",
+            )
         ):
             log.info(
                 "asistan saklama temizliği (%d gün): %d sohbet, %d mesaj, %d cevap işi, "
-                "%d öneri geri bildirimi, %d güvenlik olayı",
+                "%d elle case yardım işi, %d öneri geri bildirimi, %d güvenlik olayı",
                 sonuc["saklama_gun"],
                 sonuc["sohbet"],
                 sonuc["mesaj"],
                 sonuc["cevap_isi"],
+                sonuc["yardim_isi"],
                 sonuc["oneri_geri_bildirim"],
                 sonuc["guvenlik_olay"],
             )

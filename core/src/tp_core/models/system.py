@@ -208,6 +208,13 @@ class AuditEvent(ProjeKapsamli, Base):
                 "'agent_probe.silme_birikti')"
             ),
         ),
+        # 0063 (e2e tur 1, VS-14): `guard.mirror` `review.resolved` → TP inceleme isteği araması.
+        Index(
+            "audit_event_inceleme_istegi_ix",
+            "project_id",
+            text("(ozet ->> 'feedback_id')"),
+            postgresql_where=text("eylem = 'guard.inceleme_istegi'"),
+        ),
         UniqueConstraint("project_id", "prev_hash", name="audit_event_proje_prev_hash_uq"),
         Index("audit_event_proje_id_ix", "project_id", "id"),
     )

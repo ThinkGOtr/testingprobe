@@ -938,6 +938,15 @@ html:has(.asistan-bune-bindirme):has(.asistan-bune-ipucu) {
 .asistan-denetim-ayrinti {
   flex-basis: 100%;
 }
+/* UX2-02: uyarı/engel kutusunda (.uyari-kutusu.asistan-denetim) styles.css `.uyari-kutusu > div { flex: 1 }`
+   aynı özgüllükte ve sonra yüklendiği için yukarıdaki flex-basis'i eziyordu; yedek notu ("AP'ye ulaşılamadı —
+   TP koruması devrede") ve gövde dar yan yana sütunlara sıkışıyordu. Daha özgül seçici: her bölüm tam satır. */
+.uyari-kutusu.asistan-denetim > div,
+.uyari-kutusu.asistan-denetim > .satir-ogeler,
+.uyari-kutusu.asistan-denetim > .asistan-denetim-ayrinti {
+  flex: 1 1 100%;
+  min-width: 0;
+}
 .asistan-denetim-ayrinti > summary {
   cursor: pointer;
   /* display list-item kalır (açılır üçgen işareti görünsün); 0,85rem × 1,5 + 2 × 4 px ≥ 24 px hedef. */

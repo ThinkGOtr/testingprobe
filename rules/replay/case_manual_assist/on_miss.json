@@ -1,0 +1,6 @@
+{
+  "kind": "call",
+  "purpose": "case_manual_assist",
+  "policy": "raise",
+  "note": "REPLAY-MISS politikası (golden değildir). Elle case asistan yardımı golden'ları senaryo dizinlerinde aranır (`golden/<senaryo>/<story>.json`; girdi beyanı story bloğu + talimat bloğu). Talimat ya da story beyana uymazsa başka talimatın taslağı döndürülmez: ReplayNoOutput ('REPLAY-MISS: bu girdi için kayıtlı model çıktısı yok; canlı model gerekir'), ai_call'a mod replay_miss yazılır, iş failed, form değişmez. Bkz. rules/replay/README.md."
+}

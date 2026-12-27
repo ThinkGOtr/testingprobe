@@ -681,6 +681,24 @@ def cakisma_freni(session: Session, aktor: str) -> None:
     _cakisma_freni(session, aktor)
 
 
+def gizli_duzeltme_denetimi_islemde(
+    session: Session, aktor: str, case_id: str, anahtarlar: Iterable[str]
+) -> None:
+    """`gizli_duzeltme_denetimi`'nin kayıtla aynı işlemde yazılan eşi (015 elle case, güvenlik
+    review K4): kayıt geri alınırsa (409/422) iz de kalmaz. Kayıt biçimi aynıdır; commit'ten sonra
+    frene sayılır (fren kilidi işlem sonuna kadar tutulduğundan aynı aktörün sıradaki isteği
+    görür)."""
+    from tp_core.audit import audit_on_commit
+
+    audit_on_commit(
+        session,
+        aktor or "bilinmiyor",
+        "testveri.gizli_duzeltme",
+        f"test_case:{case_id}",
+        {"case_id": case_id, "anahtar": sorted(set(anahtarlar))},
+    )
+
+
 def gizli_duzeltme_denetimi(aktor: str, case_id: str, anahtarlar: Iterable[str]) -> None:
     """Case düzeltmesinde gizli değer atfa çevrildi ya da `DUZ_GIZLI` reddi verildi: ayrı işlemde
     denetime yazılır (istek işlemi geri alınsa da frene sayılır); değer yazılmaz."""

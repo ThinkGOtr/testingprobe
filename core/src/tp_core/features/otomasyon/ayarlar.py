@@ -25,13 +25,13 @@ import time
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from tp_core.audit.session import audit_on_commit
 from tp_core.models.otomasyon_feature import OtomasyonAyari
-from tp_core.proje import KURULUM, mevcut_pid, pid_param
+from tp_core.proje import mevcut_pid
 from tp_core.workflow.service import Principal
 
 # Otomatik işlerin (onay sonrası kod, Jira tetiği, otomatik case) tek sistem aktörü.
@@ -247,35 +247,18 @@ def yaz(session: Session, anahtar: str, deger: Any, aktor: str) -> Any:
 # korunur, satıra dokunulmaz.
 DEMO_DEGERLERI: dict[str, dict[str, Any]] = {OTOMATIK_KOD: {"acik": False}}
 
-# core-worker'ın açılışta denetime yazdığı model kipi (`features/demo/service.py`); core-api
-# model anahtarını görmez, `TP_MODEL_MODE=auto` orada her zaman "replay" çözülürdü.
-_MODEL_KIPI_EYLEMI = "worker.model_mode"  # sorguda sabit: kısmi indeks (0030)
-
 
 def model_kipi(session: Session) -> str | None:
     """Etkin model kipi (`live` | `replay` | `record`) ya da None (bilinmiyor).
 
-    Kaynak core-worker'ın son açılış bildirimi (`worker.model_mode` denetim kaydı, `mod`).
-    Kayıt yoksa yalnız açıkça yapılandırılmış kip (`TP_MODEL_MODE` ≠ `auto`) kullanılır.
-    """
-    # Worker açılış bildirimi: kurulum geneli (`_kurulum` zinciri, TP-COK-PROJE-PLANI §1.3) ya da
-    # açılış kancası proje başına koştuysa bu projenin zinciri; en yenisi geçerli.
-    son = session.execute(
-        text(
-            "SELECT ozet->>'mod' FROM audit_event WHERE project_id IN (:pid, :k) "
-            f"AND eylem = '{_MODEL_KIPI_EYLEMI}' ORDER BY id DESC LIMIT 1"
-        ),
-        pid_param(k=KURULUM),
-    ).scalar_one_or_none()
-    if son in ("live", "replay", "record"):
-        return son
-    try:
-        from tp_core.config import get_settings
+    Tek kaynak `gateway.kip.uretim_kipi` (kod üretimi de aynısını kullanır): core-api model
+    anahtarını görmez; `auto` kipte core-worker'ın bu projeye ait açılış bildirimi okunur.
+    `session` geriye uyumluluk için (okuma kendi kısa bağlantısıyla; bulunan bildirim
+    `TP_MODEL_KIPI_ONBELLEK_S` süresince önbellekte)."""
+    del session
+    from tp_core.gateway.kip import uretim_kipi
 
-        ayar = get_settings().model_mode
-    except Exception:
-        return None
-    return ayar if ayar in ("live", "replay", "record") else None
+    return uretim_kipi()
 
 
 def ortam(session: Session) -> dict[str, Any]:

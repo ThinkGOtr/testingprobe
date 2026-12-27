@@ -42,11 +42,12 @@ def durum_oku(ctx: JobContext) -> dict[str, Any]:
 
 
 def on_worker_start(conn: Connection) -> None:
-    """Worker açılışı: etkin model kipini (anahtar değeri değil, yalnızca varlığı) denetime yazar.
+    """Worker açılışı: bu projenin etkin model kipini (anahtar değeri değil, yalnızca varlığı)
+    projenin zincirine yazar; worker turu da `TP_MODEL_KIPI_YENILEME_S`'de bir yeniden doğrular.
 
     core-api modeli ve `TP_REPLAY_STRICT`'i görmez (model ayarları yalnızca core-worker'da);
-    `GET /demo/status` → `model` bu kaydın en sonuncusunu "core-worker açılışında bildirdi" diye
-    gösterir. Değişmemişse yeni satır yazılmaz.
+    `gateway.kip.uretim_kipi` ve `GET /demo/status` → `model` bu projenin son kaydını okur.
+    Değişmemişse yeni satır yazılmaz.
     """
     service.model_durumunu_kaydet(conn)
 

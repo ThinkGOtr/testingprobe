@@ -94,6 +94,8 @@ PLAN_KAPSAMLI: frozenset[str] = frozenset(
         "bug_draft",
         "bug_draft_ek",
         "external_ref",
+        # Jira accountId → görünen ad önbelleği (0061; yalnız gösterim)
+        "jira_kisi_adi",
         "ci_tetik",
         "hata_kosusu",
         "hata_kosusu_adim",
@@ -138,7 +140,8 @@ ENV_IZINLI = ("tp_core/home_config/", "tp_core/proje/ayar.py")
 THREAD_BAGLAM = ("baglamla", "proje_icinde", "copy_context")
 _ENV_CAGRI = re.compile(r"(environ|getenv|(^|[._])_*(env|ortam)[a-z_]*(\.get)?$)", re.IGNORECASE)
 # `tp_core.proje.ayar` (ENV_IZINLI) proje kapsamlı çözücüdür:
-# `ayar.ortamda_kaldirildi_mi(ad, pid=p)` gibi erişimcileri ham env okuması değildir (ad `ortam…` diye başlasa da).
+# `ayar.ortamda_kaldirildi_mi(ad, pid=p)` gibi erişimcileri ham env okuması değildir
+# (ad `ortam…` diye başlasa da).
 _AYAR_MODULU = re.compile(r"^_*ayar\.")
 
 # Şerit sahipliği (§7): yol öneki → şerit. En uzun önek kazanır.

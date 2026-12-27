@@ -18,6 +18,8 @@ export const ROTA_DESENLERI: readonly string[] = [
   "/gereksinimler",
   "/gereksinimler/:id",
   "/gereksinimler/:id/caseler",
+  // 015 elle case: case inceleme, yeni case formu açık (asistanın case ekle bağlantısı).
+  "/gereksinimler/:id/caseler/yeni",
   "/gereksinimler/:id/yayin",
   // 012 Ş7: karar tabloları ve metamorfik ilişkiler (specs/012 ANALIZ §7).
   "/gereksinimler/:id/karar-tablolari",
@@ -38,6 +40,9 @@ export const ROTA_DESENLERI: readonly string[] = [
   "/otomasyon",
   // AP-ÜRÜNLEŞTİRME G7: Ayarlar (yalnız tp.*; ortak ayarlar salt okunur).
   "/ayarlar",
+  // e2e A-05: AP «TP kaydı» bağlantısı asistan oturumunu açar. Asistan bağlamı dışında
+  // (rules/assistant/rotalar.json değişmedi; core test_rules_asistan.ASISTAN_DISI ile aynı).
+  "/asistan/oturum/:id",
 ];
 
 /** `/gereksinimler/:id` → `^/gereksinimler/[^/]+$` (parametre tek yol parçası). */

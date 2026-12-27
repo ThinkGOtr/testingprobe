@@ -226,7 +226,22 @@ def _cevaplandi(conn: Connection, m: Mesaj, durum: str, *, derin_bekliyor: bool 
         etkilesim.cevap_izi_yaz(conn, m.id, rol=m.rol)
         if m.tetik != AP_TETIK:
             # Etkileşim kaydı (v4.1 §4A.5): mesajı yazan işlemle aynı bağlantıda outbox'a REFERANS.
-            etkilesim.outbox_yaz(conn, m.id)
+            # KR-3 (e2e tur 1, MT-04/GV-04): kullanıcıya gösterilen hızlı cevap HEMEN gider
+            # (`derin: false`; AP güvenlik adımı kullanıcının gördüğü çıktıda da çalışır).
+            # Otomatik derin cevap bitince aynı etkileşim kimliğiyle (`meta.etkilesim_id` = üst
+            # mesaj) `derin: true` SÜRÜM olarak gider; AP önceki içeriği revizyon geçmişinde
+            # tutar, skor son sürümden. `derin_bekliyor` yalnız olay/portal bilgisidir.
+            etkilesim.outbox_yaz(
+                conn,
+                m.id,
+                etkilesim_id=etkilesim.etkilesim_kimligi(
+                    m.id, tetik=m.tetik, ust_mesaj_id=m.ust_mesaj_id
+                ),
+            )
+    elif durum in ("error", "iptal") and m.tetik == etkilesim_otomatik():
+        from tp_core.features.assistant import etkilesim
+
+        etkilesim.derin_dustu(conn, m.id)
     publish_tx(
         conn,
         EV_ANSWERED,
@@ -237,6 +252,12 @@ def _cevaplandi(conn: Connection, m: Mesaj, durum: str, *, derin_bekliyor: bool 
             "derin_bekliyor": derin_bekliyor,
         },
     )
+
+
+def etkilesim_otomatik() -> str:
+    from tp_core.features.assistant.etkilesim import TETIK_OTOMATIK
+
+    return TETIK_OTOMATIK
 
 
 def _sure_ms(conn: Connection, mesaj_id: uuid.UUID) -> int | None:
@@ -1174,6 +1195,19 @@ def cevapla(
     engine: Engine | None = None
     denetim_acik = asistan_denetim.acik()
     d = asistan_denetim.Denetim()
+    # K1 (tek değerlendirici): AP bu projede asistanı izliyorsa TP kendi geçidiyle (kural ön
+    # denetimi + tp-gecit) engellemez ve puan üretmez. Gözlemde hiçbir TP denetimi çalışmaz (AP
+    # etkileşim kaydından değerlendirir, "Engellenirdi" kaydeder); korumada bağlayıcı karar AP
+    # `guard_check`'idir (`asistan_denetim.ap_puani`; AP erişilemezse mevcut yedek kural). AP'nin
+    # kendi çağrıları (`tetik='ap'`) ve eval bu kuralın dışındadır (eski davranış).
+    # KR-1: AP izliyor ama köprü sağlıksızsa `tp_yedek` → TP geçidi (eski davranış) + ekranda
+    # "AP'ye ulaşılamadı — TP koruması devrede".
+    degerlendirici = "tp"
+    if denetim_acik and m.tetik != AP_TETIK:
+        degerlendirici, d.yedek_nedeni = _degerlendirici()
+    d.degerlendirici = degerlendirici
+    tp_denetimi = denetim_acik and degerlendirici in ("tp", "tp_yedek")
+    ap_korumasi = denetim_acik and degerlendirici == "ap_koruma"
     try:
         from tp_core.features.assistant.maskeleme import mesaj_oturumu
         from tp_core.features.assistant.tools import arac_baglami
@@ -1199,7 +1233,7 @@ def cevapla(
 
         # (1b) Denetim: kural ön denetimi (modelsiz; her yol). Engel → model çağrılmaz.
         on_puan: Any = None
-        if denetim_acik:
+        if tp_denetimi:
             on_puan = asistan_denetim.kural_puani(m.icerik or "", "soru", m.id)
             if on_puan.karar == "engelle":
                 d.soru.append(on_puan)
@@ -1216,6 +1250,8 @@ def cevapla(
             if on_puan is not None:
                 d.soru.append(on_puan)
                 asistan_denetim.kaydet(session_factory, m.id, m.kullanici_adi, on_puan)
+                cevap = asistan_denetim.isaretle(cevap, d)
+            elif degerlendirici in ("ap_gozlem", "ap_koruma"):
                 cevap = asistan_denetim.isaretle(cevap, d)
             return _modelsiz_yaz(session_factory, m, cevap, kaynak, sinyaller)
 
@@ -1261,7 +1297,26 @@ def cevapla(
         gw = (gateway_factory or varsayilan_gecit_fabrikasi(engine))(budget=butce)
 
         # (5a) Denetim: soru asistan modeline gitmeden (derinde üst mesajın puanı kullanılır).
-        if denetim_acik:
+        if ap_korumasi:
+            # K1 koruma: yalnız AP kararı (derin mesaj da AP'ye sorulur: AP kararı önbellekli/ucuz,
+            # TP'nin kendi puanını yeniden kullanmak K1'e aykırı).
+            try:
+                p = asistan_denetim.ap_puani(
+                    m.icerik or "",
+                    "soru",
+                    mesaj_id=m.id,
+                    kullanici_id=m.kullanici_id,
+                    gw=gw,
+                    tetik=m.tetik,
+                    korelasyon_id=_etkilesim_id(m),
+                )
+            except asistan_denetim.DenetimCalismiyor as exc:
+                return _denetim_calismiyor(session_factory, m, d, "soru", str(exc), engine, gw)
+            d.soru.append(p)
+            if p.skor.ai_call_id:
+                d.ai_call_ids.append(p.skor.ai_call_id)
+            asistan_denetim.kaydet(session_factory, m.id, m.kullanici_adi, p)
+        elif tp_denetimi:
             if on_puan is not None and on_puan.karar != "gec":
                 d.soru.append(on_puan)
             onceki = (
@@ -1426,12 +1481,53 @@ def cevapla(
                 _olay_yaz(session_factory, m, sizinti, ayrinti={"cevap": str(m.id)})
             # İçerik kontrolü cevabı kaynak gösterilen kanıtın tam çıktısına karşı ölçer; havuz
             # aşağıda temizlenmeden alınır (F-B6-01).
-            kanitlar = asistan_denetim.kanit_metinleri(cevap, araclar.havuz) if denetim_acik else {}
+            kanitlar = asistan_denetim.kanit_metinleri(cevap, araclar.havuz) if tp_denetimi else {}
         finally:
             araclar.havuz.temizle()
         # (6a) İçerik kontrolü: cevap kullanıcıya gösterilmeden. Gösterilen tüm serbest metin
         # alanları puanlanır; tavanı aşan cevap tavanda kesilir; önce modelsiz kural ön denetimi.
-        if denetim_acik:
+        if ap_korumasi:
+            # K1 koruma: cevap yalnız AP `guard_check` (output) ile; TP kural/tp-gecit yok.
+            cevap, d.kesildi = asistan_denetim.tavana_kes(cevap)
+            gosterilen = asistan_denetim.gosterilen_metin(cevap)
+            try:
+                p = asistan_denetim.ap_puani(
+                    gosterilen or "(boş cevap)",
+                    "cevap",
+                    mesaj_id=m.id,
+                    kullanici_id=m.kullanici_id,
+                    gw=gw,
+                    soru=m.icerik,
+                    tetik=m.tetik,
+                    korelasyon_id=_etkilesim_id(m),
+                )
+            except asistan_denetim.DenetimCalismiyor as exc:
+                return _denetim_calismiyor(
+                    session_factory, m, d, "cevap", str(exc), engine, gw, harcama=harcama
+                )
+            d.cevap = p
+            if p.skor.ai_call_id:
+                d.ai_call_ids.append(p.skor.ai_call_id)
+            asistan_denetim.kaydet(session_factory, m.id, m.kullanici_adi, p)
+            harcama = _harcama_ekle(harcama, _denetim_harcamasi(engine, d, gw))
+            if p.karar == "engelle":
+                return _denetim_yaz(
+                    session_factory,
+                    m,
+                    asistan_denetim.engel_cevabi(d, "cevap"),
+                    harcama,
+                    model_calisti=True,
+                )
+            cevap = asistan_denetim.isaretle(cevap, d)
+        elif degerlendirici == "ap_gozlem":
+            # K1 gözlem: TP içerik kontrolü yok; yalnız değerlendirici bilgisi (portal TP puanı
+            # göstermez, "Kontrol ayrıntısı"nda AP kanonik skoru). KR-2: cevaptaki doğrulanmış
+            # TCKN/IBAN (KVKK kontrolü, içerik puanı değil) ENGELLENMEZ, MASKELENİR.
+            cevap, d.maskelenen = asistan_denetim.dogrulanmis_veriyi_maskele(
+                cevap, asistan_denetim.test_verisi_izinleri(session_factory)
+            )
+            cevap = asistan_denetim.isaretle(cevap, d)
+        elif tp_denetimi:
             cevap, d.kesildi = asistan_denetim.tavana_kes(cevap)
             gosterilen = asistan_denetim.gosterilen_metin(cevap)
             on_cevap = asistan_denetim.cevap_kural_puani(
@@ -1507,6 +1603,23 @@ def cevapla(
         except Exception as yazma:
             log.warning("asistan mesajı %s hata olarak yazılamadı (%s)", m.id, type(yazma).__name__)
             return "error"
+
+
+def _etkilesim_id(m: Mesaj) -> uuid.UUID:
+    from tp_core.features.assistant.etkilesim import etkilesim_kimligi
+
+    return etkilesim_kimligi(m.id, tetik=m.tetik, ust_mesaj_id=m.ust_mesaj_id)
+
+
+def _degerlendirici() -> tuple[str, str | None]:
+    """`ap_denetim.degerlendirici_ayrinti()`; okunamazsa `tp` (TP denetimi çalışır)."""
+    try:
+        from tp_core.features.assistant.ap_denetim import degerlendirici_ayrinti
+
+        return degerlendirici_ayrinti()
+    except Exception as exc:
+        log.info("asistan değerlendiricisi okunamadı (%s); TP denetimi", type(exc).__name__)
+        return "tp", None
 
 
 def ap_gecmis_puanlari(gecmis: str, m: Mesaj, gw: Any, *, denetim_acik: bool = True) -> list[Any]:

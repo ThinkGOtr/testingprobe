@@ -553,3 +553,101 @@ def test_demo_ayarlari_otomatik_kodu_kapatir_k20(
     with session_scope() as s:
         assert ayarlar.otomatik_kod(s).acik is False
     assert [d.aktor for d in _denetim("otomasyon.ayar")][-1] == "demo"
+
+
+# ------------------------------------------------ B1/B12: core-api kipi worker bildiriminden
+
+
+def _canli_api_ortami(monkeypatch: pytest.MonkeyPatch, engine: Engine, worker_modu: str) -> None:
+    """Canlı kurulumdaki core-api: `TP_MODEL_MODE=auto`, anahtar ve bağlantı token'ı YOK; worker
+    açılışta `worker_modu` bildirmiş; main'de testid `cart-add` (locator onarımı merge edilmiş)."""
+    from tp_core.audit import append_audit
+    from tp_core.gateway import kip
+    from tp_core.integrations import forge_demo
+    from tp_core.proje import KURULUM
+
+    monkeypatch.setenv("TP_MODEL_MODE", "auto")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("TP_BAGLANTI_TOKENI", raising=False)
+    kip.onbellegi_temizle()
+    with engine.begin() as conn:
+        append_audit(
+            conn, "system", kip.WORKER_KIP_EYLEMI, "core-worker",
+            {"ayar": "auto", "mod": worker_modu}, project_id=KURULUM,
+        )  # fmt: skip
+    monkeypatch.setattr(codegen_service, "_worker_algilamali", lambda: False)
+    monkeypatch.setattr(forge_demo, "testid_state", lambda *_a, **_k: forge_demo.NEW_TESTID)
+
+
+def test_b12_tekli_onay_canli_worker_iken_kuyruga_alinir(
+    api: TestClient, hazir, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B12: API'de `auto` artık `replay` çözülmüyor; REPLAY temel durum engeli devreye girmez."""
+    rid, _ = hazir
+    _canli_api_ortami(monkeypatch, engine, "live")
+    c = latest_cases(api, rid)[0]
+    r = _onayla(api, c)
+    assert r.status_code == 200, r.text
+    ok = r.json()["otomatik_kod"]
+    assert ok["durum"] == "kuyrukta" and ok["neden"] is None, ok
+    (sc,) = _scriptler(c["id"])
+    assert sc.uretim_modu == "live"
+
+
+def test_b1_worker_replay_iken_temel_durum_engeli_korunur(
+    api: TestClient, hazir, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Demo (worker REPLAY) davranışı değişmez: main `cart-add` iken üretim engellenir."""
+    rid, _ = hazir
+    _canli_api_ortami(monkeypatch, engine, "replay")
+    c = latest_cases(api, rid)[0]
+    r = _onayla(api, c)
+    assert r.status_code == 200, r.text
+    ok = r.json()["otomatik_kod"]
+    assert ok["durum"] == "reddedildi" and ok["neden"] == codegen_service.REPLAY_TEMEL_ENGELI
+    assert _scriptler(c["id"]) == []
+
+
+def test_b1_elle_kod_uret_canli_worker_iken_baslar(
+    api: TestClient, hazir, engine: Engine, make_user, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B1: Kod üretimi ekranından elle "Kod üret" (core-api) worker `live` iken REPLAY temel
+    durum engeline takılmaz; başlangıç etiketi `live`."""
+    rid, _ = hazir
+    otomatik_kod_ayari(False)
+    c = latest_cases(api, rid)[0]
+    assert _onayla(api, c).json()["otomatik_kod"]["durum"] == "kapali"
+    _canli_api_ortami(monkeypatch, engine, "live")
+    rol_ol(api, make_user("engineer"))
+    r = api.post("/code/generate", json={"case_ids": [c["id"]]})
+    assert r.status_code == 202, r.text
+    yanit = r.json()
+    assert yanit["replay_uyarisi"] is None
+    assert yanit["sonuclar"][0]["durum"] == "basladi", yanit
+    (sc,) = _scriptler(c["id"])
+    assert sc.uretim_modu == "live"
+
+
+def test_b1_kip_bilinmiyorsa_engellemez_uyarir_etiket_bos(
+    api: TestClient, hazir, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Worker bildirimi yok (kip bilinmiyor): üretim başlar, kullanıcı uyarılır (otomatik kod
+    sonucunun `neden`i), REPLAY etiketi yazılmaz (worker gerçek kipi sonra yazar)."""
+    from tp_core.gateway import kip
+    from tp_core.integrations import forge_demo
+
+    rid, _ = hazir
+    monkeypatch.setenv("TP_MODEL_MODE", "auto")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("TP_BAGLANTI_TOKENI", raising=False)
+    kip.onbellegi_temizle()
+    monkeypatch.setattr(forge_demo, "testid_state", lambda *_a, **_k: forge_demo.NEW_TESTID)
+    c = latest_cases(api, rid)[0]
+    r = _onayla(api, c)
+    assert r.status_code == 200, r.text
+    ok = r.json()["otomatik_kod"]
+    assert ok["durum"] == "kuyrukta" and ok["neden"] == codegen_service.KIP_BILINMIYOR, ok
+    (cg,) = _scriptler(c["id"])
+    assert cg.uretim_modu is None
+    with session_scope() as s:
+        assert s.get(Script, cg.script_id).uretim_modu is None

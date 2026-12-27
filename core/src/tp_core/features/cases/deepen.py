@@ -91,7 +91,22 @@ SET_DEGISTI = (
 
 
 class DeepeningConflict(WorkflowError):
+    """Derinleştirmeyle çakışma (409). `kod` varsayılan genel `cakisma`; süren derinleştirme
+    (`suruyor`) 015 §4.4 gereği `uretim_suruyor` (süren üretimle aynı kod)."""
+
     status_code = 409
+
+    def __init__(self, mesaj: str, *, kod: str | None = None) -> None:
+        super().__init__(mesaj)
+        if kod is not None:
+            self.kod = kod
+
+    @classmethod
+    def suruyor(cls, mesaj: str) -> DeepeningConflict:
+        return cls(mesaj, kod=URETIM_SURUYOR_KODU)
+
+
+URETIM_SURUYOR_KODU = "uretim_suruyor"
 
 
 # --------------------------------------------------------------------- mevcut set
@@ -251,7 +266,15 @@ def deepening_messages(
         parcalar += ["PO cevapları:", wrap_untrusted(po, source=f"{kaynak}:po", kind=kind)]
     # 011 K16: PO'nun açık soru yanıtları (yoksa girdi değişmez).
     parcalar += acik_sorular.generation_parts(acik_soru_yanitlari, kaynak, kind)
-    ozet_ = {alan: list(birlesik.get(alan) or []) for alan in MESAJ_OZET_ALANLARI}
+    # 015 K8: elle eklenen kapsam öğesinin `kaynak` işareti model şemasında yok; modele gitmez
+    # (model öğeyi aynen tekrar ederse çıktı şemaya uymazdı). İşaretsiz özette girdi değişmez.
+    ozet_ = {
+        alan: [
+            {k: v for k, v in x.items() if k != "kaynak"} if isinstance(x, Mapping) else x
+            for x in birlesik.get(alan) or []
+        ]
+        for alan in MESAJ_OZET_ALANLARI
+    }
     mevcut = {"cases": list(mevcut_caseler), "summary": ozet_}
     parcalar += [
         "Mevcut case seti (güncel case'ler ve birleşik özet; tekrar etme):",

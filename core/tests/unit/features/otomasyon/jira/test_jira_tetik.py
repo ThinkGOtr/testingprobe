@@ -875,6 +875,13 @@ def test_sim_onbellegi_olumsuz_sonucu_kisa_tutar(monkeypatch: pytest.MonkeyPatch
         ayarlar.sim_onbellegini_temizle()
 
 
+def _api_ortami(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Canlı core-api: `auto`, anahtar ve bağlantı token'ı yok → kip worker bildiriminden (B1)."""
+    monkeypatch.setenv("TP_MODEL_MODE", "auto")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("TP_BAGLANTI_TOKENI", raising=False)
+
+
 def _model_kipi_kaydi(engine: Engine, mod: str) -> None:
     from tp_core.audit import append_audit
 
@@ -888,6 +895,7 @@ def test_k23_gercek_ortamda_seed_ve_reset_otomatik_koda_dokunmaz(
     from tp_core.features.demo import service as demo_service
     from tp_core.seed import seed_otomasyon_demo
 
+    _api_ortami(monkeypatch)
     monkeypatch.setattr(ayarlar, "jira_sim_mi", lambda: False)
     _model_kipi_kaydi(engine, "live")
     assert seed_otomasyon_demo() == {"otomatik_kod_uretimi": "gercek_ortam"}
@@ -913,25 +921,30 @@ def test_k23_gercek_ortamda_seed_ve_reset_otomatik_koda_dokunmaz(
 def test_model_kipi_worker_bildiriminden_yoksa_acik_yapilandirmadan(
     engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from tp_core.config import get_settings
+    """Tek kaynak `gateway.kip.uretim_kipi` (B1): core-api'de (anahtar/yetki yok) `auto` worker
+    bildiriminden çözülür; açık `TP_MODEL_MODE` iki süreçte de aynıdır ve bildirimden önce gelir."""
     from tp_core.features.demo.service import MODEL_DURUMU_EYLEM
+    from tp_core.gateway.kip import WORKER_KIP_EYLEMI
 
-    assert ayarlar._MODEL_KIPI_EYLEMI == MODEL_DURUMU_EYLEM
-    monkeypatch.setattr(get_settings(), "model_mode", "auto")
+    assert WORKER_KIP_EYLEMI == MODEL_DURUMU_EYLEM
+    monkeypatch.setenv("TP_MODEL_MODE", "auto")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("TP_BAGLANTI_TOKENI", raising=False)
     with new_session() as s:
-        assert ayarlar.model_kipi(s) is None  # auto core-api'de çözülemez
-    monkeypatch.setattr(get_settings(), "model_mode", "replay")
-    with new_session() as s:
-        assert ayarlar.model_kipi(s) == "replay"
+        assert ayarlar.model_kipi(s) is None  # bildirim yok: bilinmiyor
     _model_kipi_kaydi(engine, "live")
     with new_session() as s:
-        assert ayarlar.model_kipi(s) == "live"  # worker bildirimi önce gelir
+        assert ayarlar.model_kipi(s) == "live"  # worker bildirimi
+    monkeypatch.setenv("TP_MODEL_MODE", "replay")
+    with new_session() as s:
+        assert ayarlar.model_kipi(s) == "replay"  # açık kip
 
 
 def test_ayar_ucu_ortam_bilgisi_doner(
     api: TestClient, engine: Engine, make_user, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """K23: `GET /automation-settings` → `ortam` (portalın REPLAY uyarısı); ayar değildir."""
+    _api_ortami(monkeypatch)
     login(api, make_user("tester"))
     _model_kipi_kaydi(engine, "replay")
     g = api.get("/automation-settings").json()

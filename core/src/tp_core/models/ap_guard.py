@@ -152,6 +152,15 @@ class GuardOutbox(ProjeKapsamli, Base):
         in_check("kaynak_tablo", GUARD_OUTBOX_KAYNAK, "guard_outbox_kaynak_ck"),
         Index("guard_outbox_proje_ix", "project_id", "olusturma"),
         Index("guard_outbox_tur_ix", "project_id", "tur", "olusturma"),  # 0057
+        # 0063 (e2e tur 1, VS-15): teslim durumu / silme aramaları (kaynak ve etkileşim kimliği).
+        Index("guard_outbox_kaynak_ix", "project_id", "tur", "kaynak_id"),
+        Index(
+            "guard_outbox_etkilesim_ix",
+            "project_id",
+            "tur",
+            text("(meta ->> 'etkilesim_id')"),
+            postgresql_where=text("(meta ->> 'etkilesim_id') IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()

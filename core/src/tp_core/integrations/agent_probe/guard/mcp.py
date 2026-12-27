@@ -22,7 +22,7 @@ from tp_core.integrations.agent_probe.ap_kurulum import kurulum
 from tp_core.integrations.agent_probe.guard import depo, motor, t0
 from tp_core.integrations.agent_probe.guard.hazirla import PidUyusmazligi
 from tp_core.integrations.agent_probe.guard.istemci import ApYapilandirmaHatasi
-from tp_core.integrations.agent_probe.guard.kip import etkin_mod, guard_kipi, model_kipi
+from tp_core.integrations.agent_probe.guard.kip import etkin_mod, guard_kipi, guard_model_kipi
 from tp_core.ports import GuardRequest, GuardSegment
 
 SYSTEM: Final = "tp.mcp"
@@ -52,7 +52,7 @@ def get_requirement_guard(
 
     pid = mevcut_pid()
     ap = kurulum(pid)
-    gm = gateway_mode or model_kipi()
+    gm = gateway_mode or guard_model_kipi()
     kip = guard_kipi(pid, gateway_mode=gm, ap=ap)
     if kip != "http":
         return dict(sonuc)  # AP'siz projede (Temel paket) ve REPLAY'de kanal değişmez
@@ -142,7 +142,7 @@ def submit_guard(
 
     pid = mevcut_pid()
     ap = kurulum(pid)
-    kip = guard_kipi(pid, gateway_mode=gateway_mode or model_kipi(), ap=ap)
+    kip = guard_kipi(pid, gateway_mode=gateway_mode or guard_model_kipi(), ap=ap)
     if kip != "http":
         return None
     mode = etkin_mod(kip, ap, SYSTEM)

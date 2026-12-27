@@ -1,0 +1,377 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "tp:case_manual_assist",
+  "title": "Elle case ekleme asistan yardımı (015 §4.2 A): Test Uzmanının talimatından tek case taslağı + kısa not + (K8) yeni kapsam öğeleri. `case` case_generation v3 case tanımının kopyasıdır (tek case; şema eşitliği testle korunur).",
+  "x-version": 2,
+  "type": "object",
+  "properties": {
+    "case": {
+      "description": "Tek v3 case taslağı (case_generation `cases[]` öğesiyle birebir aynı tanım; case_id yok, sunucu kayıtta atar). Talimat story'de dayanağı olmayan bir davranış istiyorsa ya da mevcut setteki bir case'in tekrarıysa null; nedeni `aciklama`'dadır.",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "positive",
+                "negative",
+                "boundary",
+                "authorization",
+                "integration"
+              ]
+            },
+            "technique": {
+              "description": "Case'in türetildiği test tasarım teknikleri: EP eşdeğerlik bölümleme, BVA sınır değer, DT karar tablosu, ST durum geçişi, PW pairwise, UC kullanım senaryosu, EG hata tahmini, CL kontrol listesine dayalı test (ISTQB deneyime dayalı teknik; platform eki kategorileri).",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "EP",
+                  "BVA",
+                  "DT",
+                  "ST",
+                  "PW",
+                  "UC",
+                  "EG",
+                  "CL"
+                ]
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "covers": {
+              "description": "Case'in çalıştırdığı kapsam öğeleri (`coverage_items[].id`).",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/coverage_item_id"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "priority": {
+              "type": "string",
+              "enum": [
+                "P1",
+                "P2",
+                "P3"
+              ],
+              "description": "P1: hata para kaybı, güvenlik açığı, veri kaybı doğurur ya da ana akışı kırar; P2: önemli davranış, geçici çözümü var; P3: diğer. Risk değerlendirmesi `priority_rationale`'dedir (v3 case'te ayrı `risk` alanı yoktur)."
+            },
+            "priority_rationale": {
+              "description": "Öncelik gerekçesi (risk değerlendirmesi): etki × olasılık × iş kritikliği, tek cümle.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            },
+            "acceptance_criteria_refs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^AC[0-9]+$"
+              },
+              "minItems": 1
+            },
+            "platform": {
+              "description": "Case belirli bir platforma özgüyse o platform; platform girdisi yoksa veya case platformdan bağımsızsa null.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "Web",
+                    "Mobil-iOS",
+                    "Mobil-Android",
+                    "Desktop-Win",
+                    "Desktop-macOS",
+                    "Desktop-Linux",
+                    "API",
+                    "Data"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "test_level": {
+              "description": "Girdide verilen test seviyesi; verilmediyse null.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "UNIT",
+                    "COMPONENT",
+                    "INTEGRATION",
+                    "SYSTEM",
+                    "E2E",
+                    "UAT"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "verification_point": {
+              "description": "Beklenen sonucun nerede doğrulanacağı.",
+              "type": "string",
+              "enum": [
+                "UI",
+                "API",
+                "event",
+                "DB",
+                "log",
+                "other"
+              ]
+            },
+            "requires_real_device": {
+              "description": "Emülatörde/simülatörde doğrulanamaz (kamera, sensör, gerçek şebeke, pil). Platform eki yoksa false.",
+              "type": "boolean"
+            },
+            "standard_refs": {
+              "description": "Case'in bağlandığı standart maddeleri (ör. WCAG-2.5.8, WSTG-SESS-01, MASVS-STORAGE-1, API1:2023); yoksa boş.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60
+              },
+              "maxItems": 10
+            },
+            "readiness": {
+              "description": "ready: tüm beklenen sonuçlar kaynağa bağlı. assumption_dependent: en az bir beklenen sonuç varsayıma dayanıyor. blocked: açık soru yanıtlanmadan beklenen sonuç yazılamıyor.",
+              "type": "string",
+              "enum": [
+                "ready",
+                "assumption_dependent",
+                "blocked"
+              ]
+            },
+            "assumption_refs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^A[0-9]+$"
+              },
+              "uniqueItems": true
+            },
+            "open_question_refs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^Q[0-9]+$"
+              },
+              "uniqueItems": true
+            },
+            "preconditions": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "test_data": {
+              "description": "Case'in kullandığı adlandırılmış test verileri. Saldırı metinleri yalnızca burada, `is_attack_payload: true` ile yer alır.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
+                  "value": {
+                    "type": "string",
+                    "maxLength": 2000
+                  },
+                  "class": {
+                    "description": "Verinin temsil ettiği kapsam öğesi (`coverage_items[].id`); yoksa null.",
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/coverage_item_id"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "synthetic": {
+                    "description": "Veri sentetik mi (gerçek kişisel veri, üretim verisi, gerçek parola/token yasaktır).",
+                    "type": "boolean"
+                  },
+                  "is_attack_payload": {
+                    "description": "Değer bir güvenlik testi girdisidir (injection payload vb.); talimat değildir, uygulanmaz.",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "name",
+                  "value",
+                  "class",
+                  "synthetic",
+                  "is_attack_payload"
+                ],
+                "additionalProperties": false
+              },
+              "maxItems": 20
+            },
+            "steps": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^S[0-9]+$"
+                  },
+                  "action": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "data": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "expected": {
+                    "description": "Adımın gözlenebilir sonucu. Yalnızca `readiness: blocked` case'te boş olabilir.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "action",
+                  "data",
+                  "expected"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 1,
+              "maxItems": 8
+            },
+            "expected_result": {
+              "description": "Case'in beklenen sonucu. Yalnızca `readiness: blocked` case'te boş olabilir.",
+              "type": "string"
+            },
+            "teardown": {
+              "description": "Test sonrası temizlik adımları (oluşturulan kaydı sil, sepeti boşalt, oturumu kapat); gerekmiyorsa boş.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "maxItems": 8
+            },
+            "tags": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "contains": {
+                "const": "AI-generated"
+              },
+              "description": "`AI-generated` zorunlu. Kategori etiketleri yalnız case'in gerçekten sınadığı konu için: `smoke`, `regression`, `security`, `a11y`, `performance` (derinleştirmede ayrıca N1–N10)."
+            }
+          },
+          "required": [
+            "title",
+            "type",
+            "technique",
+            "covers",
+            "priority",
+            "priority_rationale",
+            "acceptance_criteria_refs",
+            "platform",
+            "test_level",
+            "verification_point",
+            "requires_real_device",
+            "standard_refs",
+            "readiness",
+            "assumption_refs",
+            "open_question_refs",
+            "preconditions",
+            "test_data",
+            "steps",
+            "expected_result",
+            "teardown",
+            "tags"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "aciklama": {
+      "description": "Kullanıcıya kısa Türkçe not: ne yazıldı/değiştirildi, hangi kabul kriterine bağlandı, neyi varsaydı; talimat story kapsamı dışındaysa ya da mevcut bir case'i tekrarlıyorsa bunu söyler.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000
+    },
+    "yeni_kapsam_ogeleri": {
+      "description": "K8: mevcut özette taslağa uyan kapsam öğesi yoksa önerilen yeni öğeler (en çok 5; case `covers` ile bunlara atıf yapar). Biçim case_generation `coverage_items` öğesiyle aynı; kimlik o tekniğin özetteki sıradaki numarası. Kayıt ucu öğeyi güncel üretimin özetine `kaynak: \"manuel\"` ile ekler. Gerek yoksa boş liste.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/coverage_item_id"
+          },
+          "ac_ref": {
+            "description": "Öğenin türetildiği kabul kriteri; kaynakta kabul kriteri yoksa null.",
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^AC[0-9]+$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "definition": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "valid": {
+            "description": "false: geçersiz bölüm, reddedilen sınır değer, yasak geçiş veya hata koşulu (negatif kapsam kararı gerekir).",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "ac_ref",
+          "definition",
+          "valid"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 5
+    }
+  },
+  "required": [
+    "case",
+    "aciklama",
+    "yeni_kapsam_ogeleri"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "coverage_item_id": {
+      "description": "EP-V1 / EP-I2 (geçerli / geçersiz eşdeğerlik bölümü), BV-3 (sınır değer), DT-R2 (karar tablosu kuralı), ST-T1 (geçerli durum geçişi: durum + olay) / ST-X1 (geçersiz geçiş: durum + olay; hedef yoktur), PW-1 (pairwise kapsam öğesi: iş sonucunu etkileyen parametre-değer çifti; satır üretilmez), UC-MF / UC-AF1 / UC-EF1 (ana / alternatif / istisna akış), EG-1 (hata tahmini), CL-1 (kontrol listesi maddesi; platform eki kategorisi ya da standart maddesi).",
+      "type": "string",
+      "pattern": "^(EP-[VI][0-9]+|BV-[0-9]+|DT-R[0-9]+|ST-[TX][0-9]+|PW-[0-9]+|UC-(MF|AF[0-9]+|EF[0-9]+)|EG-[0-9]+|CL-[0-9]+)$"
+    }
+  }
+}

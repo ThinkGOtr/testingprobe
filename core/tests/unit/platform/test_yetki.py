@@ -253,12 +253,17 @@ MATRIS: tuple[tuple[str, str, dict[str, Any] | None, str], ...] = (
     # 011 test üretimi v3 uçları (dev birleştirmesi; ANALIZ §4.1 notu).
     ("POST", f"/requirements/{R}/generate-cases", {"kip": "iki_tur"}, "case.generate"),
     ("POST", f"/requirements/{R}/deepen", {"tur": "negatif"}, "case.generate"),
+    # 015 elle case: formdaki asistan yardımı (yalnız Test Uzmanı).
+    ("POST", f"/requirements/{R}/case-draft-assist", {"talimat": "x"}, "case.create"),
+    ("GET", f"/requirements/{R}/case-draft-assist/{R}", None, "case.create"),
     ("GET", f"/requirements/{R}/deepen", None, "case.analysis_read"),
     ("GET", f"/requirements/{R}/generation-options", None, "case.analysis_read"),
     ("GET", f"/requirements/{R}/case-summary", None, "case.analysis_read"),
     ("GET", f"/requirements/{R}/cases.feature", None, "case.read"),
     ("GET", f"/requirements/{R}/design-model", None, "case.analysis_read"),
     ("POST", f"/requirements/{R}/design-model", None, "case.generate"),
+    # 015 elle case ekleme (K3): yalnız Test Uzmanı.
+    ("POST", f"/requirements/{R}/cases", {"icerik": {}}, "case.create"),
     (
         "POST",
         f"/design-models/{R}/decision",

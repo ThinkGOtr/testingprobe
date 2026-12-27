@@ -310,6 +310,22 @@ kayitlar:
     neden: Ön koşul, dönüşüm ya da ilişki ifadesi hatalı olabilir, tabloda olmayan bir girdi ya da çıktı adı kullanılmış olabilir veya ilişki onaylı değildir.
     cozum: Hata metnindeki alanı düzeltin; ilişkinin bağlı olduğu karar tablosundaki girdi ve çıktı adlarını kullanın. Ek case türetmek için ilişkinin PO tarafından onaylanmış olması gerekir.
     rota: /gereksinimler/:id
+  - id: uretim-suruyor
+    kodlar: [uretim_suruyor]
+    metinler: []
+    baslik: Case üretimi sürüyor
+    anlam: Gereksinimde süren bir case üretimi ya da tasarım modeli üretimi var; bu sırada elle case eklenemez.
+    neden: Üretim bitince case seti yenilenir; arada eklenen case yeni setle çakışır.
+    cozum: Üretimin bitmesini bekleyin, sonra case inceleme ekranından Yeni case ile yeniden ekleyin.
+    rota: /gereksinimler/:id/caseler
+  - id: ayni-icerik
+    kodlar: [ayni_icerik]
+    metinler: []
+    baslik: Aynı içerikte case var
+    anlam: Gereksinimin güncel case setinde aynı içerikte bir case zaten var; elle case kaydedilmedi.
+    neden: Aynı case iki kez eklenirse inceleme ve yayında tekrar oluşur.
+    cozum: Case inceleme ekranında mevcut case'i inceleyin; farklı bir durumu test ediyorsanız başlığı, adımları ya da beklenen sonucu ayırt edici yazın.
+    rota: /gereksinimler/:id/caseler
   - id: hata-kosusu-suruyor
     kodlar: [hata_kosusu_suruyor]
     metinler: []

@@ -80,7 +80,7 @@ Roller (012; tablo `specs/012-rol-yetki/ANALIZ.md` §3–§4): **Analist** (`ana
 içe aktarma, ön inceleme, bulgu kararları ve düzeltmeleri Jira'ya yazma ("Son hal"), case son onayı;
 **PO** (`po`) gereksinim teyidi (Jira story'sinde jira-sim'de etiket; serbest metin gereksinimde
 portalda), manuel baz değer; **Testçi**
-(`tester`) case üretimi, kabul/düzelt/reddet, yayın, Claude Code token'ı, bug taslağı kararları;
+(`tester`) case üretimi, elle case ekleme, kabul/düzelt/reddet, yayın, Claude Code token'ı, bug taslağı kararları;
 **Automation Engineer** (`engineer`) kod üretimi, kırarak doğrula, PR inceleme/merge, locator onarımı,
 CI tetikleri; **Sistem Yöneticisi** (`admin`, eski `presenter`/`sunucu`) Kontrol Kulesi, denetim ve
 zincir doğrulaması, demo kontrolleri; **Denetçi** (`auditor`) denetim kaydı ve zincir doğrulaması,
@@ -177,6 +177,8 @@ Her ekranda sağ altta **Asistan**, üst çubukta **Öneri** düğmesi vardır (
 - **Asistan salt okumadır** (constitution v1.3.0 İlke II): soruları ürünün kodu/dokümanı, Testing Probe
   verisi, test edilen uygulama, Jira kaydı ve CI logu üzerinden kaynak göstererek cevaplar; hiçbir
   eylem yapmaz, çıktısı karar dayanağı değildir. "Bu case'i onayla" gibi isteklere ekran bağlantısı verir.
+  "Şu testi ekle" / "case ekle" isteğine Test Uzmanına yeni case formunu açık getiren bağlantıyı
+  (`/gereksinimler/<id>/caseler/yeni`) verir; diğer rollerde bu bağlantı çıkmaz (§3.2).
 - **Model kipi pipeline'dan bağımsızdır:** varsayılan `TP_ASISTAN_MODEL_MODE=off` — yalnız hata sözlüğü,
   durum şablonları ("TPD-3 neden bekliyor?", "Bugün ne yapmalıyım?") ve Öneri kuralları çalışır;
   başlıkta "HAZIR CEVAPLAR" rozeti görünür, maliyet yoktur. Canlı için `.env`'ye
@@ -190,6 +192,27 @@ Her ekranda sağ altta **Asistan**, üst çubukta **Öneri** düğmesi vardır (
   `make asistan-paket`.
 - Sorular denetim kaydına girer (`ai_call`, `tool_call` kalıcı); sohbetler 90 gün saklanır.
 - Geri alma: `TP_ASISTAN_MODEL_MODE=off`, `TP_ASISTAN_ONERI=0`, `TP_ASISTAN_OTOMATIK_DERIN=0` (`make up`).
+
+### 3.2 Elle case ekleme ve "Asistana anlat"
+
+AI'ın ürettiği sete Test Uzmanı kendi case'ini ekleyebilir (spec `specs/015-manuel-case/`).
+
+- **Nerede:** Case inceleme ekranında (`/gereksinimler/<id>/caseler`) "Case kararları" başlığının
+  yanındaki **Yeni case** düğmesi. Düğme yalnız Test Uzmanında (`case.create`) ve gereksinim "Case
+  review aşamasında" ya da tamamlanmışken (`cases_ready` / `done`) görünür. Form doğrudan
+  `/gereksinimler/<id>/caseler/yeni` adresiyle de açılır; kapatınca ya da kayıttan sonra case
+  inceleme ekranına dönülür.
+- **Form:** başlık, kabul kriteri atıfları (en az bir AC zorunlu), test tasarım tekniği, ön koşullar,
+  adımlar (eylem / veri / beklenen), beklenen sonuç, öncelik ve gerekçesi, test verisi, etiketler.
+  Kayıtta düzeltme formuyla aynı şema denetimi çalışır; hatalar alan bazında gösterilir. Aynı
+  içerikte case varsa ya da üretim sürüyorsa kayıt reddedilir.
+- **Asistana anlat:** formun yanındaki alana derdinizi düz yazıyla yazın ("yanlış parola üç kez
+  girilince hesap kilitlensin, onu test et"); asistan tek bir case taslağı önerir. Form boşsa öneri
+  doğrudan uygulanır, doluysa "Forma uygula" ile uygularsınız; sonraki mesajlar formun o anki hâlini
+  düzeltir ("adım 3'ü ikiye böl"). **Asistan hiçbir şey kaydetmez**, kaydı siz yaparsınız.
+- **Sonrası:** case "Elle yazıldı" rozetiyle taslak olarak listeye girer ve AI case'iyle aynı süreçten
+  geçer: Test Uzmanı kabulü → Analist son onayı → yayın (Jira etiketi `tp-mod-manuel`). Elle case AI
+  doğruluk metriklerine girmez.
 
 ## 4. Günlük çalışma
 

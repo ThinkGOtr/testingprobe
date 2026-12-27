@@ -150,6 +150,7 @@ const LISTESIZ = new Set<string>(); // TP UX IA-16: /hatalar artık liste ekran�
 
 /** Bağlantı parametresi: `?pid=<proje>` (AI Probe "Testing Probe'da düzenle" vb.; duman). */
 export const PID_PARAMETRESI = "pid";
+export const OID_PARAMETRESI = "oid";
 const PID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 /**
@@ -161,6 +162,10 @@ export function pidIstegi(pathname: string, search: string, hash = ""): { pid: s
   if (!q.has(PID_PARAMETRESI)) return null;
   const ham = (q.get(PID_PARAMETRESI) ?? "").trim();
   q.delete(PID_PARAMETRESI);
+  // e2e D-07: Home/AP `?oid=…&pid=…` ile bağlanır. `oid` yalnız bilgidir ve yok sayılır: erişim
+  // kararı `pid`'in kullanıcının (kendi org'larındaki) proje listesinde olmasıdır; başka org'un
+  // kimlikleri listede olmadığından seçilmez ("erişim yok" uyarısı). Parametre adresten atılır.
+  q.delete(OID_PARAMETRESI);
   const kalan = q.toString();
   return { pid: PID_RE.test(ham) ? ham : null, temizYol: `${pathname}${kalan ? `?${kalan}` : ""}${hash}` };
 }

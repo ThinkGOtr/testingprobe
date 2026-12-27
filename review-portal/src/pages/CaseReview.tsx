@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import { Link, useLocation, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import { useOlay } from "../api/events";
 import type { AcikSorularYaniti } from "../api/acikSoruTipleri";
@@ -18,6 +18,11 @@ import { DenetimPaneli, gonderBirincilMi, ReviewPaneli } from "../components/Kal
 import { BeklentiDogruluguMetrigi, KaliteSaglayici, kararTablolariYolu } from "../components/kalite/oracle";
 import { KapsamPaneli } from "../components/KapsamPaneli";
 import { BosDurum, Cip, HataKutusu, IslemDugmesi, Kart, Metrik, ReplayRozeti, Uyari } from "../components/ui";
+import { useBildirim } from "../components/Bildirim";
+import { YeniCaseBolumu } from "../components/YeniCase";
+import { cakisanKapsamKimlikleri, kayitOzeti, yeniCaseAcilirMi } from "../lib/yeniCase";
+import { gereksinimDurumu } from "../lib/etiketler";
+import { izinNedeni } from "../lib/yetki";
 import { DetaySayfasi, OzetKarti, type DetaySekmesi } from "../components/DetaySayfasi";
 import { MetaSatiri } from "../components/tasarim";
 import "../stiller/detay-case.css";
@@ -144,7 +149,10 @@ export function caseOzeti(caseler: TestCase[], m?: CaseMetrikleri | null) {
   const hazir = caseler.filter((c) => c.durum === "ready").length;
   const olculen = caseler.filter((c) => c.review_sure_ms !== null);
   const yerel = {
-    uretilen: caseler.length,
+    /** 015 K15: AI'ın ürettiği case sayısı (elle yazılan ve ilişkiden türetilen sayılmaz; core `uretilen` ile aynı). */
+    uretilen: caseler.filter((c) => c.ai_generated).length,
+    /** 015: Test Uzmanının elle eklediği case sayısı (ayrı gösterilir). */
+    elle: caseler.filter((c) => c.kanal === "manuel").length,
     onay,
     duzeltilmis,
     ret,
@@ -169,6 +177,7 @@ export function caseOzeti(caseler: TestCase[], m?: CaseMetrikleri | null) {
     ...yerel,
     kabulOrani: m.karar_verilen > 0 ? m.kabul_orani : null,
     kabulKaynagi: "cekirdek" as const,
+    uretilen: m.uretilen,
     aiSure: m.ai_sure_ms,
     reviewSure: m.review_sure_ms,
     ortReviewSure: m.ort_review_sure_ms ?? 0,
@@ -643,7 +652,11 @@ const yoksaNull = (e: unknown) => {
   throw e;
 };
 
-export function CaseReview() {
+/**
+ * `yeniRotasi`: `/gereksinimler/:id/caseler/yeni` (015; asistanın "case ekle" bağlantısı) — aynı sayfa,
+ * "Yeni case" formu açık gelir; form kapanınca/kayıttan sonra `/gereksinimler/:id/caseler`'e dönülür.
+ */
+export function CaseReview({ yeniRotasi = false }: { yeniRotasi?: boolean } = {}) {
   const { id = "" } = useParams();
   const gereksinim = useVeri(() => api.gereksinim(id), [id]);
   const caseler = useVeri(() => api.caseler(id), [id]);
@@ -773,6 +786,70 @@ export function CaseReview() {
     if (acikSoruOn.veri !== undefined) setAcikSorular(acikSoruOn.veri);
   }, [acikSoruOn.veri]);
 
+  // 015 elle case: "Yeni case" yalnız Test Uzmanı (`case.create`) ve gereksinim `cases_ready` / `done` iken (K3, K6).
+  // Form açıklığı adreste durur (`/caseler/yeni` rotası ya da `?yeni=1`): asistanın "case ekle" bağlantısı
+  // (`rules/assistant/eylem-rotalari.yaml`) formu açık getirir.
+  const caseEkleyebilir = useIzin("case.create");
+  const yeniAcilir = caseEkleyebilir && !kisitli && yeniCaseAcilirMi(g?.durum);
+  const [sorgu, setSorgu] = useSearchParams();
+  const yeniIstendi = yeniRotasi || sorgu.get("yeni") === "1";
+  const yeniAcik = yeniIstendi && yeniAcilir;
+  const navigate = useNavigate();
+  const bildir = useBildirim();
+  const YENI_DUGME_ID = "yeni-case-dugmesi";
+  const caselerYolu = `/gereksinimler/${encodeURIComponent(id)}/caseler`;
+  /** Formu kapatırken adres: `?yeni` silinir; `/yeni` rotasındaysa case inceleme rotasına dönülür. */
+  const kapaliAdres = (hash = "") => {
+    const q = new URLSearchParams(search);
+    q.delete("yeni");
+    const qs = q.toString();
+    return { ...(yeniRotasi ? { pathname: caselerYolu } : {}), search: qs ? `?${qs}` : "", hash };
+  };
+  const yeniFormu = (ac: boolean) => {
+    if (!ac && yeniRotasi) {
+      navigate(kapaliAdres(), { replace: true });
+      return;
+    }
+    setSorgu(
+      (q) => {
+        const y = new URLSearchParams(q);
+        if (ac) y.set("yeni", "1");
+        else y.delete("yeni");
+        return y;
+      },
+      { replace: true },
+    );
+  };
+  const yeniKapat = () => {
+    yeniFormu(false);
+    requestAnimationFrame(() => document.getElementById(YENI_DUGME_ID)?.focus());
+  };
+  /**
+   * Kayıt sonrası: liste ve paneller tazelenir, form kapanır, yeni karta (`#case-<id>`) gidilir. Liste
+   * süzgeçleri (`filtre`, `hazirlik`, `teknik`, `uretim`) temizlenir: yeni kart süzgece takılıp gizlenmesin.
+   * Bildirim üstte çıkar: alttaki bildirim kaydırılan kartın karar düğmelerini örtüyordu.
+   */
+  const yeniKaydedildi = (tc: TestCase) => {
+    caseler.setVeri([...liste.filter((x) => x.id !== tc.id), tc]);
+    void caseler.yenile(true);
+    void metrik.yenile(true);
+    void gereksinim.yenile(true);
+    paneller();
+    bildir(`Case #${tc.sira_no} taslak olarak eklendi: ${tc.icerik.title}. Kabul ettiğinizde Analist onayına gider.`, "basari", "ust");
+    const adres = kapaliAdres(caseCapasi(tc.id));
+    const q = new URLSearchParams(adres.search);
+    for (const k of ["filtre", "hazirlik", "teknik", "uretim"]) q.delete(k);
+    const qs = q.toString();
+    navigate({ ...adres, search: qs ? `?${qs}` : "" }, { replace: true });
+  };
+  /** `/caseler/yeni` ya da `?yeni=1` ile gelen ama formu açamayan kullanıcıya neden (bağlantı asistandan gelebilir). */
+  const yeniEngeli =
+    !yeniIstendi || yeniAcilir || !g
+      ? null
+      : !caseEkleyebilir || kisitli
+        ? izinNedeni("case.create")
+        : `Yeni case yalnız "Case review aşamasında" ya da tamamlanmış gereksinime eklenir (şu an: ${gereksinimDurumu(g.durum).etiket}).`;
+
   const acMetinleri = useMemo(() => new Map((g?.kabul_kriterleri ?? []).map((a) => [a.ref, a.metin] as const)), [g]);
   const acikSoruSayisi = acikSorular?.sorular?.length ?? null;
   const caseVar = !!caseler.veri && liste.length > 0;
@@ -801,9 +878,22 @@ export function CaseReview() {
   const kararlarPaneli = (
     <>
       {/* Durum şeridi ve derinleştirme "göster" bağlantılarının hedefi (A1). */}
-      <h2 id={CASE_KARARLARI_ID} className="bolum-basligi-case">
-        Case kararları
-      </h2>
+      <div className="satir-ogeler bolum-basligi-satir">
+        <h2 id={CASE_KARARLARI_ID} className="bolum-basligi-case">
+          Case kararları
+        </h2>
+        {yeniAcilir && !yeniAcik && (
+          <IslemDugmesi izin="case.create" id={YENI_DUGME_ID} tur="ikincil" kucuk onClick={() => yeniFormu(true)}>
+            Yeni case
+          </IslemDugmesi>
+        )}
+      </div>
+      {yeniEngeli && (
+        <Uyari ton="bilgi" baslik="Yeni case formu açılamadı">
+          {yeniEngeli}
+        </Uyari>
+      )}
+      {yeniAcik && g && <YeniCaseBolumu requirementId={id} acler={g.kabul_kriterleri ?? []} ozet={kayitOzeti(kapsam.veri)} cakisanKimlikler={cakisanKapsamKimlikleri(kapsam.veri)} kaydedildi={yeniKaydedildi} kapat={yeniKapat} />}
       {/* A2: süzgeç (URL ?filtre= / ?uretim= / ?hazirlik= / ?teknik=), toplu karar ve case kartları. */}
       <KaliteSaglayici requirementId={id}>
         <AcMetinleri.Provider value={acMetinleri}>
@@ -916,7 +1006,8 @@ export function CaseReview() {
             <>
           <Kart id="case-ozeti" baslik="Özet" eylemler={aiOlculmedi ? <ReplayRozeti mode={mod} /> : undefined}>
             <div className="metrik-izgara">
-              <Metrik etiket="Üretilen" deger={ozet.uretilen} />
+              {/* K15: "Üretilen" AI'ın ürettiğidir (core ölçümü); elle yazılan case'ler ayrı sayılır. */}
+              <Metrik etiket="Üretilen" deger={ozet.uretilen} alt={ozet.elle > 0 ? `+ elle ${ozet.elle}` : undefined} />
               <Metrik etiket="Onaya hazır" deger={ozet.hazir} />
               <Metrik etiket="Onaylı" deger={ozet.onay} />
               <Metrik etiket="Düzeltilerek onaylı" deger={ozet.duzeltilmis} />

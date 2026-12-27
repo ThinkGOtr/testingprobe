@@ -71,6 +71,16 @@ purposes:
     timeout_s: 600
     max_timeout_retries: 0
     params: { effort: medium, output: prompt }
+  # 015 elle case ekleme — asistan yardımı (case-manual): Test Uzmanının talimatından TEK v3 case
+  # taslağı; hiçbir şey kaydetmez. Şema case_generation'ın case tanımını taşır (kopya): dilbilgisi
+  # sınırı ölçülmedi, case_generation/case_deepening gibi şema sistem mesajında gider. Kullanıcı
+  # sonucu yokladığı için zaman aşımı kısa; zaman aşımını iş kuyruğu yeniden dener.
+  case_manual_assist:
+    model: claude-sonnet-5-5
+    max_tokens: 8192            # tek case + kısa not; uyarlamalı düşünme payı dahil
+    timeout_s: 240
+    max_timeout_retries: 0
+    params: { effort: medium, output: prompt }
   consistency_check:          # ajan: kod (GitHub MCP, salt okuma) + veri (db_query) araçları
     model: claude-sonnet-5-5
     max_tokens: 8192

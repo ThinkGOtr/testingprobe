@@ -3563,6 +3563,13 @@ body:has(.asistan-panel:not(.asistan-panel-modal)) .bildirimler {
   right: 452px;
   max-width: min(420px, calc(100vw - 468px));
 }
+/* Üst bildirim (015 elle case kaydı): kaydırılan kartın alttaki karar düğmelerini örtmez; yapışkan
+   üst çubuğun altında durur. */
+.bildirimler.bildirimler-ust,
+body:has(.asistan-baslatici) .bildirimler.bildirimler-ust {
+  top: 72px;
+  bottom: auto;
+}
 .bildirim {
   display: flex;
   gap: 10px;

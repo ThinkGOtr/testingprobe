@@ -60,6 +60,22 @@ export interface CevapDenetimi {
   kategori_etiketi?: string | null;
   /** Cevap içerik kontrolü sınırında kısaltıldı (açıklama notu `notlar`'da). */
   kesildi?: boolean;
+  /**
+   * K1 (e2e 2026-12-26, tek değerlendirici): `agent-probe` ise asistan Agent Probe'a bağlı; TP kendi
+   * puanını üretmez/göstermez, karar ve kanonik skor AP'dedir. Yoksa (eski kayıt) `tp`.
+   */
+  degerlendirici?: "tp" | "agent-probe" | null;
+  /** AP kanal modu (yalnız `agent-probe`): `shadow` Gözlem, `enforce` Koruma. */
+  mod?: "shadow" | "enforce" | null;
+  /**
+   * KR-1 / MT-05 (e2e tur 1): AP asistanı izliyor ama köprüye ulaşılamadı (ya da korumada AP kararı
+   * gelmedi); karar TP'nin yedek kuralıdır. `yedek_metni`: "AP'ye ulaşılamadı — TP koruması devrede".
+   */
+  yedek?: boolean;
+  yedek_metni?: string | null;
+  yedek_nedeni?: string | null;
+  /** KR-2: gözlemde cevapta maskelenen doğrulanmış kişisel veri türleri (TCKN/IBAN). */
+  maskelenen?: string[];
 }
 /** Agent Probe etkileşim skoru (kanonik sayı; TP hesaplamaz). */
 export interface EtkilesimSkoru {
@@ -81,7 +97,9 @@ export interface EtkilesimSkoru {
     // TP'ye özgü (canlı duman 4 E-5): kanal gözlemde, AP skoru bu sunucu önbelleğinde henüz yok
     // (yenileme arka planda) ya da AP skor vermedi/ulaşılamadı.
     | "ap_skor_okunuyor"
-    | "ap_skor_alinamadi";
+    | "ap_skor_alinamadi"
+    // TP'ye özgü (K2): soru başına tek AP etkileşimi; otomatik ayrıntılı cevap bitince skorlanır.
+    | "ap_derin_bekleniyor";
   overall: number | null;
   karar: "pass" | "warn" | "fail" | "blocked" | null;
 }

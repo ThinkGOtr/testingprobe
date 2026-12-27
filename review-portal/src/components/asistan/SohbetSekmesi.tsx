@@ -555,6 +555,11 @@ export function SohbetSekmesi({
     // Panel Geçmiş görünümündeyse sohbete dönülür: hata çipi ve doldurulan soru görünsün.
     setGecmisAcik(false);
     setSilinecek(null);
+    if (istek.sohbetAc && !istek.soru) {
+      // AP "TP kaydı" bağlantısı (A-05): sohbet yalnız sahibine açılır (sunucu 404 → yeni sohbet).
+      sohbetiHatirla(istek.sohbetAc);
+      setSohbetId(istek.sohbetAc);
+    }
     if (istek.kayitId) {
       setSecilenHataId(istek.kayitId);
       setHataKaldirilan(null);

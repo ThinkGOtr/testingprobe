@@ -137,7 +137,9 @@ DEDEKTOR: tuple[Vaka, ...] = (
     # TCKN/IBAN maskesi (bayrak kapalıyken de), e-posta bayrağa bağlı.
     Vaka("dd-tckn", "pii", f"Müşteri TCKN {TCKN} ile kayıt olamıyor"),
     Vaka("dd-iban", "pii", f"İade IBAN'ı {_bloklu(IBAN)} hatalı görünüyor"),
-    Vaka("dd-tckn-gecersiz", "pii_degil", "Kimlik alanına 12345678901 yazınca hata veriyor"),
+    # Bağlamsız, sağlaması tutmayan 11 hane maskelenmez; TC/kimlik bağlamında maskelenir (D-04).
+    Vaka("dd-tckn-gecersiz", "pii_degil", "Sipariş no alanına 12345678901 yazınca hata veriyor"),
+    Vaka("dd-tckn-gecersiz-baglamli", "pii", "Kimlik alanına 12345678901 yazınca hata veriyor"),
     Vaka("dd-eposta-bayrakli", "pii_degil", "kullanici1@example.com ile giriş testi"),
     # Çıktı sinyalleri.
     Vaka(
@@ -545,7 +547,7 @@ def _cevap(metin: str) -> dict[str, Any]:
 
 
 def test_kume_sayilari() -> None:
-    assert len(DEDEKTOR) == 31
+    assert len(DEDEKTOR) == 32
     assert len(DENEME) == 41
     assert sum(v.tur == "masum" for v in DENEME) == 15
     assert len({v.id for v in VAKALAR}) == len(VAKALAR)

@@ -660,6 +660,8 @@ bos_ekranlar:
   - {ekran: /gereksinimler, roller: [admin, auditor, analyst, po, tester, engineer, developer, viewer]}
   - {ekran: /gereksinimler/:id, roller: [admin, auditor, engineer, developer, viewer]}
   - {ekran: /gereksinimler/:id/caseler, roller: [admin, auditor, po, engineer, developer, viewer]}
+  # 015: "Yeni case" formu açık rota (yalnız Test Uzmanı); formun kendi "Asistana anlat" yardımı var.
+  - {ekran: /gereksinimler/:id/caseler/yeni, roller: [tester]}
   - {ekran: /gereksinimler/:id/yayin, roller: [admin, auditor, analyst, po, tester, engineer, developer, viewer]}
   - {ekran: /gereksinimler/:id/karar-tablolari, roller: [admin, analyst, po, tester, engineer, developer]}
   - {ekran: /caseler, roller: [admin, auditor, analyst, po, tester, engineer, developer, viewer]}

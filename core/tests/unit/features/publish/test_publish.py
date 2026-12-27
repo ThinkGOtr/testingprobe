@@ -742,3 +742,45 @@ def test_yayin_beklerken_havuz_baglantisi_tutulmaz(
     finally:
         t.join(15)
     assert sonuc["r"].status_code == 202, sonuc["r"].text
+
+
+def test_done_gereksinimde_elle_case_ayri_yayinlanir(
+    api: TestClient,
+    engine: Engine,
+    sim: TestClient,
+    jira: RestJira,
+    targets,
+    hazir,
+    worker,
+    yayin_testci,
+) -> None:
+    """015 K6: yayınlanmış (`done`) gereksinime eklenen elle case onaylanınca ayrı yayınlanır;
+    önceki yayın yeniden gönderilmez, gereksinim `done` kalır."""
+    rid, analist, a, b = hazir
+    assert api.post("/publish", json={"case_ids": [a["id"]]}).status_code == 200
+    r = karar_ver(api, b, karar="reject", ret_nedeni="duplicate")
+    assert r.status_code == 200, r.text
+    r = api.post("/publish", json={"case_ids": [a["id"]]})
+    assert r.json()["tamamlanan_gereksinimler"] == [str(rid)]
+    with session_scope() as s:
+        assert s.get(Requirement, rid).durum == "done"
+
+    r = api.post(
+        f"/requirements/{rid}/cases",
+        json={"icerik": case_icerik(title="Elle: hatalı parola üç kez", ref="AC2", tags=[])},
+    )
+    assert r.status_code == 201, r.text
+    elle = onayla(api, r.json(), yayin_testci, analist)
+    assert elle["durum"] == "approved"
+    on = api.get("/publish/preview", params={"requirement_id": str(rid)}).json()
+    islem = {k["case_id"]: k["islem"] for k in on["kalemler"]}
+    assert islem[a["id"]] == "skip_existing" and islem[elle["id"]] == "create"
+    r = api.post("/publish", json={"case_ids": [elle["id"]]})
+    assert r.status_code == 200, r.text
+    (sonuc,) = r.json()["sonuclar"]
+    assert sonuc["durum"] == "created" and sonuc["external_key"]
+    assert "tp-mod-manuel" in _issue(sim, sonuc["external_key"])["labels"]
+    assert _label_count(jira, elle["id"]) == 1 and _label_count(jira, a["id"]) == 1
+    with session_scope() as s:
+        assert s.get(Requirement, rid).durum == "done"
+        assert s.get(TestCase, uuid.UUID(elle["id"])).durum == "published"

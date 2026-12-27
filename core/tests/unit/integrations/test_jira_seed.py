@@ -270,6 +270,33 @@ def test_apply_restores_demo_start_and_is_idempotent(
     assert "zaten demo başlangıcında" in capsys.readouterr().out
 
 
+def test_manual_case_test_issue_is_a_run_issue(sim: TestClient, jira: RestJira) -> None:
+    """015: elle yazılmış case'in Test issue'su `AI-generated` taşımaz (`tp-mod-manuel`); koşu
+    kaydı olarak yine bulunur ve silinir."""
+    from tp_core.integrations.testmgmt import MANUAL_LABEL
+
+    assert jira_seed.MANUAL_LABEL == MANUAL_LABEL
+    keys = _rehearse(sim)
+    r = sim.post(
+        "/rest/api/3/issue",
+        json={
+            "fields": {
+                "project": {"key": "TPD"},
+                "issuetype": {"name": "Test"},
+                "summary": "Elle case",
+                "labels": [MANUAL_LABEL, f"tp-{uuid.uuid4()}"],
+            }
+        },
+        auth=WRITER,
+    )
+    assert r.status_code == 201, r.text
+    elle = r.json()["key"]
+    p = plan(jira, "TPD")
+    assert elle in p.run_issues and elle in p.run_labels
+    r2 = apply(jira, p, delete=True)
+    assert sorted(r2.deleted) == sorted([keys["test"], keys["task_case"], keys["bug"], elle])
+
+
 def test_delete_mode_removes_run_issues(sim: TestClient, jira: RestJira) -> None:
     keys = _rehearse(sim)
     r = apply(jira, plan(jira, "TPD"), delete=True)
@@ -424,6 +451,10 @@ def _golden_specs() -> list[tuple[str, dict]]:
         ad = str(path.relative_to(REPO / "rules" / "replay"))
         # Platform eki golden'ları (011 F4) seçenek bloğunu da beyan eder: story şablonu değil.
         if "/platform-" in ad:
+            continue
+        # Elle case asistan yardımı golden'ları (015) talimat bloğunu da beyan eder: story şablonu
+        # değil (story bloğu beyanı ana case_generation golden'ıyla aynıdır).
+        if ad.startswith("case_manual_assist/"):
             continue
         if any(src.startswith("jira:") for src in spec.get("sources") or []):
             out.append((ad, spec))

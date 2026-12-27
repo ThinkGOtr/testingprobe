@@ -341,6 +341,13 @@ function CaseSatiri({ c, g, scriptler, sinirda, riskVar }: { c: TestCase; g: Ger
           {c.icerik.title}
         </Link>
         {c.kanal === "ide" && <span className="soluk"> · IDE kanalı</span>}
+        {/* 015 K14: Test Uzmanının elle eklediği case. */}
+        {c.kanal === "manuel" && (
+          <span className="soluk" data-testid="liste-elle-yazildi">
+            {" "}
+            · Elle yazıldı
+          </span>
+        )}
       </td>
       <td className="sutun-ikincil" data-etiket="Tür">{CASE_TURU[c.icerik.type] ?? c.icerik.type}</td>
       <td className="sutun-durum" data-etiket={riskVar ? "Durum · öncelik" : "Durum"}>

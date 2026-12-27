@@ -2,8 +2,9 @@
 
 Eşleme (TEKNIK-TASARIM §8.3): issue türü ``Test`` (projede yoksa ``Task`` + ``test-case`` etiketi);
 özet; açıklama Jira görev şablonunda (``case_description_adf``: ADF adım tablosu, onaylayan,
-kaynak story, kimlik/hash izi); etiketler ``AI-generated`` ve ``tp-<uuid>`` (v3 case'te ayrıca
-``tp-tech-<TEKNİK>`` ve ``tp-P1|P2|P3``; ``case_labels``); story bağlantısı ``is tested by``
+kaynak story, kimlik/hash izi); etiketler köken etiketi (``AI-generated``; elle yazılmış case'te
+``tp-mod-manuel``) ve ``tp-<uuid>`` (v3 case'te ayrıca ``tp-tech-<TEKNİK>`` ve ``tp-P1|P2|P3``;
+``case_labels``); story bağlantısı ``is tested by``
 (``Test`` bağlantı türü), yoksa ``Relates``.
 Idempotency: yayından önce ``labels = tp-<uuid>`` araması (ek etiketler aramayı etkilemez).
 
@@ -37,6 +38,10 @@ from tp_core.ports import JiraPort, PublishedCase, TestManagementPort
 log = logging.getLogger(__name__)
 
 AI_LABEL = "AI-generated"
+# Elle yazılmış case'in (015, ``kanal="manuel"``) köken etiketi: ``AI_LABEL`` yerine. Yayının
+# üretim modu etiketiyle (``publish.service.mode_label("manuel")``) aynı ad: çiftlenmez.
+MANUAL_LABEL = "tp-mod-manuel"
+MANUAL_CHANNEL = "manuel"
 FALLBACK_LABEL = "test-case"
 TEST_LINK = "Test"
 RELATES_LINK = "Relates"
@@ -114,6 +119,9 @@ class CaseContent(BaseModel):
     )
     # Üretim modunun görünen adı (ör. "REPLAY (…)"); yayın iş akışı verir, içerik hash'ine girmez.
     uretim_modu: str | None = None
+    # Case'in kanalı (``test_case.kanal``; yayın iş akışı verir, içerik hash'ine girmez). ``manuel``
+    # (015): elle yazılmış case; ``AI-generated`` etiketi ve "AI tarafından üretildi" metni yok.
+    kanal: str | None = None
     # Kapsam öğesi kimliği → tanımı (case'in üretim özetinden; yayın iş akışı verir, v3).
     coverage_definitions: dict[str, str] = Field(
         default_factory=dict,
@@ -136,6 +144,11 @@ class CaseContent(BaseModel):
     @property
     def tp_label(self) -> str:
         return tp_label(self.case_id)
+
+    @property
+    def is_manual(self) -> bool:
+        """Test Uzmanının elle yazdığı case (015)."""
+        return self.kanal == MANUAL_CHANNEL
 
     @property
     def is_v3(self) -> bool:
@@ -195,9 +208,10 @@ EMPTY_SECTION_TR = "Yok"
 
 
 def case_labels(case: CaseContent) -> list[str]:
-    """Issue etiketleri: ``AI-generated``, ``tp-<uuid>``; v3 case'te ``tp-tech-<TEKNİK>`` ve
-    ``tp-P1|P2|P3``. Yalnız şemadaki değerler etiket olur (serbest metin etikete taşınmaz)."""
-    labels = [AI_LABEL, case.tp_label]
+    """Issue etiketleri: köken (``AI-generated``; elle yazılmış case'te ``tp-mod-manuel``),
+    ``tp-<uuid>``; v3 case'te ``tp-tech-<TEKNİK>`` ve ``tp-P1|P2|P3``. Yalnız şemadaki değerler
+    etiket olur (serbest metin etikete taşınmaz)."""
+    labels = [MANUAL_LABEL if case.is_manual else AI_LABEL, case.tp_label]
     labels += [TECH_LABEL_PREFIX + t for t in case.technique if t in TECHNIQUE_TR]
     if case.priority in PRIORITIES:
         labels.append(f"tp-{case.priority}")
@@ -277,9 +291,10 @@ def case_description_adf(
     içeriğini bu satırdan doğrular. Xray yolu (``steps_table=False``) adımları Xray adım
     alanında taşır; açıklamada tablo yerine adım sayısı yazılır.
     """
-    origin = "AI tarafından üretildi, insan onayından geçti."
+    kaynak = "Test Uzmanı tarafından elle yazıldı" if case.is_manual else "AI tarafından üretildi"
+    origin = f"{kaynak}, insan onayından geçti."
     if case.approved_by:
-        origin = f"AI tarafından üretildi; onaylayan: {case.approved_by}."
+        origin = f"{kaynak}; onaylayan: {case.approved_by}."
     refs = ", ".join(case.acceptance_criteria_refs)
 
     scope = []

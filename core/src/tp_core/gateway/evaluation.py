@@ -104,10 +104,13 @@ _DERINLESTIRME = ("case-negative", "case-technique")
 # sürüm yükseltmeden düzeltilebildiği için (3. tur #2: eval'den alınmış örneklerin yeniden
 # yazımı) `evaluated` kaydı içerik hash'iyle bağlanır; hash'siz eski kayıt `icerik_degisti` olur.
 # `case-review` (tur 3 #6: `not_covered.question_ref` soru bağı anlatımı) de aynı nedenle.
+# 015 elle case asistan yardımı (`case-manual`): şeması case_generation'ın case tanımının
+# kopyasıdır; değerlendirilen içerik kendi prompt + şema + amaç ayarıdır.
 _URETIM = {
     "case-generation": "case_generation",
     "design-model": "design_model",
     "case-review": "case_review",
+    "case-manual": "case_manual_assist",
 }
 
 # 011 F7 asistan içerik kontrolü (`assistant-guard`) KENDİ içerik hash'iyle kapılanır (prompt,

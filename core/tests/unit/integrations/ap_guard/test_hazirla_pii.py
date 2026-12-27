@@ -52,3 +52,10 @@ def test_ek_desen_kaynagi_yoksa_bos(monkeypatch) -> None:
     hazirla.ek_desen_onbellegini_temizle()
     assert ek_desenler(PID) == ()
     assert _maskeli("Bayi BY-123456") == "Bayi BY-123456"
+
+
+def test_baglamli_tckn_ap_yukunde_de_maskelenir() -> None:
+    """D-04: sağlaması tutmayan ama TC bağlamındaki 11 hane AP'ye maskesiz gitmez."""
+    m = _maskeli("T.C. kimlik no 12345678901 olan bayinin bakiyesi")
+    assert "12345678901" not in m and "<<PII_TCKN_1>>" in m
+    assert "12345678901" in _maskeli("Sipariş no 12345678901 kargoda")

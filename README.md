@@ -108,7 +108,7 @@ Parola: `.env` → `SEED_USER_PASSWORD` (`make seed` yükler).
 |---|---|---|
 | `analist` | analyst | Jira'dan çeker, ön inceleme/tutarlılık bulgularına karar verir, düzeltmeleri Jira'ya yazar; case'lere **son onay** (onayla / geri gönder) |
 | `po` | po | Serbest metin gereksinimde PO teyidi ve geri çevirme (Jira yolunda PO onayı Jira etiketiyle verilir); baz değer |
-| `testci` | tester | Case üretir, kabul eder / düzelterek kabul eder / reddeder, yayınlar; Claude Code token'ı; bug taslağı kararları |
+| `testci` | tester | Case üretir, elle case ekler, kabul eder / düzelterek kabul eder / reddeder, yayınlar; Claude Code token'ı; bug taslağı kararları |
 | `muhendis` | engineer | Kod üretimi, kırarak doğrula, PR review ve merge, locator onarım PR'ı; deploy, gece ve manuel koşu tetikleri |
 | `sunucu` | admin | Sistem Yöneticisi: demo kontrolleri (locator kırma, demo sıfırlama), Kontrol Kulesi, denetim doğrulaması |
 | `denetci` | auditor | Denetim kaydı ve zincir doğrulaması (salt okunur); koşu özetleri |
