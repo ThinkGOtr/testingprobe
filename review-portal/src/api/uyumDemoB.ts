@@ -445,7 +445,10 @@ export function scriptUyarla(s: Ham): Script {
     pass_at_1: typeof s.pass_at_1 === "boolean" ? s.pass_at_1 : null,
     zayif_test: zayif,
     break_verify: kirmaUyarla(ilk(s, "break_verify", "kirma_dogrulama"), zayif),
-    engel: nesneMi(s.engel) && typeof s.engel.tur === "string" ? { tur: s.engel.tur, neden: metinYaDaNull(s.engel.neden) } : null,
+    engel:
+      nesneMi(s.engel) && typeof s.engel.tur === "string"
+        ? { tur: s.engel.tur, neden: metinYaDaNull(s.engel.neden), onerilen_imzalar: dizgeler(s.engel.onerilen_imzalar).slice(0, 10) }
+        : null,
     yerel_sinif: SINIF[sinifHam] ?? yk?.sinif ?? null,
     failure_id: metinYaDaNull(kimlik(s.failure_id)),
     platform,

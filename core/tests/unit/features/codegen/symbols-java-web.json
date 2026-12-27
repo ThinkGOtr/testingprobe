@@ -420,6 +420,15 @@
      "line": 58
     },
     {
+     "name": "expectOpened",
+     "params": [],
+     "returns": "void",
+     "kind": "expect",
+     "async": false,
+     "doc": "Katalog sayfasının açık olduğunu doğrular (adres /katalog ve ürün listesi görünür).",
+     "line": 64
+    },
+    {
      "name": "expectProductVisible",
      "params": [
       {
@@ -432,7 +441,7 @@
      "kind": "expect",
      "async": false,
      "doc": "Ürün kartının katalogda göründüğünü doğrular.",
-     "line": 64
+     "line": 70
     },
     {
      "name": "expectProductPrice",
@@ -452,7 +461,7 @@
      "kind": "expect",
      "async": false,
      "doc": "Ürün kartındaki fiyatın verilen tutar olduğunu doğrular (ör.",
-     "line": 69
+     "line": 75
     },
     {
      "name": "expectCampaign",
@@ -472,7 +481,7 @@
      "kind": "expect",
      "async": false,
      "doc": "Ürün kartında verilen kampanya adının göründüğünü doğrular (ör.",
-     "line": 74
+     "line": 80
     },
     {
      "name": "expectCartCount",
@@ -487,7 +496,7 @@
      "kind": "expect",
      "async": false,
      "doc": "Üst menüdeki sepet sayacının verilen adet olduğunu doğrular.",
-     "line": 79
+     "line": 85
     }
    ],
    "locators": {

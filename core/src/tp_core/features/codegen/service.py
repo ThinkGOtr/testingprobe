@@ -1698,7 +1698,7 @@ def _insana(
         cg.engel_turu = engel
         cg.engel_nedeni = neden[:2000]
         if dogrulama is not None:
-            cg.dogrulama = [dict(d) for d in dogrulama]
+            cg.dogrulama = _atifli(s, [dict(d) for d in dogrulama])
         transition(s, sc, hedef, SYSTEM, mevcut, sebep=neden[:500], ozet={"engel": engel})
         _wf_bitir(
             s,
@@ -1713,6 +1713,17 @@ def _insana(
 
 
 # ------------------------------------------------------------- iş (worker): eşleme
+
+
+def _atifli(s: Session, obj: Any) -> Any:
+    """B15: eşleme kaydı (`script_codegen.eslesme` / `ilk_eslesme`, `step_mapping`, doğrulama
+    bulguları) gizli test verisi değerini düz taşımaz: değer `{veri:<anahtar>}` atfına, atfa
+    dönemeyen kalan geçiş `•••` olur (`render.atifli_esleme`; üretilen kod değeri ortamdan okur).
+    Başlıktaki eşleme hash'i aynı biçimden hesaplanır (`render.girdi_mapping_hash`)."""
+    sarili = render_modulu.atifli_esleme(
+        {"_": obj}, testveri.gizli_eslemi(s), testveri.gizli_degerler(s)
+    )
+    return sarili["_"]
 
 
 def _symbols_text(table: kontroller.SymbolTable) -> str:
@@ -2430,8 +2441,11 @@ def _store_mapping(
     output: Mapping[str, Any],
     sonuc: kontroller.Sonuc,
 ) -> None:
-    """`step_mapping` satırları (eylemler + beklenenler) — script başına güncel eşleme."""
+    """`step_mapping` satırları (eylemler + beklenenler) — script başına güncel eşleme. B15:
+    argümanlar ve kanıt metni atıflı saklanır (gizli test verisi değeri düz değil; `_atifli`)."""
     with session_scope() as s:
+        output = _atifli(s, dict(output))
+        kaynaklar = _atifli(s, list(sonuc.kaynaklar))
         s.execute(
             text("DELETE FROM step_mapping WHERE project_id = :pid AND script_id = :s"),
             pid_param(s=sid),
@@ -2461,7 +2475,7 @@ def _store_mapping(
             )
         for i, e in enumerate(output.get("expects") or []):
             n += 1
-            kaynak = sonuc.kaynaklar[i] if i < len(sonuc.kaynaklar) else None
+            kaynak = kaynaklar[i] if i < len(kaynaklar) else None
             s.add(
                 StepMapping(
                     test_case_id=case_id,
@@ -3125,7 +3139,7 @@ def run_generation(ctx: JobContext, engine: Engine) -> dict[str, Any]:
     ilk_expects = list((result.output or {}).get("expects") or [])
     with session_scope() as s:
         _, cg = _yukle(s, sid)
-        cg.ilk_eslesme = dict(result.output or {})
+        cg.ilk_eslesme = _atifli(s, dict(result.output or {}))
     rendered = _render(
         engine, sid, case_id, case, story, sira_no, result, denetim, dealers, platform, dil,
         tablo_dili, hedef_tablo if hedef_tablo is not None else table.raw,
@@ -3377,7 +3391,10 @@ def _eslemeyi_al(
         cg.uretim_modu = result.mode
         cg.ai_call_ids = [*cg.ai_call_ids, *(str(c) for c in result.call_ids)]
         cg.bundle_hash = bundle_hash
-        cg.eslesme = {**dict(result.output or {}), AJAN_BAYILERI: kosu.yerine_gecenler}
+        cg.eslesme = {
+            **_atifli(s, dict(result.output or {})),
+            AJAN_BAYILERI: kosu.yerine_gecenler,
+        }
         sc = s.get(Script, sid)
         if sc is not None:
             sc.uretim_modu = result.mode
@@ -3462,7 +3479,7 @@ def _eslemeyi_al(
     _store_mapping(engine, sid, case_id, result.output or {}, denetim)
     with session_scope() as s:
         _, cg = _yukle(s, sid)
-        cg.dogrulama = [b.as_dict() for b in denetim.bulgular]
+        cg.dogrulama = _atifli(s, [b.as_dict() for b in denetim.bulgular])
     if not denetim.ok:
         engel = denetim.engel_turu or "unknown_method"
         if tur == 1 and engel in MODEL_ENGELLERI:
@@ -3524,6 +3541,7 @@ def _render(
             e2e_root=uretim_koku(dil, platform),
             gizli_ortam=gizli_ortam,
             gizli_taranacak=tuple(gizli_tara),
+            gizli_atif=testveri.gizli_eslemi(s),
         )
     try:
         rendered = render_modulu.render_dil(

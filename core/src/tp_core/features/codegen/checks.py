@@ -19,6 +19,18 @@ Ajanın `step_mapping` / `expects` çıktısı koda dönüşmeden önce:
    (string) değeri ayrıca case'teki yazımla **aynen** geçmeli (`150 TL` ≠ `150,00 TL`): doğrulama
    metotları birebir metin karşılaştırır; biçim farkı aksi halde sahte "defect adayı" üretir.
 
+Bileşik metot (B14/B24): ardışık FARKLI adımların aynı çağrıya (aynı `po.method` + argümanlar)
+eşlenmesi meşrudur (ör. S2 kullanıcı adı, S3 parola, S4 Giriş yap → `LoginPage.login(u, p)`); her
+adım ayrıca `verified` olmalıdır. Şablon böyle bir koşuyu tek çağrı olarak basar
+(`render.adim_gruplari`). Aynı adım içinde aynı çağrının art arda yinelenmesi ise reddedilir.
+
+Eksik metot (B14): `missing_methods[].suggested_signature` modelin önerdiği metot imzasıdır
+(sembol tablosunun dilinde); bulguda `onerilen_imza` olarak taşınır, portal "Page object'e metot
+ekle" bağlantısının yanında gösterir. Kod üretimine girmez (yalnız öneri metni).
+
+Doğrulamasız eşleme (B13): `expects` boş ve `missing_methods` boşsa engel (4. kural); mesaj
+modelin beklenen sonucu eksik metot olarak bildirmesi gerektiğini söyler.
+
 Biri tutmazsa kod üretilmez; neden Türkçe ve adım kimliğiyle insana gösterilir.
 """
 
@@ -44,9 +56,14 @@ class Bulgu:
     tur: str
     mesaj: str
     step_id: str | None = None
+    # B14: `missing_method` bulgusunda modelin önerdiği metot imzası (yoksa None).
+    onerilen_imza: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
-        return {"tur": self.tur, "mesaj": self.mesaj, "step_id": self.step_id}
+        out: dict[str, Any] = {"tur": self.tur, "mesaj": self.mesaj, "step_id": self.step_id}
+        if self.onerilen_imza:
+            out["onerilen_imza"] = self.onerilen_imza
+        return out
 
 
 @dataclass
@@ -234,6 +251,19 @@ def _imza(
     return out
 
 
+ONERILEN_IMZA_TAVANI = 300
+_IMZA_KONTROL = re.compile(r"[\x00-\x1f\x7f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
+
+
+def onerilen_imza(deger: Any) -> str | None:
+    """Modelin önerdiği metot imzası: tek satır, kontrol/yön karakterleri silinmiş, en çok
+    `ONERILEN_IMZA_TAVANI` karakter; boşsa None. Yalnız gösterim metnidir (koda girmez)."""
+    if not isinstance(deger, str):
+        return None
+    metin = " ".join(_IMZA_KONTROL.sub(" ", deger).split())
+    return metin[:ONERILEN_IMZA_TAVANI] or None
+
+
 def case_texts(case: Mapping[str, Any]) -> tuple[list[str], list[str]]:
     """(beklenen metinleri, tüm case metinleri)."""
     steps = [s for s in case.get("steps") or [] if isinstance(s, Mapping)]
@@ -331,6 +361,7 @@ def check_mapping(
                 "missing_method",
                 f"{e.get('step_id')}: page object'te eksik metot — {e.get('reason')}",
                 str(e.get("step_id")),
+                onerilen_imza=onerilen_imza(e.get("suggested_signature")),
             )
         )
     eksik_adim = {str(e.get("step_id")) for e in eksikler}
@@ -370,7 +401,14 @@ def check_mapping(
                 )
 
     if not expects and not eksikler:
-        b.append(Bulgu("unsourced_value", "doğrulama (expect) yok: test hiçbir sonucu denetlemez"))
+        b.append(
+            Bulgu(
+                "unsourced_value",
+                "doğrulama (expect) yok: test hiçbir sonucu denetlemez; beklenen sonuç bir "
+                "expect metoduyla doğrulanmalı ya da uygun metot yoksa eksik metot "
+                "(missing_methods) olarak bildirilmeli",
+            )
+        )
     for i, e in enumerate(expects, start=1):
         po, method, args = str(e.get("po")), str(e.get("method")), list(e.get("args") or [])
         yer = f"Doğrulama {i}"

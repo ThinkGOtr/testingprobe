@@ -9,6 +9,7 @@ import { yapilandir } from "../api/http";
 import type { Script } from "../api/types";
 import { OturumProvider } from "../auth";
 import { BildirimProvider } from "../components/Bildirim";
+import { scriptUyarla } from "../api/uyumDemoB";
 import { dikkatNedeni, ilkCumle, scriptGrubu } from "../lib/kodDikkat";
 import { basarisizAdi, BasarisizOzetSatiri, KOSU_SAYFA } from "./Kosular";
 import { kuleBosMu } from "./KontrolKulesi";
@@ -144,6 +145,23 @@ describe("IA-13 Kod üretimi: dikkat nedeni ve grup", () => {
     expect(scriptGrubu(script({ durum: "pr_open" }))).toBe("suren");
     expect(scriptGrubu(script({ durum: "merged" }), true)).toBe("dikkat");
     expect(ilkCumle("x".repeat(200))).toHaveLength(140);
+  });
+
+  it("B14: eksik metotta önerilen imza bağlantının yanında; diğer engellerde yok", () => {
+    const imza = "LoginPage.expectSubmitDisabled(): Promise<void>";
+    const eksik = dikkatNedeni(
+      script({ durum: "blocked", engel: { tur: "missing_method", neden: "S5: eksik metot", onerilen_imzalar: [imza] } }),
+    )!;
+    expect(eksik.eylem).toEqual({ tur: "baglanti", etiket: "Page object'e metot ekle (script'i aç)", yol: "/kod/s1" });
+    expect(eksik.onerilenImzalar).toEqual([imza]);
+    // Alan yoksa (eski core) boş; başka engel türünde gösterilmez.
+    expect(dikkatNedeni(script({ durum: "blocked", engel: { tur: "missing_method", neden: null } }))!.onerilenImzalar).toEqual([]);
+    expect(
+      dikkatNedeni(script({ durum: "blocked", engel: { tur: "unknown_method", neden: null, onerilen_imzalar: [imza] } }))!.onerilenImzalar,
+    ).toEqual([]);
+    // Uyarlayıcı: core `engel.onerilen_imzalar` metin listesi; metin olmayanlar atılır.
+    const uyarlanan = scriptUyarla({ id: "s9", durum: "blocked", engel: { tur: "missing_method", neden: "x", onerilen_imzalar: [imza, 3, null] } });
+    expect(uyarlanan.engel).toEqual({ tur: "missing_method", neden: "x", onerilen_imzalar: [imza] });
   });
 });
 

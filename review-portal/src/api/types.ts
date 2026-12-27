@@ -1311,8 +1311,11 @@ export interface Script {
   /** Kırarak doğrulamada uygulama kırıldığında da yeşil kaldı (core `script.zayif_test`). */
   zayif_test: boolean;
   break_verify: BreakVerify;
-  /** İnsana düşme nedeni (core `script_codegen.engel_turu`/`engel_nedeni`), yoksa null. */
-  engel: { tur: string; neden: string | null } | null;
+  /**
+   * İnsana düşme nedeni (core `script_codegen.engel_turu`/`engel_nedeni`), yoksa null. B14:
+   * `onerilen_imzalar` eksik metot bulgularında modelin önerdiği page object metot imzaları.
+   */
+  engel: { tur: string; neden: string | null; onerilen_imzalar?: string[] } | null;
   /** Yerel kontrolün sınıfı (liste rozeti: "defect adayı"); kontrol yapılmadıysa null. */
   yerel_sinif: YerelKontrolSinifi | null;
   /** Defect adayının triage kaydı (core `script.failure_id`); yoksa null/yok. */

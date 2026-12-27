@@ -14,6 +14,10 @@ kontrollerden geçmiş** adım → page object eşlemesiyle render eder; model T
 - Başlık yorumu: case kimliği, story ve Jira Test anahtarı, onaylı case hash'i, üretim modu,
   bundle hash'i, eşleme hash'i ve şablon hash'i. Zaman damgası yoktur: aynı girdi aynı dosyayı
   verir.
+- Bileşik çağrı (B24, tüm diller): ardışık adımlar aynı çağrıya (aynı page object, metot ve
+  argümanlar) eşlenmişse (ör. S2 kullanıcı adı, S3 parola, S4 Giriş yap → `login(u, p)`) çağrı
+  bir kez basılır, adım yorumu `S2–S4 — …` olur (`render.adim_gruplari`). Eylem + veri metni aynı
+  adımlar (bilinçli tekrar) ayrı çağrı kalır. Eşleme hash'i ham eşlemeden hesaplanır.
 - Golden çıktılar: `core/tests/unit/features/codegen/golden/` (`test_render.py`). Şablonu
   bilinçli değiştirdiğinizde `TP_UPDATE_GOLDEN=1 uv run pytest
   tests/unit/features/codegen/test_render.py` ile yenileyin ve farkı inceleyin; şablon hash'i

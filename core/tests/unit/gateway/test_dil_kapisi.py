@@ -93,9 +93,27 @@ def _rapor(rules: Path, sonuc: dict[str, bool], **over) -> Path:
 
 
 def test_depodaki_dil_kapisi_gecerli_ve_check_gecer() -> None:
-    """CI kapısı: `python -m tp_core.gateway.dil_kapisi --check` depoda yeşil."""
-    assert dk.denetle(RULES) == []
-    assert dk.main(["--rules-dir", str(RULES), "--check"]) == 0
+    """CI kapısı: `python -m tp_core.gateway.dil_kapisi --check` depoda yeşil; ajan paketinin
+    prompt'u yükselip canlı değerlendirme bekliyorsa (evaluations.yaml `pending`) kapı o paketin
+    çiftleri için yalnız "kanıt bayat" bildirir ve kapalıdır (Constitution X: canlı koşudan sonra
+    açılır)."""
+    from tp_core.gateway.evaluation import evaluation_status
+
+    bekleyen = {
+        p: v
+        for p, v in prompt_versions(RULES).items()
+        if p in ("verify-and-map", "verify-and-map-app")
+        and evaluation_status(RULES, p).status == "pending"
+    }
+    sorunlar = dk.denetle(RULES)
+    beklenen_bayat = re.compile(
+        r"^[a-z]+/[a-z]+: kanıt bayat — rapor v\d+, "
+        r"(?P<p>verify-and-map(?:-app)?) prompt v(?P<v>\d+)$"
+    )
+    for s in sorunlar:
+        m = beklenen_bayat.match(s)
+        assert m and bekleyen.get(m.group("p")) == int(m.group("v")), s
+    assert dk.main(["--rules-dir", str(RULES), "--check"]) == (1 if sorunlar else 0)
 
 
 # 2026-11-18 kabul koşusu (yalıtılmış yığın, dil kabul şeridi tam-hat): eval + kabul kanıtıyla
@@ -304,8 +322,8 @@ def test_prompt_lar_dilden_bagimsiz() -> None:
         assert "exactly as written in the symbol table" in metin
     for java_sabiti in ("Java class", "Java method", "Java types", "Java literal", "Java test"):
         assert java_sabiti not in app
-    assert prompt_versions(RULES)["verify-and-map"] == 4
-    assert prompt_versions(RULES)["verify-and-map-app"] == 2
+    assert prompt_versions(RULES)["verify-and-map"] == 5
+    assert prompt_versions(RULES)["verify-and-map-app"] == 3
 
 
 # --- Vaka dizini ------------------------------------------------------------------------------

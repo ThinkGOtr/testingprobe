@@ -275,6 +275,9 @@ class RenderInput:
     gizli_ortam: Mapping[str, str] = field(default_factory=dict)
     # Render sonrası taranacak bilinen gizli değerler (sırrı tanımsız olanlar dahil).
     gizli_taranacak: Sequence[str] = ()
+    # B15: gizli değer → test verisi anahtarı (`testveri.gizli_eslemi`). Eşleme hash'i, eşlemenin
+    # kayıttaki (atıflı) biçiminden hesaplanır: kayıttaki eşleme ile başlıktaki hash tutarlıdır.
+    gizli_atif: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -312,6 +315,98 @@ def mapping_hash(mapping: Mapping[str, Any]) -> str:
     )
 
 
+def atifli_esleme(
+    mapping: Mapping[str, Any], eslem: Mapping[str, str], gizliler: Iterable[str] = ()
+) -> dict[str, Any]:
+    """B15: eşlemenin kayıt biçimi. Gizli test verisi değeri (adım argümanı, kanıt metni) düz
+    saklanmaz: `{veri:<anahtar>}` atfına döner (`eslem`: değer → anahtar), atfa dönemeyen kalan
+    geçiş `•••` olur (`atif.gizle_obje`). Üretilen kod değeri zaten ortamdan okur; kayıt yalnız
+    gösterim ve iz içindir. Yapısal alanlar (`step_id`) değişmez."""
+    from tp_core.features.testveri.atif import gizle_obje
+
+    return dict(gizle_obje(dict(mapping), eslem, gizliler))
+
+
+def girdi_mapping_hash(inp: RenderInput) -> str:
+    """Başlıktaki eşleme hash'i: eşlemenin kayıttaki (atıflı) biçiminin hash'i (B15). Gizli değer
+    yoksa ham eşlemenin hash'iyle aynıdır (golden'lar değişmez)."""
+    gizliler = _tum_gizliler(inp)
+    if not inp.gizli_atif and not gizliler:
+        return mapping_hash(inp.mapping)
+    return mapping_hash(atifli_esleme(inp.mapping, inp.gizli_atif, gizliler))
+
+
+def _esdeger_eylem(adim: Mapping[str, Any] | None) -> str:
+    """Adımın eylem + veri metni (boşluk ve harf duyarsız): bilinçli tekrarı ayırt etmek için."""
+    a = adim or {}
+    return " ".join(f"{a.get('action') or ''} {a.get('data') or ''}".split()).casefold()
+
+
+def _ham_cagri(item: Mapping[str, Any]) -> tuple[str, str, str]:
+    return (
+        str(item.get("po")),
+        str(item.get("method")),
+        json.dumps(list(item.get("args") or []), ensure_ascii=False, sort_keys=True),
+    )
+
+
+def adim_gruplari(
+    eslemeler: Sequence[Mapping[str, Any]],
+    adimlar: Mapping[str, Mapping[str, Any]],
+    maske: Iterable[str],
+    cagri: Any,
+) -> list[dict[str, Any]]:
+    """Şablonun adım grupları: `[{sid, label, calls}]` (tüm diller aynı kuralı kullanır).
+
+    - Aynı adım kimliğinin art arda eşlemeleri tek grubun çağrılarıdır (bugünkü davranış).
+    - B24: ardışık adımlar AYNI bileşik çağrıya (aynı `po`, `method`, `args`) eşlenmişse (ör.
+      S2 kullanıcı adı, S3 parola, S4 Giriş yap → `LoginPage.login(u, p)`) çağrı bir kez basılır;
+      etiket aralığı gösterir (`S2–S4 — <eylem>; <eylem>; …`). Bileşik metot adımların hepsini
+      birden yapar; her adım için yeniden çağırmak (3 kez giriş) hesap kilidi / hız sınırı olan
+      sistemde testi bozar.
+    - Bilinçli tekrar korunur: iki adımın eylem + veri metni aynıysa (case aynı eylemi iki kez
+      istiyor, ör. aynı ürünü iki kez sepete ekle) çağrı iki kez basılır.
+    - Eşleme hash'i ve eşleme kaydı ham eşlemeden hesaplanır; bu yalnız render katmanıdır.
+    """
+    maske = tuple(maske)
+    gruplar: list[dict[str, Any]] = []
+    for m in eslemeler:
+        sid = str(m.get("step_id"))
+        if gruplar and gruplar[-1]["sid"] == sid:
+            gruplar[-1]["calls"].append(cagri(m))
+            gruplar[-1]["_son"] = _ham_cagri(m)
+            continue
+        if (
+            gruplar
+            and gruplar[-1]["_son"] == _ham_cagri(m)
+            and sid not in gruplar[-1]["_sidler"]
+            and _esdeger_eylem(adimlar.get(sid)) != _esdeger_eylem(adimlar.get(gruplar[-1]["sid"]))
+        ):
+            g = gruplar[-1]
+            g["_sidler"].append(sid)
+            g["_eylemler"].append(str((adimlar.get(sid) or {}).get("action") or ""))
+            g["sid"] = sid
+            continue
+        gruplar.append(
+            {
+                "sid": sid,
+                "calls": [cagri(m)],
+                "_son": _ham_cagri(m),
+                "_sidler": [sid],
+                "_eylemler": [str((adimlar.get(sid) or {}).get("action") or "")],
+            }
+        )
+    out: list[dict[str, Any]] = []
+    for g in gruplar:
+        sidler = g["_sidler"]
+        aralik = sidler[0] if len(sidler) == 1 else f"{sidler[0]}–{sidler[-1]}"
+        eylem = "; ".join(e for e in g["_eylemler"] if e)
+        out.append(
+            {"sid": g["sid"], "label": _maskeli(f"{aralik} — {eylem}", maske), "calls": g["calls"]}
+        )
+    return out
+
+
 def _pinned_dealer(
     mapping: Mapping[str, Any],
     dealers: Mapping[str, Any],
@@ -347,15 +442,7 @@ def build_context(inp: RenderInput, template_hash: str) -> dict[str, Any]:
             "args": _kosu_arglari(item, inp.dealers, frozenset({"login"}), gizli),
         }
 
-    steps: list[dict[str, Any]] = []
-    for m in inp.mapping.get("step_mapping") or []:
-        sid = str(m.get("step_id"))
-        if steps and steps[-1]["sid"] == sid:
-            steps[-1]["calls"].append(cagri(m))
-            continue
-        eylem = (adimlar.get(sid) or {}).get("action") or ""
-        etiket = _maskeli(f"{sid} — {eylem}", maske)
-        steps.append({"sid": sid, "label": etiket, "calls": [cagri(m)]})
+    steps = adim_gruplari(inp.mapping.get("step_mapping") or [], adimlar, maske, cagri)
     expects = [cagri(e) for e in inp.mapping.get("expects") or []]
     story = inp.story_key if inp.story_key and _STORY_RE.fullmatch(inp.story_key) else None
     case_ref = f"{story or 'SERBEST'}-C{int(inp.sira_no)}"
@@ -368,7 +455,7 @@ def build_context(inp: RenderInput, template_hash: str) -> dict[str, Any]:
         "case_hash": inp.case_hash,
         "mode": inp.mode or "-",
         "bundle_hash": inp.bundle_hash or "-",
-        "mapping_hash": mapping_hash(inp.mapping),
+        "mapping_hash": girdi_mapping_hash(inp),
         "template_hash": template_hash,
         "dealer": _pinned_dealer(inp.mapping, inp.dealers),
         "describe": f"{story or 'Serbest metin'} · C{int(inp.sira_no)}",
@@ -636,15 +723,7 @@ def build_java_context(inp: RenderInput, platform: str, template_hash: str) -> d
             "args": _kosu_arglari(item, inp.dealers, LOGIN_METOTLARI, gizli),
         }
 
-    steps: list[dict[str, Any]] = []
-    for m in inp.mapping.get("step_mapping") or []:
-        sid = str(m.get("step_id"))
-        if steps and steps[-1]["sid"] == sid:
-            steps[-1]["calls"].append(cagri(m))
-            continue
-        eylem = (adimlar.get(sid) or {}).get("action") or ""
-        etiket = _maskeli(f"{sid} — {eylem}", maske)
-        steps.append({"sid": sid, "label": etiket, "calls": [cagri(m)]})
+    steps = adim_gruplari(inp.mapping.get("step_mapping") or [], adimlar, maske, cagri)
     expects = [cagri(e) for e in inp.mapping.get("expects") or []]
     story = inp.story_key if inp.story_key and _STORY_RE.fullmatch(inp.story_key) else None
     gruplar = [JAVA_URETILEN_GRUBU, platform, f"tp-case-{inp.case_id}"] + ([story] if story else [])
@@ -664,7 +743,7 @@ def build_java_context(inp: RenderInput, platform: str, template_hash: str) -> d
         "platform": platform,
         "mode": inp.mode or "-",
         "bundle_hash": inp.bundle_hash or "-",
-        "mapping_hash": mapping_hash(inp.mapping),
+        "mapping_hash": girdi_mapping_hash(inp),
         "template_hash": template_hash,
         "dealer": dealer,
         "class_name": java_class_name(inp.story_key, platform, inp.sira_no, inp.case_id),

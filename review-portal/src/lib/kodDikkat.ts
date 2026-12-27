@@ -14,6 +14,8 @@ export interface DikkatNedeni {
   ayrinti: string | null;
   /** Önerilen eylem: bağlantı (rota) ya da satırdaki "Yeniden üret" düğmesi. */
   eylem: { tur: "baglanti"; etiket: string; yol: string } | { tur: "yeniden_uret"; etiket: string } | null;
+  /** B14: eksik metotta TP'nin önerdiği page object metot imzaları (bağlantının yanında; yoksa boş). */
+  onerilenImzalar: string[];
 }
 
 const defectMi = (s: Pick<Script, "yerel_sinif" | "engel">) => s.yerel_sinif === "defect_adayi" || s.engel?.tur === "defect_candidate";
@@ -39,6 +41,7 @@ export function dikkatNedeni(s: Script, veriDegisti = false): DikkatNedeni | nul
       eylem: s.failure_id
         ? { tur: "baglanti", etiket: "Triage sonucunu aç", yol: `/hatalar/${encodeURIComponent(s.failure_id)}` }
         : { tur: "baglanti", etiket: "Script'i aç", yol: scriptYolu },
+      onerilenImzalar: [],
     };
   }
   if (s.durum === "blocked" || s.durum === "failed") {
@@ -56,16 +59,17 @@ export function dikkatNedeni(s: Script, veriDegisti = false): DikkatNedeni | nul
         : tur === "missing_method" || tur === "unknown_method"
           ? { tur: "baglanti", etiket: "Page object'e metot ekle (script'i aç)", yol: scriptYolu }
           : { tur: "baglanti", etiket: "Nedeni incele (script'i aç)", yol: scriptYolu },
+      onerilenImzalar: tur === "missing_method" ? (s.engel?.onerilen_imzalar ?? []) : [],
     };
   }
   if (s.mode === "replay_miss" && s.durum !== "merged" && s.durum !== "closed") {
-    return { metin: "Kayıtlı model çıktısı yok: canlı model gerekir", ayrinti: null, eylem: { tur: "yeniden_uret", etiket: "Yeniden üret" } };
+    return { metin: "Kayıtlı model çıktısı yok: canlı model gerekir", ayrinti: null, eylem: { tur: "yeniden_uret", etiket: "Yeniden üret" }, onerilenImzalar: [] };
   }
   if (s.durum === "unverified") {
-    return { metin: "Doğrulanmamış dil: kod derlenmedi ve koşulmadı, PR açılmaz", ayrinti: null, eylem: { tur: "baglanti", etiket: "Kodu indir (script'i aç)", yol: scriptYolu } };
+    return { metin: "Doğrulanmamış dil: kod derlenmedi ve koşulmadı, PR açılmaz", ayrinti: null, eylem: { tur: "baglanti", etiket: "Kodu indir (script'i aç)", yol: scriptYolu }, onerilenImzalar: [] };
   }
   if (veriDegisti) {
-    return { metin: "Test verisi değişti: kod eski değerle üretildi", ayrinti: null, eylem: { tur: "yeniden_uret", etiket: "Yeniden üret" } };
+    return { metin: "Test verisi değişti: kod eski değerle üretildi", ayrinti: null, eylem: { tur: "yeniden_uret", etiket: "Yeniden üret" }, onerilenImzalar: [] };
   }
   return null;
 }

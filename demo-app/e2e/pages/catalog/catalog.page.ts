@@ -55,6 +55,12 @@ export class CatalogPage {
     await expect(this.page).toHaveURL(new RegExp(`${paths.cart}$`));
   }
 
+  /** Katalog sayfasının açık olduğunu doğrular (adres /katalog ve ürün listesi görünür). */
+  async expectOpened(): Promise<void> {
+    await expect(this.page).toHaveURL(new RegExp(`${paths.catalog}$`));
+    await expect(this.page.getByTestId(catalog.productList.testId)).toBeVisible();
+  }
+
   /** Ürün kartının katalogda göründüğünü doğrular. */
   async expectProductVisible(productCode: string): Promise<void> {
     await expect(this.card(productCode)).toBeVisible();

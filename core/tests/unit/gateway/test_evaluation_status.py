@@ -51,17 +51,19 @@ def test_every_prompt_bundle_has_a_current_evaluation_record() -> None:
     assert not stale_or_missing, f"evaluations.yaml güncellenmedi: {stale_or_missing}"
 
 
-def test_verify_and_map_v4_is_live_evaluated_with_report() -> None:
-    """014 v4 (hedef dil `language` girdisi): 2026-11-18 canlı değerlendirildi (tam set, ts +
-    python + csharp vakaları, gerçek Playwright MCP). Golden'lar elle kalır (eval-live ajan koşusu
-    golden yazmaz); kanıt, kayıttaki rapor ve çağrı dosyasıdır."""
+def test_verify_and_map_v5_bekliyor_v4_raporu_kayitli() -> None:
+    """v5 (E2E 2026-12-24 B13/B14/B24: bileşik metot, parametresiz expect, önerilen imza) canlı
+    değerlendirme bekliyor; v4'ün 2026-11-18 canlı raporu (tam set, ts + python + csharp, gerçek
+    Playwright MCP) kayıtta kalır. Golden'lar elle kalır (eval-live ajan koşusu golden yazmaz)."""
     st = evaluation_status(RULES, "verify-and-map")
-    assert st.prompt_version == 4
-    assert st.status == "evaluated" and st.mergeable
-    rapor = json.loads((RULES / st.detail["results"]).read_text(encoding="utf-8"))
+    assert st.prompt_version == 5
+    assert st.status == "pending" and not st.mergeable
+    rapor = json.loads(
+        (RULES / "evaluation/results/verify-and-map-v4-2026-11-18.json").read_text(encoding="utf-8")
+    )
     assert rapor["mode"] == "live" and rapor["version"] == 4
     assert rapor["passed"] == rapor["total"] == rapor["set_vaka_sayisi"]
-    assert (RULES / st.detail["calls"]).is_file()
+    assert (RULES / "evaluation/results/verify-and-map-v4-2026-11-18.calls.jsonl").is_file()
 
 
 def test_no_waiver_is_recorded_without_owner_approval() -> None:
@@ -88,7 +90,7 @@ def test_merge_gate_reports_pending_bundles(capsys) -> None:
     pending = blocking(RULES)
     assert code == (1 if pending else 0)
     out = capsys.readouterr()
-    assert "verify-and-map@v4" in out.out
+    assert "verify-and-map@v5" in out.out
     if pending:
         assert "Constitution X" in out.err
 
@@ -118,7 +120,7 @@ def test_waiver_requires_approver_date_reason_and_until(rules_copy: Path) -> Non
     _set(
         rules_copy,
         "verify-and-map",
-        version=4,
+        version=prompt_versions(rules_copy)["verify-and-map"],
         status="waived",
         waiver={"approved_by": "Sahip", "approved_at": "dün", "reason": "r", "until": "u"},
     )
@@ -170,7 +172,7 @@ def test_gate_opens_only_when_every_bundle_is_evaluated_or_waived(rules_copy: Pa
     _set(
         rules_copy,
         "verify-and-map",
-        version=4,
+        version=prompt_versions(rules_copy)["verify-and-map"],
         status="waived",
         waiver={
             "approved_by": "Sahip",

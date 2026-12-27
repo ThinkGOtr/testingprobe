@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "tp:verify_and_map_app",
   "title": "Doğrula ve eşle — mobil/masaüstü uygulama (009 §2.6)",
-  "x-version": 1,
+  "x-version": 2,
   "type": "object",
   "properties": {
     "platform": {
@@ -121,11 +121,24 @@
           "reason": {
             "type": "string",
             "minLength": 1
+          },
+          "suggested_signature": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "step_id",
-          "reason"
+          "reason",
+          "suggested_signature"
         ],
         "additionalProperties": false
       }
