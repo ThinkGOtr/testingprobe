@@ -216,6 +216,8 @@ function asamaUyarla(ad: BreakAsamasi, a: Ham): BreakVerify["asamalar"][number] 
     run_id: metinYaDaNull(typeof a.run_id === "number" ? String(a.run_id) : a.run_id),
     zaman: metinYaDaNull(ilk(a, "zaman", "bitis", "ts", "baslama")),
     sinif: SINIF[metin(ilk(a, "sinif", "siniflandirma")).toLowerCase()] ?? null,
+    // B27: kırık aşamanın koştuğu mutasyon (core `asamalar[].mutasyon`/`mutasyon_ad`); eski kayıtta yok.
+    ...(metinYaDaNull(a.mutasyon) ? { mutasyon: metinYaDaNull(a.mutasyon), mutasyon_ad: metinYaDaNull(a.mutasyon_ad) } : {}),
   };
 }
 
@@ -472,6 +474,8 @@ export function scriptUyarla(s: Ham): Script {
         : null,
     yerel_sinif: SINIF[sinifHam] ?? yk?.sinif ?? null,
     failure_id: metinYaDaNull(kimlik(s.failure_id)),
+    // Tur 3 (Kule): defect adayı insan kararıyla kapandı (core `defect_kapali`); eski core'da yok → false.
+    defect_kapali: s.defect_kapali === true,
     platform,
     // 011: core `dil` gönderir; alan yoksa (011 öncesi core / eski kayıt) platformun varsayılanı
     // (web → ts, uygulama → java). Tanınmayan değer ya da bilinmeyen platformda null (uydurulmaz).

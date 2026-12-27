@@ -113,13 +113,46 @@ SIRADAKI: dict[str, tuple[int, str, str | None]] = {
 _HATA_ADIMI = {"cases.generate": 4, "model.generate": 4}
 
 
-def siradaki_adim(req: Requirement, son_hata_job: str | None = None) -> dict[str, Any]:
-    """`{adim_no, ad, rol, rol_etiketi}` — akışta sıradaki adım ve kimi bekliyor."""
+def _case_kararlari_tamam(s: Session, req: Requirement) -> bool:
+    """B30: güncel sürümün (önceki içerik case'leri hariç) karar bekleyen case'i (taslak / Analist
+    onayı bekleyen `ready`) yok ve en az bir case onaylı/yayınlı mı."""
+    from tp_core.features.cases.service import old_content_case_ids
+    from tp_core.models import TestCase
+
+    eski = old_content_case_ids(s, req)
+    bekleyen = onayli = 0
+    for cid, durum in s.execute(
+        select(TestCase.id, TestCase.durum).where(
+            TestCase.requirement_id == req.id, TestCase.durum != "superseded"
+        )
+    ):
+        if cid in eski:
+            continue
+        bekleyen += durum in ("draft", "ready")
+        onayli += durum in ("approved", "published")
+    return bekleyen == 0 and onayli > 0
+
+
+def siradaki_adim(
+    req: Requirement, son_hata_job: str | None = None, s: Session | None = None
+) -> dict[str, Any]:
+    """`{adim_no, ad, rol, rol_etiketi}` — akışta sıradaki adım ve kimi bekliyor.
+
+    B30 (tur 3): `cases_ready`'de tüm güncel case'lerin kararı verildiyse (oturum verilirse
+    bakılır) "Case kararı ve yayın" denmez: Jira story'sinde sıradaki iş yayındır (adım 4 "Test
+    case"in son işi; gereksinim yayınla `done`/adım 5 olur), serbest metinde yayın yoktur, sıradaki
+    iş kod üretimidir (adım 5).
+    """
     from tp_core.auth.yetki import ROL_ETIKETLERI
 
     adim, ad, rol = SIRADAKI.get(req.durum, (1, "Ön inceleme", "analyst"))
     if req.durum == "new" and req.ac_missing:
         ad = "Kabul kriteri eksik · PO'ya sor"
+    if req.durum == "cases_ready" and s is not None and _case_kararlari_tamam(s, req):
+        if req.kaynak == "free_text":
+            adim, ad, rol = 5, "Kod üretimi", "engineer"
+        else:
+            ad = "Case yayını"
     if req.durum == "failed" and son_hata_job in _HATA_ADIMI:
         adim = _HATA_ADIMI[son_hata_job]
     return {
@@ -200,7 +233,7 @@ def list_requirements(s: Session, rol: str | None = None) -> list[dict[str, Any]
         {
             **requirement_summary(r, sayac[r.id]),
             **turlar[r.id],
-            "siradaki": siradaki_adim(r, _son_hata_isi(s, r)),
+            "siradaki": siradaki_adim(r, _son_hata_isi(s, r), s),
             "baseline": bazlar[r.id],
             "otomatik_akis": akislar[r.id],
             # AP Guard (v4.1 §5.4): rozet ve sıradaki adım bu alandan türer (yeni durum yok).
@@ -390,7 +423,7 @@ def requirement_detail(s: Session, req: Requirement, rol: str | None = None) -> 
             "yazılmadan konan onay etiketi sayılmaz."
         )
     son_hata = last_failure(s, req)
-    out["siradaki"] = siradaki_adim(req, (son_hata or {}).get("job_tur"))
+    out["siradaki"] = siradaki_adim(req, (son_hata or {}).get("job_tur"), s)
     if son_hata is not None:
         uyarilar.append(f"Son işlem başarısız: {son_hata['neden']} — {son_hata['oneri']}")
     son = s.scalars(

@@ -420,7 +420,7 @@ function KabukIcerik() {
                   </span>
                 )}
               </span>
-              <RolSecici />
+              <RolSecici katmanli />
             </div>
           )}
           {/* ≤640 px'te Çıkış menü çekmecesindedir (T2-1): üst çubukta marka ve kare kontroller sığsın. */}

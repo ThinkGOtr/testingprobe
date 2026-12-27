@@ -76,6 +76,27 @@ describe("B16 Xray bağlantı ön kontrolü", () => {
     expect(test).not.toHaveBeenCalled();
   });
 
+  it("B31 (tur 3): eski başarısız son yayın, sonraki başarılı ön kontrol varsa katlı 'eski sonuç'; ön kontrol başarısızsa açık", async () => {
+    await oturumAc("testci");
+    const basarisiz = Array.from({ length: 7 }, (_, i) => ({ case_id: `c-${i}`, durum: "failed" as const, external_key: null, hata: "Invalid app license" }));
+    const sonYayin = { job_id: "j-eski", durum: "done" as const, hedef: "xray" as const, sonuclar: basarisiz, hata: null, bitis: "2026-12-26T10:00:00Z" };
+    const gercek = api.yayinOnizleme;
+    let baglanti: XrayBaglanti = { ok: true, sinif: null, mesaj: "Xray bağlantısı çalışıyor.", zaman: "2026-12-27T20:00:00Z" };
+    vi.spyOn(api, "yayinOnizleme").mockImplementation(async (id) => ({ ...(await gercek(id)), hedef: "xray", baglanti, son_yayin: sonYayin }));
+    const { unmount } = uygulama("/gereksinimler/req-tpd-1/yayin");
+    const eski = await screen.findByTestId("yayin-eski-sonuc");
+    expect(eski).not.toHaveAttribute("open");
+    expect(eski).toHaveTextContent("Eski sonuç");
+    expect(eski).toHaveTextContent("7 başarısız");
+    expect(screen.queryByTestId("yayin-ozeti")).toBeNull();
+    unmount();
+    // Ön kontrol hâlâ başarısız (lisans): eski sonuç güncel sorunu anlatır, açık kalır.
+    baglanti = { ...LISANS, zaman: "2026-12-27T20:00:00Z" };
+    uygulama("/gereksinimler/req-tpd-1/yayin");
+    expect(await screen.findByTestId("yayin-ozeti")).toHaveTextContent("7 başarısız");
+    expect(screen.queryByTestId("yayin-eski-sonuc")).toBeNull();
+  });
+
   it("Jira hedefinde kontrol istenmez, yayın düğmesi görünür", async () => {
     await oturumAc("testci");
     const test = vi.spyOn(api, "xrayBaglantiTest");

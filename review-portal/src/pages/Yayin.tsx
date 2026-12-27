@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { api } from "../api/client";
 import { useOlay } from "../api/events";
-import type { YayinOnizlemeKalemi, YayinSonucu } from "../api/types";
+import type { XrayBaglanti, YayinOnizlemeKalemi, YayinSonucu } from "../api/types";
 import { jiraKayitAdresi, yayinSonucuUyarla } from "../api/uyum";
 import { useIzin } from "../auth";
 import { useBildirim } from "../components/Bildirim";
@@ -14,6 +14,7 @@ import { Kimlik, TabloSarici } from "../components/tasarim";
 import { useGeciktirilmis, useGuvenlikYoklamasi, useIslem, useVeri } from "../hooks";
 import { durumKodunuCevir, type Ton } from "../lib/etiketler";
 import { hataMetniniAyikla, yayinlanamazOnekiz } from "../lib/kalite";
+import { tarih } from "../lib/format";
 
 const ISLEM: Record<YayinOnizlemeKalemi["islem"], { etiket: string; ton: Ton }> = {
   create: { etiket: "Oluşturulacak", ton: "basari" },
@@ -158,6 +159,14 @@ function YayinEkrani() {
   const xrayBelirsiz = xrayBasarisiz && xrayBasarisiz.sinif === "bilinmeyen" ? xrayBasarisiz : null;
   const xrayDenetleniyor = o?.hedef === "xray" && !xray.baglanti && xray.calisiyor;
   const kapsanmayan = metrik.veri?.kapsanmayan_ac ?? [];
+  // B31 (tur 3): kalıcı son yayın sonucu başarısız satır taşıyorsa ve ondan SONRA bağlantı ön kontrolü başarılıysa
+  // (ör. 26 Ara'daki "7 başarısız" Xray lisansı yüzündendi, lisans yenilendi) sonuç eski denemedir: katlı gösterilir.
+  const eskiDenemeZamani =
+    !sonuc && gosterilenSonuc && sonYayin?.bitis && (gosterilenSonuc.toplu_hata || yayinOzeti(gosterilenSonuc).basarisiz > 0)
+      ? eskiDenemeMi(sonYayin.bitis, xray.baglanti ?? o?.baglanti ?? null)
+        ? sonYayin.bitis
+        : null
+      : null;
   const adres = (anahtar: string | null, url?: string | null) =>
     jiraKayitAdresi(anahtar, { url, browseKoku: o?.jira_browse_url, storyAdresi: gereksinim.veri?.jira_url });
 
@@ -251,7 +260,7 @@ function YayinEkrani() {
             {islem.hata && <HataKutusu hata={islem.hata} kaynak={islem.hataNesnesi} />}
           </Kart>
 
-          {gosterilenSonuc && <YayinSonucKarti sonuc={gosterilenSonuc} adres={adres} />}
+          {gosterilenSonuc && <YayinSonucKarti sonuc={gosterilenSonuc} adres={adres} eskiDenemeZamani={eskiDenemeZamani} />}
 
           <Kart baslik="Oluşturulacak kayıtlar">
             {kalemler.length === 0 ? (
@@ -342,14 +351,40 @@ function YayinEkrani() {
   );
 }
 
+/** B31: başarısız son yayın, ondan sonraki başarılı bağlantı ön kontrolüyle eskimiş mi (zamanlar ISO). */
+export function eskiDenemeMi(bitis: string, baglanti: XrayBaglanti | null): boolean {
+  if (!baglanti?.ok || !baglanti.zaman) return false;
+  const b = Date.parse(bitis);
+  const k = Date.parse(baglanti.zaman);
+  return !Number.isNaN(b) && !Number.isNaN(k) && k > b;
+}
+
 function YayinSonucKarti({
   sonuc,
   adres,
+  eskiDenemeZamani,
 }: {
   sonuc: YayinSonucu;
   adres: (anahtar: string | null, url?: string | null) => string | null;
+  /** B31: doluysa sonuç eski (sonraki ön kontrol başarılı) bir denemedir; katlı "eski sonuç" olarak çizilir. */
+  eskiDenemeZamani?: string | null;
 }) {
   const oz = yayinOzeti(sonuc);
+  if (eskiDenemeZamani) {
+    const ozet = sonuc.toplu_hata ? "yayın yapılamadı" : `${oz.olusan} oluşturuldu, ${oz.vardi} zaten vardı, ${oz.basarisiz} başarısız`;
+    return (
+      <Kart baslik="Önceki yayın denemesi">
+        <details data-testid="yayin-eski-sonuc">
+          <summary>
+            Eski sonuç ({tarih(eskiDenemeZamani)}): {ozet}
+          </summary>
+          <p className="kucuk soluk">Bu denemeden sonra bağlantı ön kontrolü başarılı oldu; başarısız case'ler yeniden yayınlanabilir.</p>
+          {sonuc.toplu_hata && <p className="kucuk">{sonuc.toplu_hata.mesaj}</p>}
+          {sonuc.sonuclar.length > 0 && <SonucListesi sonuc={sonuc} adres={adres} />}
+        </details>
+      </Kart>
+    );
+  }
   if (sonuc.toplu_hata) {
     return (
       <Kart baslik="Yayın sonucu">

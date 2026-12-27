@@ -49,6 +49,17 @@ describe("lib/durumModeli", () => {
     expect(siradakiAdim(g("new", { siradaki: core }))).toBe(core);
   });
 
+  it("B30 (tur 3): cases_ready'de tüm case'ler onaylıysa 'Case kararı' denmez (Jira: yayın 4/14, serbest metin: kod üretimi 5/14)", () => {
+    const sayac = (onayli: number, toplam: number) => ({ sayaclar: { bulgu_acik: 0, case_toplam: toplam, case_onayli: onayli } });
+    expect(siradakiMetni(siradakiAdim(g("cases_ready", sayac(4, 7))))).toBe("Case kararı ve yayın · Test Uzmanı");
+    const jira = siradakiAdim(g("cases_ready", { ...sayac(7, 7), kaynak: "jira" }));
+    expect([siradakiMetni(jira), jira.adim_no]).toEqual(["Case yayını · Test Uzmanı", 4]);
+    const serbest = siradakiAdim(g("cases_ready", { ...sayac(7, 7), kaynak: "free_text" }));
+    expect([siradakiMetni(serbest), serbest.adim_no]).toEqual(["Kod üretimi · Otomasyon Mühendisi", 5]);
+    // Case yoksa (0/0) eski metin.
+    expect(siradakiAdim(g("cases_ready", sayac(0, 0))).ad).toBe("Case kararı ve yayın");
+  });
+
   it("önceki tur metni ve toplam case sayısı", () => {
     expect(oncekiTurMetni(null)).toBeNull();
     expect(oncekiTurMetni({ case_toplam: 15, case_onayli: 15, case_yayinda: 15, pr_birlesen: 8 })).toBe("Önceki tur: 15 case yayında, 8 PR birleşti");

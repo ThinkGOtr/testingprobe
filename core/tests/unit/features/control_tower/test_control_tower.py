@@ -708,6 +708,32 @@ def test_acik_defect_adayi_bug_karari_verilince_duser(
     with Session(engine) as s:
         k = ct.control_tower(s, artefakt=True)
     assert sum(x["acik_defect_adayi"] for x in k["karne"]) == acik
+    # Tur 3 (Kule kısmen): pass@1 notu, script listesi (platform tablosu + Kod › Dikkat) ve kutu
+    # aynı kural: kapanmış adayda "insan triage'ı bekler" yazmaz, script `defect_kapali`.
+    from tp_core.features.codegen import views as cg_views
+
+    p1_notu = [u for u in k["uyarilar"] if u.startswith("pass@1 paydası dışında")]
+    assert len(p1_notu) == 1
+    assert ("1 tanesi insan triage'ı bekler" in p1_notu[0]) is bool(acik)
+    assert ("triage kararı verildi" in p1_notu[0]) is not bool(acik)
+    assert k["ai_katkisi"]["pass_at_1_defect_adayi_acik"] == acik
+    with Session(engine) as s:
+        sc = {x["id"]: x for x in cg_views.list_scripts(s)}[str(sid)]
+    assert sc["defect_kapali"] is not bool(acik)
+
+
+def test_defect_kapali_aday_olmayan_scriptte_false(engine: Engine, make_requirement_case) -> None:
+    """Defect adayı olmayan script'in (ör. locator engeli) yayınlanmış taslağı olsa da
+    `defect_kapali` false: alan yalnız adayın kapanışını söyler."""
+    from tp_core.features.codegen import views as cg_views
+
+    c = make_requirement_case(title="locator")
+    with Session(engine) as s, s.begin(), allow_state_write():
+        sid = _script(s, c, "blocked", pass_at_1=False, engel="locator")
+        _defect_hata(s, sid, "published", zaman=datetime.now(UTC))
+    with Session(engine) as s:
+        sc = {x["id"]: x for x in cg_views.list_scripts(s)}[str(sid)]
+    assert sc["defect_kapali"] is False
 
 
 def test_model_kipi_yanitta(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
