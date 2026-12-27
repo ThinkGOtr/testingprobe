@@ -52,8 +52,13 @@ kendi projesinin bağlamında koşar (`jobs.execute`). Şerit/kalp atışı iş 
 bağlamında ayrı işlemde koşar; `on_worker_start.kurulum = True` işaretli kanca bir kez,
 bağlamsız koşar. Kalp atışı kurulum geneli `asistan_durum` `'_kurulum'` satırındadır.
 
-Canlılık: ana döngü (ve iş beklerken yürütücü) `TP_WORKER_LIVENESS_FILE` dosyasının zamanını
-tazeler; `tp_core.worker.healthcheck` dosya `CANLILIK_ESIGI_S`'den eskiyse sağlıksız der.
+Canlılık: her şerit döngüsü (ve iş beklerken yürütücü) kendi nabzını ve
+`TP_WORKER_LIVENESS_FILE` dosyasının zamanını tazeler; bir şerit `CANLILIK_ESIGI_S`'den uzun
+süredir sessizse dosya tazelenmez ve `tp_core.worker.healthcheck` sağlıksız der. Şerit bekçisi
+(B19): bir şerit `TP_WORKER_BEKCI_S` (600 sn) boyunca nabız vermezse (iş dışı bir beklemede asılı)
+süreç `ZAMAN_ASIMI_CIKIS_KODU` ile çıkar; compose yeniden başlatır. Eskiden tek şeridin takılması
+diğer şeritlerin tazelediği dosya yüzünden görünmüyordu: gelecek tarihli işler (gece koşusu)
+saatinde alınmıyor, ancak deploy'da alınıp `gec_kaldi` diye atlanıyordu.
 
 Veritabanına ulaşılamazken tek satırlık uyarı yazılır ve bekleme üstel artar
 (1 → 2 → 4 … ≤ `DB_BEKLEME_UST_S` sn); bağlantı dönünce bir kez bilgi yazılır.
@@ -148,10 +153,74 @@ def surec_kaydet(kimlik: str) -> None:
         log.warning("worker süreç kimliği yazılamadı (%s); sonraki açılış nabza düşer", exc)
 
 
+# Şerit nabızları (B19): her `_dongu` iş parçacığı kendi kaydını tutar (`get_ident` → [ad, an]).
+# Eskiden tek canlılık dosyasını tüm şeritler tazeliyordu: genel şerit takılsa da asistan/uzun
+# şeritleri dosyayı taze tuttuğundan sağlık kontrolü yeşil kalıyor, worker yeniden başlamıyordu;
+# gelecek tarihli işler (gece koşusu) ancak deploy'da alınıp `gec_kaldi` diye atlanıyordu.
+_serit_nabzi: dict[int, list[Any]] = {}
+_serit_kilidi = threading.Lock()
+# Bekçi bir şeridin takıldığını görünce süreci bununla sonlandırır (testler değiştirir).
+_bekci_cikis: Callable[[int], Any] = os._exit
+
+
+def bekci_esigi_s() -> float:
+    """`TP_WORKER_BEKCI_S` (varsayılan 600; 0 → bekçi kapalı): bir şerit bu kadar süre nabız
+    vermezse (döngü turu ya da iş beklerken `CANLILIK_ARALIGI_S`'de bir) takılmış sayılır."""
+    try:
+        deger = float(os.environ.get("TP_WORKER_BEKCI_S", "600"))
+    except ValueError:
+        return 600.0
+    return deger if math.isfinite(deger) and deger >= 0 else 600.0
+
+
+def _serit_kaydet(ad: str) -> None:
+    with _serit_kilidi:
+        _serit_nabzi[threading.get_ident()] = [ad, time.monotonic()]
+
+
+def _serit_sil() -> None:
+    with _serit_kilidi:
+        _serit_nabzi.pop(threading.get_ident(), None)
+
+
+def takilan_seritler(esik_s: float) -> list[tuple[str, float]]:
+    """`esik_s`'den uzun süredir nabız vermeyen şeritler: (ad, sessiz geçen sn)."""
+    simdi = time.monotonic()
+    with _serit_kilidi:
+        kayitlar = [(ad, simdi - an) for ad, an in _serit_nabzi.values()]
+    return [(ad, sure) for ad, sure in kayitlar if sure > esik_s]
+
+
 def canli() -> None:
-    """Canlılık işaretini tazeler (yazılamazsa sessiz: sağlık kontrolü DB'ye düşer)."""
+    """Çağıran şeridin nabzını ve canlılık işaretini tazeler (yazılamazsa sessiz: sağlık
+    kontrolü DB'ye düşer). Kayıtlı bir şerit `CANLILIK_ESIGI_S`'den uzun süredir sessizse dosya
+    tazelenmez: tek şeridin takılması sağlık kontrolünde görünür (B19)."""
+    with _serit_kilidi:
+        kayit = _serit_nabzi.get(threading.get_ident())
+        if kayit is not None:
+            kayit[1] = time.monotonic()
+    if takilan_seritler(CANLILIK_ESIGI_S):
+        return
     with contextlib.suppress(OSError):
         canlilik_dosyasi().write_text(f"{time.time():.3f}\n")
+
+
+def _bekci_dongusu(dur: threading.Event, esik_s: float) -> None:
+    """Şerit bekçisi (B19): bir şerit `esik_s` boyunca nabız vermezse (iş dışı bir DB/kilit
+    beklemesinde asılı) süreç `ZAMAN_ASIMI_CIKIS_KODU` ile çıkar; compose yeniden başlatır ve
+    `release_orphans` işi bırakır. Uzun işler etkilenmez: iş beklenirken nabız sürer."""
+    while not dur.wait(min(30.0, max(esik_s / 4, 0.01))):
+        takilan = takilan_seritler(esik_s)
+        if takilan:
+            log.error(
+                "worker şeridi takıldı (%s); süreç yeniden başlatılmak üzere çıkıyor",
+                ", ".join(f"{ad}: {sure:.0f} sn sessiz" for ad, sure in takilan),
+            )
+            for h in logging.getLogger().handlers:
+                with contextlib.suppress(Exception):
+                    h.flush()
+            _bekci_cikis(ZAMAN_ASIMI_CIKIS_KODU)
+            return
 
 
 class ZamanAsimiCikisi(RuntimeError):
@@ -459,13 +528,13 @@ def run(dur: threading.Event, aralik: float = 1.0, *, uzun: Collection[str] | No
         return tek_tur()
 
     if not uzun_k and not asistan and not anlik_k:
-        if not kapali_asistan:
-            return _dongu(dur, aralik, genel, "genel")
-        _genel_haric = sorted(kapali_asistan)
+        bekci = _bekci_baslat()
+        _genel_haric = sorted(kapali_asistan) if kapali_asistan else None
         try:
             return _dongu(dur, aralik, genel, "genel")
         finally:
             _genel_haric = None
+            _bekci_durdur(bekci)
     _genel_haric = sorted(uzun_k | tum_asistan | anlik_k)
     kodlar: list[int] = []
     iplikler: list[threading.Thread] = []
@@ -517,11 +586,13 @@ def run(dur: threading.Event, aralik: float = 1.0, *, uzun: Collection[str] | No
 
     for t in iplikler:
         t.start()
+    bekci = _bekci_baslat()
     try:
         kod = _dongu(dur, aralik, genel, "genel")
     finally:
         dur.set()
         _genel_haric = None
+        _bekci_durdur(bekci)
     # Bir şerit bir işin ortasındaysa beklenmez: süreç çıkınca iş sahipsiz kalır ve sonraki
     # açılışta `release_orphans` ile bırakılır (tek yuvalı çıkışla aynı sonuç).
     son = time.monotonic() + 5
@@ -532,7 +603,33 @@ def run(dur: threading.Event, aralik: float = 1.0, *, uzun: Collection[str] | No
     return kod or (kodlar[0] if kodlar else 0)
 
 
+def _bekci_baslat() -> tuple[threading.Thread, threading.Event] | None:
+    esik = bekci_esigi_s()
+    if esik <= 0:
+        return None
+    bekci_dur = threading.Event()
+    t = threading.Thread(
+        target=baglamla(_bekci_dongusu), args=(bekci_dur, esik), name="serit-bekci", daemon=True
+    )
+    t.start()
+    return t, bekci_dur
+
+
+def _bekci_durdur(bekci: tuple[threading.Thread, threading.Event] | None) -> None:
+    if bekci is not None:
+        bekci[1].set()
+        bekci[0].join(timeout=1)
+
+
 def _dongu(dur: threading.Event, aralik: float, adim: Callable[[], bool], ad: str) -> int:
+    _serit_kaydet(ad)
+    try:
+        return _dongu_govdesi(dur, aralik, adim, ad)
+    finally:
+        _serit_sil()
+
+
+def _dongu_govdesi(dur: threading.Event, aralik: float, adim: Callable[[], bool], ad: str) -> int:
     db_bekleme: float | None = None  # None = bağlantı sağlıklı
     while not dur.is_set():
         canli()
@@ -657,6 +754,10 @@ def main() -> None:
     from tp_core.home_config import durum as home_durum
 
     home_durum.baslat("core-worker")
+    # B19: worker bağlantılarında lock_timeout + TCP keepalive (API/migrate etkilenmez).
+    from tp_core.db import worker_baglantisi_kur
+
+    worker_baglantisi_kur()
     yuklenen = discover()
     if yuklenen:
         log.info("özellik işleyici modülleri: %s", ", ".join(yuklenen))

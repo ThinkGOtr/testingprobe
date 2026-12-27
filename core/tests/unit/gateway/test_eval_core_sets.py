@@ -316,7 +316,7 @@ def test_agent_set_runs_tools_through_env_and_marks_evaluated(rules_dir: Path) -
     assert calls == ["search_code"] * vaka_sayisi
     st = evaluation_status(rules_dir, "consistency-check")
     assert st.status == "evaluated"
-    assert st.detail["calls"] == "evaluation/results/consistency-check-v5-2026-11-02.calls.jsonl"
+    assert st.detail["calls"] == "evaluation/results/consistency-check-v6-2026-11-02.calls.jsonl"
 
 
 def test_stateful_env_is_reopened_per_case(rules_dir: Path) -> None:

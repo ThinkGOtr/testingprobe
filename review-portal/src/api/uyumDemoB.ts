@@ -1117,6 +1117,8 @@ export function kontrolKulesiUyarla(govde: unknown): KontrolKulesi & AsistanliKu
   return {
     son_kosular: dizi(g.son_kosular).map(kosuUyarla),
     ortam_suzgeci: metinYaDaNull(g.ortam_suzgeci),
+    // Anahtar yoksa (eski core) alan da yok; tanınmayan değer bilinmiyor (null) sayılır.
+    ...("model_kipi" in g ? { model_kipi: g.model_kipi === "live" || g.model_kipi === "replay" || g.model_kipi === "record" ? g.model_kipi : null } : {}),
     gecme_orani: {
       oran: typeof go === "number" ? go : sayiYaDaNull(goN.oran),
       toplam: sayi(goN.toplam),

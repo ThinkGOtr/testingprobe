@@ -436,11 +436,43 @@ def _son_sonuc(
     return {f"{onek}son_sonuc": durum, f"{onek}son_kosu_id": str(son[0])}
 
 
+def _defect_ele_alindi(session: Session, script_id: uuid.UUID, failure_id: Any) -> bool:
+    """Defect adayı insan kararıyla kapandı mı. Karar adayın **en son** triage kaydına (kırma koşusu
+    dışı; `failure_ek.script_id` ya da `script.failure_id`) göre verilir: o kaydın bug taslağı
+    yayınlandıysa (Jira'da bug — `acik_bug`'a geçer; Jira'dan silinmiş yayın sayılmaz, `_acik_bug`
+    ile aynı süzgeç) ya da reddedildiyse (dismissed: "bug değil") aday kapanmıştır. Taslak yoksa,
+    karar bekliyorsa ya da daha yeni bir kayıt kararsızsa aday açıktır (Kontrol Kulesi gözlemi
+    2026-12-26: Jira'ya bağlanmış eski TPD-1 adayı "açık defect adayı" olarak kalıyordu)."""
+    from tp_core.models.triage_feature import FailureEk
+
+    kosul = Failure.id.in_(select(FailureEk.failure_id).where(FailureEk.script_id == script_id))
+    if failure_id is not None:
+        kosul = or_(kosul, Failure.id == failure_id)
+    son = session.scalars(
+        select(Failure.id)
+        .join(Run, Run.id == Failure.run_id)
+        .where(kosul, _kirma_degil())
+        .order_by(Failure.olusturma.desc(), Failure.id.desc())
+        .limit(1)
+    ).first()
+    if son is None:
+        return False
+    for durum, yayin in session.execute(
+        select(BugDraft.durum, BugDraftEk.yayin)
+        .outerjoin(BugDraftEk, BugDraftEk.bug_draft_id == BugDraft.id)
+        .where(BugDraft.failure_id == son, BugDraft.durum.in_(("published", "dismissed")))
+    ).all():
+        if durum == "dismissed" or not (yayin or {}).get("jira_silindi"):
+            return True
+    return False
+
+
 def _acik_defect_adayi(session: Session, case_ids: list[uuid.UUID]) -> int:
     """Güncel case'lerden en son script'i defect adayı (blocked) olanların sayısı.
 
     009: en son script platform başına aranır (bir platformun yeni script'i başka platformun
     defect adayını gizlemez); case herhangi bir platformda defect adayıysa bir kez sayılır.
+    Bug taslağı yayınlanmış ya da reddedilmiş aday açık sayılmaz (`_defect_ele_alindi`).
     """
     if not case_ids:
         return 0
@@ -454,7 +486,7 @@ def _acik_defect_adayi(session: Session, case_ids: list[uuid.UUID]) -> int:
         ).all()
         for platform in platformlar:
             son = session.execute(
-                select(Script.durum, ScriptCodegen.engel_turu)
+                select(Script.durum, ScriptCodegen.engel_turu, Script.id, Script.failure_id)
                 .join(ScriptCodegen, ScriptCodegen.script_id == Script.id)
                 .where(
                     ScriptCodegen.test_case_id == cid,
@@ -464,7 +496,12 @@ def _acik_defect_adayi(session: Session, case_ids: list[uuid.UUID]) -> int:
                 .order_by(Script.olusturma.desc(), Script.id.desc())
                 .limit(1)
             ).first()
-            if son is not None and son[0] == "blocked" and son[1] == "defect_candidate":
+            if (
+                son is not None
+                and son[0] == "blocked"
+                and son[1] == "defect_candidate"
+                and not _defect_ele_alindi(session, son[2], son[3])
+            ):
                 adet += 1
                 break
     return adet
@@ -1027,6 +1064,17 @@ def kalite_hata_yakalama(session: Session) -> tuple[dict[str, Any] | None, str]:
 # ------------------------------------------------------------------------------ toplam
 
 
+def _model_kipi() -> str | None:
+    """Etkin üretim kipi (`live` | `replay` | `record`) ya da None (bilinmiyor; okuma hatası
+    Kule'yi düşürmez)."""
+    from tp_core.gateway.kip import uretim_kipi
+
+    try:
+        return uretim_kipi()
+    except Exception:
+        return None
+
+
 def control_tower(session: Session, *, artefakt: bool, ortam: str | None = None) -> dict[str, Any]:
     """`artefakt=False` (rolde `run.artifacts` yok) → `son_kosular` maskeli (bağlantısız).
     `ortam` (0048): koşu tabanlı göstergeler (son koşular, geçme oranı, günlük trend, flaky) yalnız
@@ -1057,6 +1105,9 @@ def control_tower(session: Session, *, artefakt: bool, ortam: str | None = None)
         "asistan": asistan.asistan_olcumu(session, katki["amac_gruplari"]),
         # 012 §4.7: okuma anında hesaplanır; kaynak metni yalnız `kaynaklar`'da.
         "beklenti_dogrulugu": beklenti,
+        # Etkin model kipi (`gateway.kip.uretim_kipi`; bilinmiyorsa None): portal geçmiş REPLAY
+        # kayıtlarına dayanan gösterge metnini canlı kipte "eski REPLAY kaydı" diye yazar.
+        "model_kipi": _model_kipi(),
         "onayli_uyumsuz": kalite_onayli_uyumsuz(session),
         "hata_yakalama": yakalama,
         "kaynaklar": {
@@ -1078,6 +1129,7 @@ def control_tower(session: Session, *, artefakt: bool, ortam: str | None = None)
                 "durum=merged) = otomatik · son sonuç: case'e bağlı test_result'ların main "
                 "üzerindeki (push/nightly/deploy/manual) en son kırma olmayan koşusu; PR koşusu "
                 "ayrı (pr_son_sonuc) · açık defect adayı: son script'i blocked + defect_candidate "
+                "(bug taslağı yayınlanmış ya da reddedilmiş aday açık sayılmaz) "
                 "· açık bug: yayınlanmış bug_draft'ların farklı Jira anahtarları (yeni ya da "
                 "bağlanan; aynı kayda bağlanan taslaklar tek bug; Jira'dan silinen hariç; Jira "
                 "durumu okunmaz) · bug taslağı: yayınlanmamış (draft/approved) taslaklar; "

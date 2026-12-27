@@ -23,6 +23,16 @@ def mode() -> str:
     return (ayar("TP_FORGE") or "local").strip().lower() or "local"
 
 
+def repo_bagli(depo: str = "") -> bool:
+    """Koşunun deposu bağlı mı (B21/B8): GitHub kipinde varsayılan depo için projenin
+    `GITHUB_REPO`'su dolu olmalı. Local kip, ayrı platform deposu (`depo`) ve testte sahte
+    forge/GitHub istemcisi bağlı sayılır. Bağlı olmayan projede gece koşusu açılmaz ve yoklama
+    yeniden denenmez (her gece "GITHUB_REPO gerekli" ile kırmızı koşu / failed iş üretiyordu)."""
+    if depo or "forge" in _overrides or "github" in _overrides or mode() != "github":
+        return True
+    return bool((ayar("GITHUB_REPO") or "").strip())
+
+
 def forge(depo: str = "", platform: str | None = None) -> Any:
     """Koşunun deposunun forge'u (0046): `depo` = `run.ortam.depo` (`''` = varsayılan depo,
     bugünkü yol). Test geçersiz kılması argümansız çağrılır."""

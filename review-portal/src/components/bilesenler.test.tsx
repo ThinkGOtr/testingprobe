@@ -58,6 +58,17 @@ describe("BulguKarti", () => {
     expect(screen.getByText("REPLAY")).toBeInTheDocument();
   });
 
+  it("B10: öneri geri tutulduysa düzeltme alanı boş ve nedeni gösterilir", async () => {
+    await oturumAc("analist");
+    const u = userEvent.setup();
+    const b = mockVerisi().bulgular.find((x) => x.id === "fnd-5")!;
+    const neden = "Öneri geri tutuldu: aramada çıkan istemci kodu okunmadı: web (web/src/api.ts).";
+    sar(<BulguKarti bulgu={{ ...b, suggested_doc_text: null, karar: null, karar_metni: null, oneri_geri_tutuldu: neden }} guncellendi={() => {}} />);
+    await u.click(await screen.findByLabelText("Dokümanı düzelt"));
+    expect(screen.getByTestId("oneri-geri-tutuldu")).toHaveTextContent(neden);
+    expect(screen.getByLabelText("Önerilen doküman metni (düzenlenebilir)")).toHaveValue("");
+  });
+
   it("bilinçli fark gerekçesiz gönderilmez; gerekçeyle kaydedilir", async () => {
     await oturumAc("analist");
     const spy = vi.spyOn(api, "bulguKarari");

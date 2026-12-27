@@ -268,6 +268,13 @@ def sunucu(db: Db) -> Iterator[str]:
 
 
 @pytest.fixture(autouse=True)
+def _worker_baglanti_rolu_sizmaz(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`worker.main()` çağıran test süreç rolünü worker yapar (`lock_timeout` + keepalive);
+    sonraki testlerin motoruna sızmasın diye test sonunda geri alınır."""
+    monkeypatch.setattr(tp_db, "_worker_baglantisi", False)
+
+
+@pytest.fixture(autouse=True)
 def _canli_model_anahtari_yok(monkeypatch: pytest.MonkeyPatch) -> None:
     """Geliştiricinin kabuğundaki `ANTHROPIC_API_KEY` hiçbir birim testinde görünmez (plan §13):
     hiçbir test yanlışlıkla canlı model yoluna giremez. Anahtar isteyen test kendi sahte değerini

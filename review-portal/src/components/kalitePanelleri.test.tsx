@@ -166,6 +166,30 @@ describe("mock: review (P8) ve denetim (P9) akışı", () => {
     expect(screen.getByTestId("serit-denetim")).toHaveTextContent("Agent Probe denetimi: KABUL");
   });
 
+  it("B3: denetim KABUL sonrası sıradaki adım Jira'lıda yayın, serbest metinde kod üretimi", async () => {
+    await uret();
+    await ikiAdimOnay(mockVerisi().caseler.filter((c) => c.requirement_id === RID).map((c) => c.id));
+    await api.caseDenetimGonder(RID);
+    await bekleIsler();
+    expect((await api.caseDenetim(RID)).yayin_engeli).toBeNull();
+    const ilk = uygulama(`/gereksinimler/${RID}/caseler`);
+    const yayinBagi = await screen.findByRole("link", { name: "Yayın önizleme →" }, { timeout: 3000 });
+    expect(yayinBagi.closest("p, div")).toHaveTextContent("onaylı case'leri yayına hazırlayın");
+    expect(screen.getByRole("link", { name: "Yayın önizleme" })).toHaveClass("dugme-birincil");
+    ilk.unmount();
+
+    // Serbest metin: Jira story'si yok → yayın imkânsız; çıkmaz sokak yerine kod üretimine yönlendirir.
+    const g = mockVerisi().gereksinimler.find((x) => x.id === RID)!;
+    g.kaynak = "free_text";
+    uygulama(`/gereksinimler/${RID}/caseler`);
+    const kodBagi = await screen.findByRole("link", { name: "Kod üretimi →" }, { timeout: 3000 });
+    expect(kodBagi).toHaveAttribute("href", "/kod");
+    expect(kodBagi.closest("p, div")).toHaveTextContent("onaylı case'lerden kod üretin");
+    expect(screen.queryByRole("link", { name: "Yayın önizleme →" })).toBeNull();
+    // Yayın düğmesi de gizli (çıkmaz sokak).
+    expect(screen.queryByRole("link", { name: "Yayın önizleme" })).toBeNull();
+  });
+
   it("durum şeridi: sayılar ve bölüm bağlantıları; tek birincil eylem", async () => {
     await uret();
     // Denetime gönderen Analist (IA-10: Test Uzmanında düğme çizilmez, kimi beklediğimiz yazılır).
@@ -174,7 +198,7 @@ describe("mock: review (P8) ve denetim (P9) akışı", () => {
     uygulama(`/gereksinimler/${RID}/caseler`);
     const serit = await screen.findByRole("navigation", { name: "Case review durumu" });
     const bekleyen = within(serit).getByTestId("serit-bekleyen");
-    expect(bekleyen).toHaveTextContent("2 karar bekliyor");
+    expect(bekleyen).toHaveTextContent("2 Test Uzmanı kararı bekliyor");
     expect(bekleyen).toHaveAttribute("href", `/gereksinimler/${RID}/caseler#case-kararlari`);
     expect(within(serit).getByTestId("serit-hazir-degil")).toHaveTextContent(/^\d+ hazır değil$/);
     expect(within(serit).getByTestId("serit-hazir-degil")).toHaveAttribute("href", `/gereksinimler/${RID}/caseler?filtre=hazir-degil#case-kararlari`);
@@ -195,6 +219,21 @@ describe("mock: review (P8) ve denetim (P9) akışı", () => {
     await sekmeAc("AI review");
     await waitFor(() => expect(screen.getByRole("button", { name: "Agent Probe'a gönder" })).toHaveClass("dugme-birincil"));
     expect(screen.getByRole("link", { name: "Yayın önizleme" })).toHaveClass("dugme-ikincil");
+  });
+
+  it("B5: Test Uzmanı kabulünden sonra rozet ve şerit aynı şeyi söyler (Analist onayı bekliyor)", async () => {
+    await uret();
+    const ids = mockVerisi().caseler.filter((x) => x.requirement_id === RID).map((c) => c.id);
+    const hash = (id: string) => mockVerisi().caseler.find((x) => x.id === id)!.icerik_hash;
+    await oturumAc("testci");
+    for (const id of ids) await api.caseKarari(id, { icerik_hash: hash(id), karar: "accept" });
+    uygulama(`/gereksinimler/${RID}/caseler`);
+    const serit = await screen.findByRole("navigation", { name: "Case review durumu" });
+    const metin = `${ids.length} Analist onayı bekliyor`;
+    expect(within(serit).getByTestId("serit-bekleyen")).toHaveTextContent(metin);
+    // Sayfa rozeti de aynı metin; "Karar bekleyen yok" hiçbir yerde görünmez.
+    expect(screen.getAllByText(metin).length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByText("Karar bekleyen yok")).toBeNull();
   });
 });
 

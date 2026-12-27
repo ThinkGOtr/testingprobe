@@ -259,6 +259,8 @@ export interface OnInceleme {
   zaman: string;
   /** Modelin inceleme özeti (enjeksiyon notları dahil); karar dayanağı değildir. */
   ozet?: string | null;
+  /** B11: özet özgün metne göredir; sonradan doküman düzeltmesiyle değişen maddeler ("AC3", "Açıklama"). */
+  ozet_sonra_degisen?: string[];
 }
 
 export interface GereksinimDetay extends Gereksinim {
@@ -407,6 +409,8 @@ export interface Bulgu {
   severity: "blocking" | "warning";
   mevcut_doc_text: string | null;
   suggested_doc_text: string | null;
+  /** B10: öneri istemci kapsamı eksik olduğu için geri tutulduysa nedeni (yoksa null/undefined). */
+  oneri_geri_tutuldu?: string | null;
   karar: BulguKarari | null;
   karar_metni: string | null;
   gerekce: string | null;
@@ -3407,6 +3411,11 @@ export interface Kosu {
 export interface KontrolKulesi {
   /** `?ortam=` ile istendiyse core'un uyguladığı ortam kimliği; yoksa null. */
   ortam_suzgeci?: string | null;
+  /**
+   * Etkin model kipi (core `gateway.kip.uretim_kipi`): live | replay | record; null bilinmiyor,
+   * `undefined` eski core. Geçmiş REPLAY kayıtlarına dayanan metinler canlı kipte "eski" yazılır.
+   */
+  model_kipi?: "live" | "replay" | "record" | null;
 }
 
 export interface IsYaniti {

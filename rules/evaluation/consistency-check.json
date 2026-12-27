@@ -1,7 +1,7 @@
 {
   "bundle": "consistency-check",
   "purpose": "consistency_check",
-  "version": 5,
+  "version": 6,
   "agent": {
     "tool_env": "consistency",
     "max_turns": 15

@@ -232,6 +232,7 @@ export function onIncelemeUyarla(x: unknown): OnInceleme | null {
     mode: modUyarla(ilk(x, "mode", "uretim_modu")),
     zaman: metin(ilk(x, "zaman", "olusturma")),
     ...("ozet" in x ? { ozet: metinYaDaNull(x.ozet) } : {}),
+    ...(Array.isArray(x.ozet_sonra_degisen) ? { ozet_sonra_degisen: x.ozet_sonra_degisen.map((h) => metin(h)).filter(Boolean) } : {}),
   };
 }
 
@@ -433,6 +434,7 @@ export function bulguUyarla(b: Ham): Bulgu {
     severity: b.severity === "blocking" ? "blocking" : "warning",
     mevcut_doc_text: metinYaDaNull(ilk(b, "mevcut_doc_text", "mevcut_metin")),
     suggested_doc_text: onerilen,
+    ...("oneri_geri_tutuldu" in b ? { oneri_geri_tutuldu: metinYaDaNull(b.oneri_geri_tutuldu) } : {}),
     karar: kararGecerli,
     // core fix_doc düzenlemesini `onerilen_metin`'e yazar (DECISION_EDITS); ayrı alan yoksa odur.
     karar_metni: metinYaDaNull(b.karar_metni) ?? (kararGecerli === "fix_doc" && !("suggested_doc_text" in b) ? onerilen : null),
