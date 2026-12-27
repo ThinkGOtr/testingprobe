@@ -2210,10 +2210,12 @@ def giris_sayfasinda_kaldi(
 
     Giriş sayfası sabit yazılmaz: ajanın parola alanına yazdığı (son, başarılı) çağrının sayfa
     adresidir. O çağrıdan sonraki tüm başarılı tarayıcı sonuçları adres taşıyor ve hepsi hâlâ o
-    yoldaysa giriş başarısız olmuştur; "doğrulandı" beyanı kabul edilmez. Yanlış alarmı önlemek için
-    yalnız tüm sinyaller net olduğunda tetiklenir; şu durumlarda None döner: doğrulanmış giriş
-    adımı yok, parola yazımı / adres bilgisi yok, parola yazımından sonra adresli sonuç yok, ajan
-    giriş sayfasından en az bir kez çıkmış, ya da case bilinçli başarısız girişi test ediyor
+    yoldaysa ve son içerikli (snapshot taşıyan) sonuçta parola alanı hâlâ görünüyorsa giriş
+    başarısız olmuştur; "doğrulandı" beyanı kabul edilmez. Yanlış alarmı önlemek için yalnız
+    tüm sinyaller net olduğunda tetiklenir; şu durumlarda None döner: doğrulanmış giriş adımı
+    yok, parola yazımı / adres / sayfa içeriği bilgisi yok, parola yazımından sonra adresli sonuç
+    yok, ajan giriş sayfasından en az bir kez çıkmış, son içerikli sonuçta parola alanı yok
+    (adresi değişmeyen tek sayfalı uygulama), ya da case bilinçli başarısız girişi test ediyor
     (negatif case: giriş hatası / giriş sayfasında kalma doğrulaması)."""
     eslemeler = [m for m in output.get("step_mapping") or [] if isinstance(m, Mapping)]
     giris = list(
@@ -2243,10 +2245,17 @@ def giris_sayfasinda_kaldi(
     sonra = [_yol(str(r.url)) for n, r in basarili.items() if n > son and r.url]
     if not sonra or any(y != giris_yolu for y in sonra):
         return None
+    # Adresi değişmeyen tek sayfalı uygulamada ("/" hem giriş hem ana sayfa) adres tek başına
+    # yetmez: parola yazımından sonraki son içerikli (snapshot taşıyan) sonuçta parola alanı hâlâ
+    # görünmeli. İçerik bilgisi yoksa ya da parola alanı görünmüyorsa bulgu yok.
+    icerikli = [r for n, r in sorted(basarili.items()) if n > son and r.parola_alani is not None]
+    if not icerikli or not icerikli[-1].parola_alani:
+        return None
     return (
         f"Giriş adımı ({', '.join(giris)}) doğrulandı işaretli ama sayfa giriş ekranında kaldı "
         f"({giris_yolu}): parola yazıldıktan sonraki {len(sonra)} tarayıcı sonucunun hiçbiri giriş "
-        "sayfasından çıkmadı; giriş başarısız, adım doğrulanmış sayılamaz (Constitution V)"
+        "sayfasından çıkmadı ve parola alanı hâlâ görünüyor; giriş başarısız, adım doğrulanmış "
+        "sayılamaz (Constitution V)"
     )
 
 

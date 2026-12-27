@@ -9,17 +9,25 @@ from typing import Any
 from tests.unit.features.codegen.test_checks import RULES, golden_mapping
 from tests.unit.features.codegen.test_review_fixes3 import GirisSayfasi
 from tp_core.features.codegen import service
-from tp_core.features.codegen.browser import AgentBrowser, AgentConfig, AracSonucu
+from tp_core.features.codegen.browser import (
+    AgentBrowser,
+    AgentConfig,
+    AracSonucu,
+    parola_alani_gorunur,
+)
 
 f = service.giris_sayfasinda_kaldi
 
 
-def _ok(url: str | None, arac: str = "browser_click") -> AracSonucu:
-    return AracSonucu(arac, True, None, url)
+def _ok(url: str | None, arac: str = "browser_click", parola: bool | None = True) -> AracSonucu:
+    return AracSonucu(arac, True, None, url, parola)
 
 
-def _adimlar(*urller: str | None) -> list[tuple[int, str, bool, AracSonucu | None]]:
-    return [(i + 1, "browser_click", True, _ok(u)) for i, u in enumerate(urller)]
+def _adimlar(
+    *urller: str | None, parola: bool | None = True
+) -> list[tuple[int, str, bool, AracSonucu | None]]:
+    """Varsayılan: her sonuç snapshot taşır ve sayfada parola alanı görünür."""
+    return [(i + 1, "browser_click", True, _ok(u, parola=parola)) for i, u in enumerate(urller)]
 
 
 def _pozitif() -> dict[str, Any]:
@@ -33,6 +41,34 @@ def test_giris_sonrasi_giris_sayfasinda_kaldi_bulgu() -> None:
     assert neden is not None
     assert "Giriş adımı (S2) doğrulandı işaretli ama sayfa giriş ekranında kaldı (/giris)" in neden
     assert "Locator" not in neden
+
+
+def test_ayni_adres_parola_alani_yoksa_bulgu_yok() -> None:
+    # Tek sayfalı uygulama: "/" hem giriş hem ana sayfa; giriş sonrası parola alanı kayboldu.
+    adimlar = _adimlar("/", "/", "/", "/", parola=False)
+    assert f(_pozitif(), adimlar, [3]) is None
+    # İçerik bilgisi yok (hiçbir sonuç snapshot taşımıyor): bulgu yok.
+    assert f(_pozitif(), _adimlar("/", "/", "/", "/", parola=None), [3]) is None
+    # Son içerikli sonuç belirleyicidir: önce alan görünüp son snapshot'ta kaybolduysa bulgu yok.
+    adimlar = [*_adimlar("/", "/", "/", "/"), (5, "browser_snapshot", True, _ok("/", parola=False))]
+    assert f(_pozitif(), adimlar, [3]) is None
+    # Son sonuç içeriksiz (tıklama), ondan önceki snapshot'ta parola alanı var: bulgu.
+    adimlar = [*_adimlar("/", "/", "/", "/"), (5, "browser_click", True, _ok("/", parola=None))]
+    assert f(_pozitif(), adimlar, [3]) is not None
+
+
+def test_ayni_adres_parola_alani_varsa_bulgu() -> None:
+    neden = f(_pozitif(), _adimlar("/", "/", "/", "/"), [3])
+    assert neden is not None and "parola alanı hâlâ görünüyor" in neden
+
+
+def test_snapshotta_parola_alani_tanima() -> None:
+    assert parola_alani_gorunur(['- textbox "Parola" [ref=e8]'])
+    assert parola_alani_gorunur(['- textbox "Password" [ref=e3]'])
+    assert parola_alani_gorunur(['- textbox "Gizli" [password] [ref=e4]'])
+    assert not parola_alani_gorunur(['- textbox "Kullanıcı adı" [ref=e7]', '- heading "Katalog"'])
+    # Görünen metin işareti sahteleyemez; parola adı geçen başlık alan değildir.
+    assert not parola_alani_gorunur(["- paragraph [ref=e5]: [password]", '- heading "Parola"'])
 
 
 def test_basarili_giris_katalog_bulgu_yok() -> None:
