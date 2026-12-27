@@ -279,6 +279,56 @@ describe("Kod üretimi: dil seçici", () => {
     expect(await screen.findByTestId("dil-notu")).toHaveTextContent("e2e/, e2e-java/, C# ve Python test projelerinde elle yazılmış test bulunamadı; varsayılan: TypeScript.");
   });
 
+  it("B4: dil seçenekleri yüklenirken aday listesinde seçim kilitli; yükleme bitince açılır", async () => {
+    await oturumAc("muhendis");
+    let coz: (d: KodDilleri) => void = () => {};
+    vi.spyOn(api, "kodDilleri").mockReturnValue(new Promise<KodDilleri>((r) => (coz = r)));
+    const u = userEvent.setup();
+    uygulama("/kod");
+    const kutu = await screen.findByRole("checkbox", { name: /minimum tutarın altında uyarı/ });
+    expect(screen.getByTestId("dil-yukleniyor")).toHaveTextContent("Dil seçenekleri yükleniyor…");
+    expect(kutu).toBeDisabled();
+    expect(screen.getByTestId("kod-aday-listesi")).toHaveAttribute("aria-busy", "true");
+    await u.click(kutu);
+    expect(kutu).not.toBeChecked();
+    coz(WEB_DILLERI);
+    await screen.findByRole("group", { name: "Dil" });
+    expect(screen.queryByTestId("dil-yukleniyor")).toBeNull();
+    const sonra = screen.getByRole("checkbox", { name: /minimum tutarın altında uyarı/ });
+    expect(sonra).toBeEnabled();
+    expect(screen.getByTestId("kod-aday-listesi")).not.toHaveAttribute("aria-busy");
+    await u.click(sonra);
+    expect(sonra).toBeChecked();
+  });
+
+  it("B6: haftalar önceki ortam hatası 'Dikkat gerekenler'de değil, katlı 'Eski üretim hataları'nda", async () => {
+    await oturumAc("muhendis");
+    const gercek = await api.scriptler();
+    const ornek = gercek[0];
+    const eski = {
+      ...ornek,
+      id: "scr-eski-android",
+      baslik: "Eski Android denemesi",
+      case_ids: ["case-eski-x"],
+      platform: "android" as const,
+      durum: "failed" as const,
+      pr: null,
+      engel: { tur: "environment", neden: "app-mcp'ye bağlanılamadı." },
+      yerel_sinif: null,
+      failure_id: null,
+      olusturma: new Date(Date.now() - 20 * 86_400_000).toISOString(),
+    };
+    vi.spyOn(api, "scriptler").mockResolvedValue([...gercek, eski]);
+    const u = userEvent.setup();
+    uygulama("/kod");
+    const grup = await screen.findByText(/^Eski üretim hataları \(1\)/);
+    expect(grup.closest("tbody")).toHaveAttribute("data-grup", "eski");
+    expect(screen.queryByRole("link", { name: "Eski Android denemesi" })).toBeNull();
+    expect(screen.getByTestId("eski-hata-notu")).toHaveTextContent("3 günden eski");
+    await u.click(screen.getByRole("button", { name: "Eski üretim hatalarını göster" }));
+    expect(screen.getByRole("link", { name: "Eski Android denemesi" })).toBeInTheDocument();
+  });
+
   it("uç yoksa (011 öncesi core) dil seçici ve dil rozeti yok; üretim bugünkü gibi", async () => {
     await oturumAc("muhendis");
     vi.spyOn(api, "kodDilleri").mockResolvedValue(null);

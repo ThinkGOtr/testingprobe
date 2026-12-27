@@ -5707,6 +5707,10 @@ input[type="checkbox"][role="switch"] {
 }
 .dil-yukleniyor {
   margin: 0 0 var(--space-3);
+  /* B4: yüklenince gelen dil seçicinin (etiket + seçenek satırı) yüksekliğini ayırır; aday listesi kaymaz. */
+  min-height: 4.5rem;
+  display: flex;
+  align-items: center;
 }
 /* Kullanılamayan seçenek: seçilemez ama odaklanır; neden seçeneğin içinde görünür yazılır (yalnız title değil). */
 .platform-secenek.pasif {

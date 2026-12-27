@@ -16,7 +16,7 @@ import { PLATFORM_ETIKETI, type Platform } from "../lib/platform";
 import { algilamaSuruyorMu, dilNedeni, DilRozeti, DilSecici, KurulumBilgisi, MusteriCiNotu, uretimAciklamasi } from "../components/Dil";
 import { KurulumPrEylemi, MusteriCiKurulumYolu } from "../components/KurulumPrEylemi";
 import { DIL_ETIKETI, type Dil } from "../lib/dil";
-import { dikkatNedeni, GRUP_BASLIGI, scriptGrubu, type ScriptGrubu } from "../lib/kodDikkat";
+import { dikkatNedeni, ESKI_HATA_GUN, eskiHataMi, GRUP_BASLIGI, scriptGrubu, type ScriptGrubu } from "../lib/kodDikkat";
 import type { Script, UretimSonucu } from "../api/types";
 import { baslamayanlar, DilCakismasiKutusu, dilCakismasiMi, UretimAtlananlar, uretimBildirimi } from "../components/UretimSonuclari";
 
@@ -144,11 +144,15 @@ export function Kod() {
   const gorunenHam = kapatilanlar ? tumScriptler : tumScriptler.filter((s) => s.durum !== "closed");
   // IA-13: dikkat gerekenler (insana düştü, başarısız, defect adayı, REPLAY-MISS, veri değişti) önce, süren/PR açık
   // sonra, birleşenler en sonda ve katlanabilir. Grup içinde core sırası korunur.
-  const GRUP_SIRASI: ScriptGrubu[] = ["dikkat", "suren", "birlesen"];
+  // B6: yerine yenisi geçmiş ya da günlerce önceki geçici (ortam) üretim hataları dikkatte kalıcı durmaz;
+  // "Eski üretim hataları" grubunda katlı durur (silinmez, oradan yeniden üretilebilir).
+  const GRUP_SIRASI: ScriptGrubu[] = ["dikkat", "suren", "eski", "birlesen"];
   const gruplar = GRUP_SIRASI.map((g) => ({
     g,
-    ogeler: gorunenHam.filter((s) => scriptGrubu(s, veriDegistiGecerli(s, tumScriptler)) === g),
+    ogeler: gorunenHam.filter((s) => scriptGrubu(s, veriDegistiGecerli(s, tumScriptler), eskiHataMi(s, tumScriptler)) === g),
   })).filter((x) => x.ogeler.length > 0);
+  const [eskiAcik, setEskiAcik] = useState(false);
+  const grupAcik = (g: ScriptGrubu) => (g === "birlesen" ? birlesenAcik : g === "eski" ? eskiAcik || gruplar.length === 1 : true);
   // Birleşenler, listede dikkat ya da süren kayıt varken varsayılan katlı; yalnız birleşen varsa açık.
   const [birlesenAcikSecim, setBirlesenAcik] = useState<boolean | null>(null);
   const birlesenAcik = birlesenAcikSecim ?? (kapatilanlar || gruplar.every((x) => x.g === "birlesen"));
@@ -161,9 +165,13 @@ export function Kod() {
     acikPlatformlar.includes(scriptPlatformu(s) as Platform) &&
     !(s.yerel_sinif === "defect_adayi" || s.engel?.tur === "defect_candidate");
   // T-12: görünen hiçbir satırda eylem yoksa Eylem sütunu çizilmez (boş, dikey ayırıcılı şerit kalmasın).
-  const eylemSutunu = gruplar.some(({ g, ogeler }) => (g !== "birlesen" || birlesenAcik) && ogeler.some(yenidenUretilebilirMi));
+  const eylemSutunu = gruplar.some(({ g, ogeler }) => grupAcik(g) && ogeler.some(yenidenUretilebilirMi));
   // Kod üretim kuyruğu: herhangi bir açık platformda kodu üretilmemiş onaylı case var mı (seçici pano yalnız o zaman açık).
   const kuyrukBos = !!caseler.veri && adaylar.length === 0;
+  // B4: dil seçenekleri ilk kez yüklenirken (veri henüz yok) seçici ve dile bağlı notlar yerleşince aday listesi
+  // aşağı kayar; o anda tıklanan onay kutusu yanlış satıra denk gelir. Yükleme bitene dek listede seçim kilitli
+  // (aria-busy), yer tutucu seçici yüksekliğini ayırır.
+  const dilYukleniyor = dilOkur && !platformYok && !dilVerisi && diller.yukleniyor;
 
   // Yeniden üretim: dil yalnız kullanıcı onu elle seçtiyse (`dil_kaynagi="secildi"`) taşınır; algılanan ya da
   // varsayılan dilde `dil` gönderilmez, core yeniden algılar ve kaynak `algilandi` kalır (dil kaynağı
@@ -273,7 +281,7 @@ export function Kod() {
                 disabled={islem.calisiyor || !uretebilir}
               />
             ) : diller.yukleniyor ? (
-              <p className="kucuk soluk dil-yukleniyor" role="status">
+              <p className="kucuk soluk dil-yukleniyor" role="status" data-testid="dil-yukleniyor">
                 Dil seçenekleri yükleniyor…
               </p>
             ) : (
@@ -323,20 +331,21 @@ export function Kod() {
                   <button
                     type="button"
                     className="dugme dugme-metin dugme-kucuk"
-                    disabled={islem.calisiyor}
+                    disabled={islem.calisiyor || dilYukleniyor}
                     onClick={() => setSecili(seciliAdaylar.length === adaylar.length ? new Set() : new Set(adaylar.map((c) => c.id)))}
                   >
                     {seciliAdaylar.length === adaylar.length ? "Seçimi temizle" : "Tümünü seç"}
                   </button>
                 )}
               </div>
-              <ul className="secim-liste">
+              <ul className="secim-liste" aria-busy={dilYukleniyor || undefined} data-testid="kod-aday-listesi">
                 {adaylar.map((c) => (
                   <li key={c.id}>
                     <label>
                       <input
                         type="checkbox"
                         checked={secili.has(c.id)}
+                        disabled={dilYukleniyor}
                         onChange={() =>
                           setSecili((s) => {
                             const y = new Set(s);
@@ -409,9 +418,28 @@ export function Kod() {
                         </button>
                       </>
                     )}
+                    {g === "eski" && gruplar.length > 1 && (
+                      <>
+                        {" "}
+                        <button
+                          type="button"
+                          className="dugme dugme-hayalet dugme-kucuk"
+                          aria-expanded={eskiAcik}
+                          aria-label={`Eski üretim hatalarını ${eskiAcik ? "gizle" : "göster"}`}
+                          onClick={() => setEskiAcik(!eskiAcik)}
+                        >
+                          {eskiAcik ? "Gizle" : "Göster"}
+                        </button>
+                      </>
+                    )}
+                    {g === "eski" && (
+                      <div className="kucuk soluk" data-testid="eski-hata-notu">
+                        Yerine yenisi üretilmiş ya da {ESKI_HATA_GUN} günden eski ortam hataları; ortam o günden beri değişmiş olabilir. Gerekirse yeniden üretin.
+                      </div>
+                    )}
                   </th>
                 </tr>
-                {(g === "birlesen" && !birlesenAcik ? [] : ogeler).map((s) => {
+                {(grupAcik(g) ? ogeler : []).map((s) => {
                   const isaret = scriptIsareti(s);
                   const neden = dikkatNedeni(s, veriDegistiGecerli(s, tumScriptler));
                   const sinif = s.yerel_sinif && s.yerel_sinif !== "gecti" ? YEREL_SINIF[s.yerel_sinif] : null;
