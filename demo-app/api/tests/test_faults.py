@@ -601,3 +601,22 @@ def test_giris_mutasyonu_test_modu_kapaninca_etkisiz(client, monkeypatch):
     assert _hata(client, "bayi1", "giris_karsilama_adi").status_code == 200
     monkeypatch.delenv("DEMOAPP_TEST_MODE")
     assert giris(client, "bayi1").json()["ad"] != "bayi1"
+
+
+def test_giris_hata_mesaji_bilinmeyen_kullanicida_da_bozulur(client, monkeypatch):
+    """Review Ö3b: bilinmeyen kullanıcı adı testi (TPD-134-C4) de `giris_hata_mesaji` ile
+    kırılmalı: kullanıcı adından bayi bulunamaz; test modunda herhangi bir bayide mutasyon
+    etkinse bozuk mesaj döner. Mutasyon kalkınca ya da test modu kapalıyken normal mesaj."""
+    govde = {"kullanici_adi": "olmayan_bayi_x", "parola": "YanlisParola1"}
+    normal = "Kullanıcı adı veya parola hatalı"
+    assert client.post("/auth/login", json=govde).json()["detail"] == normal
+    assert _hata(client, "bayi1", "giris_karsilama_adi").status_code == 200  # başka mutasyon
+    assert client.post("/auth/login", json=govde).json()["detail"] == normal
+    assert _hata(client, "bayi1", "giris_hata_mesaji").status_code == 200
+    r = client.post("/auth/login", json=govde)
+    assert r.status_code == 401 and r.json()["detail"] == "Giriş yapılamadı"
+    monkeypatch.delenv("DEMOAPP_TEST_MODE")
+    assert client.post("/auth/login", json=govde).json()["detail"] == normal
+    monkeypatch.setenv("DEMOAPP_TEST_MODE", "1")
+    _hata(client, "bayi1", None)
+    assert client.post("/auth/login", json=govde).json()["detail"] == normal

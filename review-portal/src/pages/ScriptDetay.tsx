@@ -46,10 +46,11 @@ const SONUC = {
  */
 
 /** B22: mutasyon koşusunun sonucu (core `break_verify.mutasyonlar[].sonuc`). */
-const MUTASYON_SONUCU: Record<"pending" | "yakalandi" | "yesil" | "hata", string> = {
+const MUTASYON_SONUCU: Record<"pending" | "yakalandi" | "yesil" | "etkisiz" | "hata", string> = {
   pending: "Bekliyor",
   yakalandi: "Test kırıldı ✓",
   yesil: "Yeşil kaldı",
+  etkisiz: "Etkisiz (veriye uygulanabilirliği belirsiz)",
   hata: "Koşu hatası",
 };
 
@@ -928,6 +929,7 @@ export function ScriptDetay() {
   const s: Detay | undefined = v.veri;
   if (!s) return null;
   const prAcik = s.pr?.durum === "open";
+  const dalGuncelleniyor = s.pr?.dal?.guncelleme === "queued" || s.pr?.dal?.guncelleme === "running";
   const prBirlesti = s.pr?.durum === "merged";
   /** Kod üretiminin defect adayı (tutarlı assertion farkı): kırarak doğrulama kapalıdır (§2 adım 6, 12). */
   const defectAdayi = s.yerel_sinif === "defect_adayi";
@@ -966,7 +968,9 @@ export function ScriptDetay() {
           : s.break_verify.durum === "weak" || s.zayif_test
             ? "Zayıf test: kırılmış uygulamada yeşil kaldı."
             : s.break_verify.durum === "not_applicable"
-              ? "Uygulanamaz: testin alanı için mutasyon yok (zayıf test değil)."
+              ? s.break_verify.mutasyonlar?.length
+                ? "Mutasyon etkisiz/uygulanamaz: testin verisinin etkilendiği belirlenemedi (zayıf test değil)."
+                : "Uygulanamaz: testin alanı için mutasyon yok (zayıf test değil)."
               : s.break_verify.durum === "failed"
               ? "Tamamlanamadı; yeniden deneyin."
               : prBirlesti
@@ -1172,8 +1176,14 @@ export function ScriptDetay() {
                   izin="code.review"
                   tur="ikincil"
                   calisiyor={islem.calisiyor}
-                  disabled={s.pr.dal?.guncelleme === "queued" || s.pr.dal?.guncelleme === "running"}
-                  title="Dal güncellemesi sürüyor."
+                  disabled={dalGuncelleniyor || s.break_verify.durum === "running"}
+                  title={
+                    dalGuncelleniyor
+                      ? "Dal güncellemesi sürüyor."
+                      : s.break_verify.durum === "running"
+                        ? "Kırarak doğrulama sürüyor; bitince dal güncellenebilir."
+                        : undefined
+                  }
                   onClick={() => s.pr && eylem(() => api.prDaliGuncelle(s.pr!.number, s.pr!.depo), "Dal güncellemesi kuyruğa alındı.", "pr")}
                 >
                   Dalı main ile güncelle
@@ -1391,7 +1401,7 @@ export function ScriptDetay() {
         )}
         {s.break_verify.durum === "not_applicable" && !s.zayif_test && (
           <div data-testid="kirma-uygulanamaz">
-            <Uyari ton="bilgi" baslik="Kırarak doğrulama uygulanamaz">
+            <Uyari ton="bilgi" baslik={s.break_verify.mutasyonlar?.length ? "Mutasyon etkisiz/uygulanamaz" : "Kırarak doğrulama uygulanamaz"}>
               {s.break_verify.neden ?? "Testin doğruladığı uygulama alanı için tanımlı mutasyon yok."} Bu bir zayıf test işareti değildir ve
               metriklerde zayıf sayılmaz; merge için açık kabul notu istenir.
             </Uyari>

@@ -411,9 +411,9 @@ gönderilir ve akış kapanır. Portal bunu alınca yeniden bağlanmaz, giriş e
 | GET | `/fault-runs?limit=` · `/fault-runs/{id}` · `/fault-runs/catalog` | `run.read` | 012: koşular, adımlar, katalog |
 | POST | `/fault-runs/{id}/cancel` | `fault_run.manage` | 012: iptal |
 | GET | `/publish/preview?requirement_id=` | `case.publish` | Dry-run; `hedef`, `proje`, `jira_browse_url`, kalem başına `islem` (`create\|skip_existing\|blocked_not_approved\|blocked_hash_mismatch\|blocked_no_story\|blocked_requirement_changed`), `payload` (`mod_etiketi`, `mod_yorumu` dahil), `uretim_modu`, `icerik_hash`, `onaylayan` |
-| POST | `/publish` `{case_ids[]}` | `case.publish` | Yayın: worker işi (`publish.cases`; yazma kimliği yalnızca worker'da), 45 sn beklenir → 200 `YayinSonucu`; bitmezse 202 `{job_id, durum, sonuclar: []}`; iş başarısızsa 502. B16: hedefin bağlantı ön kontrolü (Xray kimlik doğrulama) başarısızsa ya da iş sırasında kimlik doğrulama düşerse hiçbir (kalan) case denenmez: `sonuclar` yalnız denenenler, `toplu_hata: {tur: "xray_kimlik", sinif: lisans\|kimlik\|erisim\|yapilandirma, mesaj}`; denetim `publish.blocked` |
+| POST | `/publish` `{case_ids[]}` | `case.publish` | Yayın: worker işi (`publish.cases`; yazma kimliği yalnızca worker'da), 45 sn beklenir → 200 `YayinSonucu`; bitmezse 202 `{job_id, durum, sonuclar: []}`; iş başarısızsa 502. B16: hedefin bağlantı ön kontrolü (Xray kimlik doğrulama) başarısızsa ya da iş sırasında kimlik doğrulama düşerse hiçbir (kalan) case denenmez: `sonuclar` yalnız denenenler (kimlik hatasını alan case dahil; mesaj "Kalan case'ler yayınlanmadı (n)"), `toplu_hata: {tur: "xray_kimlik", sinif: lisans\|kimlik\|erisim\|yapilandirma, mesaj}`; denetim `publish.blocked`. Sınıflanamayan ön kontrol hatası yayını durdurmaz |
 | GET | `/publish/xray-baglanti` | `publish.preview` | B16: son Xray bağlantı kontrolü (`publish.xray_baglanti` işi, 5 dk önbellek) `{hedef, baglanti: {ok, sinif, mesaj, zaman}\|null}`; önizleme de `baglanti` taşır |
-| POST | `/publish/xray-baglanti?yenile=` | `publish.preview` | B16: kimlik doğrulama denemesi (worker; yazma yok). `yenile` yoksa son 60 sn'lik sonuç döner; 20 sn beklenir, bitmezse 202 |
+| POST | `/publish/xray-baglanti?yenile=` | `publish.preview` | B16: kimlik doğrulama denemesi (worker; yazma yok). `yenile` yoksa son 60 sn'lik, varsa son 30 sn'lik sonuç döner; kuyrukta/süren kontrol yeniden kullanılır; 20 sn beklenir, bitmezse 202. `sinif` ayrıca `bilinmeyen` (beklenmeyen hata; yayını engellemez). Ham hata yalnız denetimde (`publish.xray_check_failed`) |
 | POST | `/code/generate` `{case_ids[], platform?, dil?}` | `code.generate` | Kod üretimi (CasesToCode); `dil` yoksa algılanan (011) |
 | GET | `/code/languages?platform=` | `code.generate` | Algılanan dil + dil seçenekleri (011 §2.3, K-T3, K-T8); her çağrı forge'u okur, yalnız üretimi başlatan role açık |
 | POST | `/code/ci-setup` `{platform: android\|ios, dil: kotlin\|swift, onizle?, parametreler{varsayilan_dal, uygulama_koku, hazirlik_betigi, node_surumu, izlenen_kok, gradle_modulu, test_paketi, emulator_api, xcode_proje, sema, ui_test_hedefi, runs_on, simulator, yapilandirma}}` | `code.ci_setup` | 014 müşteri CI kurulum PR'ı: iş `codegen.kurulum_pr` (worker, GitHub App kurulumu), taban dal forge `base_branch` (`TP_FORGE_CHECK_REF`). 200 `durum` acildi \| mevcut (kurulum dalında açık PR; yenisi açılmaz) \| gereksiz \| onizleme; 202 sürüyor; 409 `kurulum_pr_basarisiz`; 422 `kurulum_parametre` + `hatalar[]`. Denetim `musteri_ci.kurulum_pr_{acildi,mevcut,basarisiz}` |
@@ -635,7 +635,11 @@ eski kısıt `NOT VALID` olarak yalnızca yeni satırlara uygulanır.
   fiyat / minimum sipariş / giriş demo uygulamanın bayi kapsamlı `TP_FAULT` kodları (giriş kodları
   `faults.KIRMA_KATALOGU`'ndadır, ekilmiş hata koşusunda yoktur); en çok 3 kırık koşu, biri assertion
   ile kırınca durulur. Uygun mutasyon yoksa iş açılmaz, yanıt `durum: "not_applicable"`; zayıf sayılmaz
-  ama kanıt da yoktur (merge `onay_notu` ister). `break_verify.mutasyonlar[{kod, ad, sonuc}]`. Zayıf test kapı değil işarettir (TEKNIK-TASARIM §2 adım 6): `passed`
+  ama kanıt da yoktur (merge `onay_notu` ister). Ürüne bağlı mutasyonlar (kampanya P-001, fiyat P-004)
+  testin verisindeki ürünlere (kaynak + `step_mapping.argumanlar`) göre süzülür; ürün belirlenemezse
+  denenir ve yeşil kalırsa `not_applicable` ("mutasyon etkisiz", sonuç `etkisiz`; aşamalar görünür) —
+  yalnız uygulanabilirliği kesin bir mutasyonda yeşil kalan test `weak`'tir.
+  `break_verify.mutasyonlar[{kod, ad, sonuc: pending|yakalandi|yesil|etkisiz|hata}]`. Zayıf test kapı değil işarettir (TEKNIK-TASARIM §2 adım 6): `passed`
   değilse merge isteği `onay_notu` (açık insan kabulü; `review.gerekce` + `codegen.merge_acknowledged`)
   ister; kırma sürerken merge reddedilir. Üç aşama ayrı koşulardır (`run.tetik='break_verify'`).
 - `POST /prs/{number}/merge {icerik_hash, head_sha}` (`code.merge`): insan onayı (review `merge`)

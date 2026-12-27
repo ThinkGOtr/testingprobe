@@ -167,6 +167,7 @@ describe("Kod üretimi: ekranlar (örnek veri)", () => {
     s.pr!.dal = { geride: false, guncelleme: null, neden: null };
     uygulama("/kod/scr-2");
     const dugme = await screen.findByRole("button", { name: "Dalı main ile güncelle" });
+    expect(dugme).not.toHaveAttribute("title"); // N6: açıklama yalnız düğme kapalıyken
     expect(screen.queryByText("Dal main'in gerisinde")).not.toBeInTheDocument();
     await u.click(dugme);
     expect(await screen.findByText("Dal güncellemesi kuyruğa alındı.")).toBeInTheDocument();
@@ -177,7 +178,49 @@ describe("Kod üretimi: ekranlar (örnek veri)", () => {
     const s = mockVerisi().scriptler.find((x) => x.id === "scr-2")!;
     s.pr!.dal = { geride: false, guncelleme: "queued", neden: null };
     uygulama("/kod/scr-2");
-    expect(await screen.findByRole("button", { name: "Dalı main ile güncelle" })).toBeDisabled();
+    const dugme = await screen.findByRole("button", { name: "Dalı main ile güncelle" });
+    expect(dugme).toBeDisabled();
+    expect(dugme).toHaveAttribute("title", "Dal güncellemesi sürüyor.");
+  });
+
+  it("N6: kırarak doğrulama sürerken 'Dalı main ile güncelle' kapalı", async () => {
+    await oturumAc("muhendis");
+    const s = mockVerisi().scriptler.find((x) => x.id === "scr-2")!;
+    s.pr!.dal = { geride: false, guncelleme: null, neden: null };
+    s.break_verify = { ...s.break_verify, durum: "running" };
+    uygulama("/kod/scr-2?sekme=pr");
+    const dugme = await screen.findByRole("button", { name: "Dalı main ile güncelle" });
+    expect(dugme).toBeDisabled();
+    expect(dugme.getAttribute("title")).toContain("Kırarak doğrulama sürüyor");
+  });
+
+  it("Ö3: mutasyon denendi ama etkisiz — 'etkisiz/uygulanamaz', zayıf değil, aşamalar kalır", async () => {
+    const bv = kirmaUyarla(
+      {
+        durum: "not_applicable",
+        neden: "Mutasyon etkisiz/uygulanamaz: …",
+        asamalar: [
+          { ad: "baseline", sonuc: "passed", run_id: "r1", zaman: null },
+          { ad: "broken", sonuc: "passed", run_id: "r2", zaman: null },
+          { ad: "restored", sonuc: "passed", run_id: "r3", zaman: null },
+        ],
+        mutasyonlar: [{ kod: "fiyat_p004_31", ad: "P-004 fiyatı 31,00 TL okunur", sonuc: "etkisiz" }],
+      },
+      false,
+    );
+    expect(bv.durum).toBe("not_applicable");
+    expect(bv.asamalar.map((a) => a.ad)).toEqual(["baseline", "broken", "restored"]);
+    expect(bv.mutasyonlar?.[0].sonuc).toBe("etkisiz");
+    await oturumAc("muhendis");
+    const s = mockVerisi().scriptler.find((x) => x.id === "scr-2")!;
+    s.zayif_test = false;
+    s.break_verify = bv;
+    uygulama("/kod/scr-2?sekme=kirarak-dogrula");
+    const kutu = await screen.findByTestId("kirma-uygulanamaz");
+    expect(kutu).toHaveTextContent("Mutasyon etkisiz/uygulanamaz");
+    expect(screen.getByTestId("kirma-durum")).toHaveTextContent("Mutasyon etkisiz");
+    expect(screen.getByTestId("kirma-mutasyonlar")).toHaveTextContent("Etkisiz");
+    expect(screen.queryByText(/Zayıf test:/)).not.toBeInTheDocument();
   });
 
   it("zayıf test: kapı açık, uyarı açık kabulle merge edilir ve kabul notu core'a gider", async () => {

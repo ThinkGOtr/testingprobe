@@ -160,7 +160,14 @@ def test_is_sirasinda_kimlik_hatasi_kalan_caseleri_denemez(
     finally:
         publish.set_targets_factory(None)
     assert len(denenen) == 1, sonuc
-    assert sonuc["sonuclar"] == [] and sonuc["toplu_hata"]["sinif"] == "lisans"
+    # Review N3: kimlik hatası alan case sonuçta görünür; mesaj kalanların yayınlanmadığını söyler.
+    (satir,) = sonuc["sonuclar"]
+    assert satir["case_id"] == str(a["id"]) and satir["durum"] == "failed"
+    assert satir["hata"] == KIMLIK_HATA_MESAJLARI["lisans"]
+    assert sonuc["toplu_hata"]["sinif"] == "lisans"
+    assert sonuc["toplu_hata"]["mesaj"] == (
+        KIMLIK_HATA_MESAJLARI["lisans"] + " Kalan case'ler yayınlanmadı (1)."
+    )
 
 
 def test_baglanti_kontrolu_isi_onizleme_ve_onbellek(
@@ -215,3 +222,104 @@ def test_mcp_yayin_sonucu_toplu_hatayi_tek_mesajla_hata_sayar() -> None:
     }
     assert _publish_failed(sonuc) is True
     assert sonuc["mesaj"] == "Yayın yapılamadı: Lisans geçersiz."
+
+
+def test_mcp_kismi_yayinda_toplu_hata_yarida_kaldi_der() -> None:
+    from tp_core.mcp_server.server import _publish_failed
+
+    sonuc: dict[str, Any] = {
+        "sonuclar": [{"durum": "created"}, {"durum": "failed"}],
+        "toplu_hata": {"tur": "xray_kimlik", "sinif": "lisans", "mesaj": "Lisans geçersiz."},
+    }
+    assert _publish_failed(sonuc) is True
+    assert sonuc["mesaj"] == "Yayın yarıda kaldı (1 case yayınlandı/zaten vardı): Lisans geçersiz."
+
+
+def _kontrol_isi(engine: Engine, tm: Any, jira: RestJira) -> uuid.UUID:
+    from tp_core.workflow.service import Principal
+
+    publish.set_targets_factory(lambda: publish.Targets(tm, jira))
+    try:
+        with session_scope() as s:
+            job_id = publish.request_xray_baglanti(s, Principal("testci", ("tester",), "portal"))
+        run_jobs(engine)
+    finally:
+        publish.set_targets_factory(None)
+    return job_id
+
+
+def test_baglanti_kontrolu_ham_ayrintiyi_dondurmez_denetime_yazar(
+    api: TestClient, engine: Engine, jira: RestJira, xray_ortami, hazir
+) -> None:
+    """Review N1: ham hata (`ayrinti`) API yanıtında yok; yalnız denetim kaydında."""
+    sahte = SahteXray()
+    _kontrol_isi(engine, XrayTestManagement(sahte.istemci(), jira, "TPD"), jira)
+    b = api.get("/publish/xray-baglanti").json()["baglanti"]
+    assert b["sinif"] == "lisans" and "ayrinti" not in b
+    r = api.post("/publish/xray-baglanti", params={"yenile": "true"})
+    assert "ayrinti" not in r.json()["baglanti"]
+    with session_scope() as s:
+        ozet = s.scalars(
+            select(AuditEvent.ozet).where(AuditEvent.eylem == "publish.xray_check_failed")
+        ).one()
+    assert ozet["sinif"] == "lisans" and "Invalid app license" in ozet["ayrinti"]
+
+
+def test_beklenmeyen_hata_bilinmeyen_sinif_yayini_engellemez(
+    engine: Engine, jira: RestJira, xray_ortami, hazir
+) -> None:
+    """Review N7: sınıflanamayan hata `erisim` gibi gösterilmez: `bilinmeyen` + açık mesaj; yayın
+    ön kontrolü de bu hatada yayını durdurmaz."""
+
+    class Tm:
+        name = "xray"
+
+        def check_connection(self) -> None:
+            raise ValueError("beklenmeyen yanıt biçimi")
+
+    job_id = _kontrol_isi(engine, Tm(), jira)
+    with engine.connect() as c:
+        from sqlalchemy import text
+
+        sonuc = c.execute(text("SELECT sonuc FROM job WHERE id = :j"), {"j": job_id}).scalar_one()
+    assert sonuc["ok"] is False and sonuc["sinif"] == "bilinmeyen"
+    assert sonuc["mesaj"] == publish.XRAY_BILINMEYEN_MESAJ and "ayrinti" not in sonuc
+
+    _, _, a, _ = hazir
+    denenen: list[str] = []
+
+    class YayinTm(Tm):
+        def find_existing(self, case_id: uuid.UUID) -> None:
+            return None
+
+        def publish_case(self, case: Any, story_key: str) -> Any:
+            denenen.append(story_key)
+            raise RuntimeError("yayın denendi")
+
+    publish.set_targets_factory(lambda: publish.Targets(YayinTm(), jira))  # type: ignore[arg-type]
+    try:
+        sonuc = publish.run_publish(_ctx([a["id"]]), engine)
+    finally:
+        publish.set_targets_factory(None)
+    assert denenen and "toplu_hata" not in sonuc
+
+
+def test_suren_kontrol_yeniden_kullanilir_ve_yenile_alt_siniri(
+    api: TestClient, engine: Engine, jira: RestJira, xray_ortami, hazir
+) -> None:
+    """Review N2: kuyrukta/süren kontrol varken yeni iş açılmaz; `yenile` ile bile son 30 sn'deki
+    sonuç döner (Xray'e art arda istek gitmez)."""
+    from tp_core.workflow.service import Principal
+
+    p = Principal("testci", ("tester",), "portal")
+    with session_scope() as s:
+        ilk = publish.request_xray_baglanti(s, p)
+    with session_scope() as s:
+        assert publish.request_xray_baglanti(s, p) == ilk
+    sahte = SahteXray()
+    _kontrol_isi(engine, XrayTestManagement(sahte.istemci(), jira, "TPD"), jira)
+    assert sahte.istekler == ["/api/v2/authenticate"]  # iki istek, tek kontrol
+    r = api.post("/publish/xray-baglanti", params={"yenile": "true"})
+    assert r.status_code == 200 and r.json()["baglanti"]["sinif"] == "lisans"
+    assert sahte.istekler == ["/api/v2/authenticate"]
+    assert publish.XRAY_BAGLANTI_YENILE_ALT_S == 30

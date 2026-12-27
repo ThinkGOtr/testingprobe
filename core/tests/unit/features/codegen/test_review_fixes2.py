@@ -650,7 +650,11 @@ def test_check_zaman_asimi_ci_zinciriyle_ayni() -> None:
         assert c.check_timeout_s == check_timeout_s() >= 3000
     finally:
         c.close()
-    assert 3 * check_timeout_s() <= jobs.KIRMA_ZAMAN_ASIMI_S
+    # Review Ö2: başlangıç + en çok MAKS_MUTASYON kırık deneme + geri alınmış koşu (B22).
+    from tp_core.features.codegen import kirma
+
+    assert jobs.KIRMA_KONTROL_SAYISI == 2 + kirma.MAKS_MUTASYON
+    assert (2 + kirma.MAKS_MUTASYON) * check_timeout_s() <= jobs.KIRMA_ZAMAN_ASIMI_S
     assert 2 * check_timeout_s() <= jobs.URETIM_ZAMAN_ASIMI_S
 
 

@@ -158,7 +158,8 @@ Birim ve entegrasyon testleri `api/tests/test_asistan.py` (model sahte istemciyl
     `TP_FAULT` geçerlidir. Java (`e2e-app`, `TestTabani`) aynı kuralı uygular. Kod, ekilmiş hata
     kataloğundan (`faults.KATALOG`) ya da yalnız kırarak doğrulama için tanımlı giriş
     mutasyonlarından (`faults.KIRMA_KATALOGU`: `giris_hata_mesaji`, `giris_karsilama_adi`; B22)
-    olabilir; ikincisi `GET /test/faults`'ta listelenmez.
+    olabilir; ikincisi `GET /test/faults`'ta listelenmez. `giris_hata_mesaji` bilinmeyen kullanıcı
+    adıyla girişte bayi kapsamlı olamaz: test modunda herhangi bir bayide etkinse mesaj bozulur.
   `signedInTest` API ile oturum açar.
   Üretilen testler de bu fikstürleri kullanır (bkz. "Üretilen testler için sözleşme").
 - `dealers` (bayi seçimi, sabitleme ve kilit), `page-objects` (yukarıda), `login`, `cart`, `order`, `mobile` (390 px: sepet satırı tutarı ve "Kaldır" kaydırmasız görünür), `a11y` (`@axe-core/playwright`, ihlaller ek olarak; yalnızca

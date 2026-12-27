@@ -3909,9 +3909,17 @@ def start_break_verify(session: Session, sid: uuid.UUID, user: Principal) -> dic
 
 def _uygulanamaz_nedeni() -> str:
     return (
-        "Kırarak doğrulama uygulanamaz: testin doğruladığı uygulama alanı için tanımlı mutasyon "
-        "yok (ör. yalnız sayfa/yönlendirme doğrulaması). Test zayıf sayılmaz; hata yakalama kanıtı "
-        "da yoktur."
+        "Kırarak doğrulama uygulanamaz: testin doğruladığı uygulama alanı ya da verisi (ör. "
+        "sepetteki ürünler) için uygun mutasyon yok (ör. yalnız sayfa/yönlendirme doğrulaması). "
+        "Test zayıf sayılmaz; hata yakalama kanıtı da yoktur."
+    )
+
+
+def _etkisiz_nedeni() -> str:
+    return (
+        "Mutasyon etkisiz/uygulanamaz: denenen mutasyonlarda test yeşil kaldı, ancak testin "
+        "verisinin (ör. sepetteki ürünler) bu mutasyonlardan etkilendiği belirlenemedi. Test "
+        "zayıf sayılmaz; hata yakalama kanıtı da yoktur."
     )
 
 
@@ -4015,6 +4023,7 @@ def _break_verify(ctx: JobContext, engine: Engine) -> dict[str, Any]:
             if m.get("kod")
         ]
         mutasyonlar = kayitli or kirma_secimi.script_mutasyonlari(s, sid, sc.icerik)
+        test_urunleri = kirma_secimi.script_urunleri(s, sid, sc.icerik)
         pr_no = sc.pr_no
         depo = sc.depo or ""
         platform = sc.platform or platformlar.WEB
@@ -4048,19 +4057,29 @@ def _break_verify(ctx: JobContext, engine: Engine) -> dict[str, Any]:
                 # B22: alana uygun mutasyonlar sırayla; biri testi assertion ile kırınca durulur.
                 # Hepsinde yeşil kalırsa (ilgili kural bozulduğu hâlde) test zayıftır.
                 kirik, atl1 = Siniflama("ortam", "error", "kırık koşu yapılmadı"), True
+                denenen: list[str] = []
                 for kod in mutasyonlar:
                     bc, fault = kirma_secimi.toolchain_secenekleri(kod)
                     kirik, atl1 = kos("broken", "break_red", True, None if bc else fault)
                     yakaladi = kirik.sinif == "defect_adayi" and kirik.kirmizi_ok is not False
+                    kesin = kirma_secimi.uygulanabilir(kod, test_urunleri) is True
                     _mutasyon_guncelle(
                         sid, kod, "yakalandi" if yakaladi else (
-                            "yesil" if kirik.sinif == "gecti" else "hata"
+                            ("yesil" if kesin else "etkisiz") if kirik.sinif == "gecti"
+                            else "hata"
                         ),
                     )  # fmt: skip
+                    denenen.append(kod)
                     if atl1 or kirik.sinif != "gecti":
                         break
                 yesil, atl2 = kos("restored", "break_green", False)
                 durum, neden = _kirma_karari(kirik, yesil, atl1 or atl2)
+                if durum == "weak" and not any(
+                    kirma_secimi.uygulanabilir(k, test_urunleri) for k in denenen
+                ):
+                    # Review Ö3: testin verisine uygulanabilirliği kesin bir mutasyon yok (ör.
+                    # testteki ürünler belirlenemedi): yeşil kalmak zayıflık kanıtı değildir.
+                    durum, neden = "not_applicable", _etkisiz_nedeni()
     with session_scope() as s:
         sc, cg = _yukle(s, sid, lock=True)
         if sc.head_sha != head:
@@ -4074,8 +4093,8 @@ def _break_verify(ctx: JobContext, engine: Engine) -> dict[str, Any]:
         cg.break_durum = durum
         kd = dict(sc.kirma_dogrulama or {})
         kd.update(durum=durum, neden=neden)
-        if durum == "not_applicable":
-            kd["asamalar"] = []
+        if durum == "not_applicable" and not (kd.get("mutasyonlar") or []):
+            kd["asamalar"] = []  # hiç koşu yapılmadı (etkisiz mutasyonda aşamalar kalır)
         sc.kirma_dogrulama = kd
         sc.zayif_test = durum == "weak"
         audit_on_commit(
@@ -4132,8 +4151,9 @@ def merge_kabul_gerekceleri(sc: Script, cg: ScriptCodegen) -> list[str]:
         ]
     if bv == "not_applicable":
         return [
-            "Kırarak doğrulama uygulanamaz (testin alanı için mutasyon yok): zayıf test değil, ama "
-            "hata yakalama kanıtı da yok (açık kabul gerekir)."
+            "Kırarak doğrulama uygulanamaz (testin alanı/verisi için uygun mutasyon yok ya da "
+            "mutasyon etkisiz): zayıf test değil, ama hata yakalama kanıtı da yok (açık kabul "
+            "gerekir)."
         ]
     if bv == "failed":
         return ["Kırarak doğrulama tamamlanamadı: testin hata yakaladığına dair kanıt yok."]
@@ -4389,7 +4409,7 @@ def _merged_isaretle(
     # işlemde güncellenir (hata merge kaydını etkilemez; zincir kilidi işlem sonunda kalır).
     main_ilerledi_sonra(
         depo, merge_sha, f"PR #{number} merge edildi; main ilerledi", haric=sid,
-        aktor=actor, nesne=f"script:{sid}", hata_eylemi="codegen.branch_update_failed",
+        aktor=actor, nesne=f"script:{sid}",
     )  # fmt: skip
     # GitHub'da sha bilinmiyorsa CI işi main'in o anki head'ini çözer (enqueue_ci sha=None).
     ci = _ci_tetikle(engine, merge_sha, None, trigger="push", script_id=sid, isteyen=actor)
@@ -4706,12 +4726,13 @@ def main_ilerledi_sonra(
     *,
     aktor: str,
     nesne: str,
-    hata_eylemi: str,
+    onarim: bool = False,
     haric: uuid.UUID | None = None,
 ) -> list[uuid.UUID]:
     """`main_ilerledi` merge kaydı commit edildikten sonra, AYRI işlemde ve en iyi çabayla.
 
-    Hata merge'ü geri almaz: ayrı işlemde `hata_eylemi` denetimi yazılır, boş liste döner."""
+    Hata merge'ü geri almaz: ayrı işlemde `{codegen|repair}.branch_update_failed` denetimi
+    yazılır (`onarim`: onarım PR'ı merge'ü), boş liste döner."""
     try:
         with session_scope() as s:
             return main_ilerledi(s, depo, main_sha, neden, haric=haric)
@@ -4720,7 +4741,9 @@ def main_ilerledi_sonra(
         try:
             with session_scope() as s:
                 audit_on_commit(
-                    s, aktor, hata_eylemi, nesne,
+                    s, aktor,
+                    "repair.branch_update_failed" if onarim else "codegen.branch_update_failed",
+                    nesne,
                     {"hata": f"{type(exc).__name__}: {exc}"[:300], "main": main_sha},
                 )  # fmt: skip
         except Exception:  # pragma: no cover - denetim de yazılamazsa yalnızca log

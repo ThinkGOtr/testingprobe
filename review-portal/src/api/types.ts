@@ -1299,7 +1299,8 @@ export type BreakAsamasi = "baseline" | "broken" | "restored";
 export interface KirmaMutasyonu {
   kod: string;
   ad: string;
-  sonuc: "pending" | "yakalandi" | "yesil" | "hata";
+  /** `etkisiz` (Ö3): yeşil kaldı ama testin verisine uygulanabilirliği belirlenemedi (zayıf değil). */
+  sonuc: "pending" | "yakalandi" | "yesil" | "etkisiz" | "hata";
 }
 
 export interface BreakVerify {

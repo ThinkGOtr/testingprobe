@@ -152,7 +152,10 @@ function YayinEkrani() {
   const o = onizleme.veri;
   // B16: Xray hedefinde bağlantı ön kontrolü; başarısızsa yayın düğmesi yerine tek hata.
   const xray = useXrayBaglanti(o?.hedef === "xray", o?.baglanti);
-  const xrayEngeli = o?.hedef === "xray" && xray.baglanti && !xray.baglanti.ok ? xray.baglanti : null;
+  const xrayBasarisiz = o?.hedef === "xray" && xray.baglanti && !xray.baglanti.ok ? xray.baglanti : null;
+  // N7: sınıflanamayan (beklenmeyen) kontrol hatası yayını gizlemez; açık uyarıyla gösterilir.
+  const xrayEngeli = xrayBasarisiz && xrayBasarisiz.sinif !== "bilinmeyen" ? xrayBasarisiz : null;
+  const xrayBelirsiz = xrayBasarisiz && xrayBasarisiz.sinif === "bilinmeyen" ? xrayBasarisiz : null;
   const xrayDenetleniyor = o?.hedef === "xray" && !xray.baglanti && xray.calisiyor;
   const kapsanmayan = metrik.veri?.kapsanmayan_ac ?? [];
   const adres = (anahtar: string | null, url?: string | null) =>
@@ -218,6 +221,13 @@ function YayinEkrani() {
               <span className="soluk"> · hedef sunucu yönetici ayarından gelir</span>
             </p>
             {xrayEngeli && <XrayBaglantiHatasi baglanti={xrayEngeli} calisiyor={xray.calisiyor} yeniden={() => void xray.kontrolEt(true)} />}
+            {xrayBelirsiz && (
+              <div data-testid="xray-baglanti-belirsiz">
+                <Uyari ton="uyari" baslik={xrayHataBasligi(xrayBelirsiz.sinif)}>
+                  {xrayBelirsiz.mesaj}
+                </Uyari>
+              </div>
+            )}
             {o.uyarilar.map((u) => (
               <Uyari key={u}>{durumKodunuCevir(u)}</Uyari>
             ))}
@@ -344,9 +354,14 @@ function YayinSonucKarti({
     return (
       <Kart baslik="Yayın sonucu">
         <div data-testid="yayin-toplu-hata">
-          <Uyari ton="hata" baslik={`Yayın yapılamadı: ${xrayHataBasligi(sonuc.toplu_hata.sinif)}`}>
-            {sonuc.toplu_hata.mesaj} Hiçbir case yayınlanmadı{sonuc.sonuclar.length ? " (önceki satırlar aşağıda)" : ""}; sorun
-            giderilince yeniden yayınlayın.
+          <Uyari
+            ton="hata"
+            baslik={`${sonuc.sonuclar.length ? "Yayın yarıda kaldı" : "Yayın yapılamadı"}: ${xrayHataBasligi(sonuc.toplu_hata.sinif)}`}
+          >
+            {sonuc.toplu_hata.mesaj}{" "}
+            {/* N3: hatayı alan case ve öncekiler aşağıda; mesaj kalanların yayınlanmadığını söyler. */}
+            {sonuc.sonuclar.length ? "Denenen case'lerin sonucu aşağıda" : "Hiçbir case yayınlanmadı"}; sorun giderilince yeniden
+            yayınlayın.
           </Uyari>
         </div>
         {sonuc.sonuclar.length > 0 && <SonucListesi sonuc={sonuc} adres={adres} />}

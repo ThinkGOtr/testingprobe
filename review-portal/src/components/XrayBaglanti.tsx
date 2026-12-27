@@ -14,6 +14,7 @@ export const XRAY_HATA_BASLIGI: Record<string, string> = {
   kimlik: "Xray kimlik doğrulaması başarısız",
   erisim: "Xray'e ulaşılamadı",
   yapilandirma: "Xray yapılandırılmamış",
+  bilinmeyen: "Xray bağlantısı doğrulanamadı",
 };
 
 export function xrayHataBasligi(sinif: string | null | undefined): string {

@@ -278,7 +278,7 @@ def login(istek: GirisIstegi, response: Response, s: SessionDep) -> dict:
     if bayi is None:
         # Zamanlama farkıyla kullanıcı varlığını sızdırmamak için yine özet hesaplanır.
         parola_hash(istek.parola, "__yok__")
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, HATALI_GIRIS)
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, _hatali_giris(s, None))
     if not parola_dogru(istek.parola, bayi.parola_hash):  # B22: mesaj bu bayide bozulabilir
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, _hatali_giris(s, bayi))
     token = yeni_token()
@@ -545,6 +545,17 @@ def _oturum_govdesi(s: Session, bayi: Bayi) -> dict:
     return {"kullanici_adi": bayi.kullanici_adi, "ad": ad}
 
 
-def _hatali_giris(s: Session, bayi: Bayi) -> str:
-    """Hatalı parola mesajı; kırma mutasyonuyla (`giris_hata_mesaji`) bu bayide değişir."""
-    return faults.hatali_giris_mesaji(aktif_hata(s, bayi), HATALI_GIRIS)
+def _hatali_giris(s: Session, bayi: Bayi | None) -> str:
+    """Hatalı giriş mesajı; kırma mutasyonuyla (`giris_hata_mesaji`) değişir.
+
+    Bilinen kullanıcı + yanlış parola: o bayinin kırılması. Bilinmeyen kullanıcı (`bayi is
+    None`, review Ö3b): kullanıcı adından bayi bulunamaz; test modunda HERHANGİ bir bayide
+    `giris_hata_mesaji` etkinse bozuk mesaj döner (kırarak doğrulama koşusu kendi bayisine ekler;
+    bilinmeyen kullanıcı testi de aynı koşuda kırılmalı). Test modu dışında hep normal mesaj."""
+    if bayi is not None:
+        return faults.hatali_giris_mesaji(aktif_hata(s, bayi), HATALI_GIRIS)
+    if not test_modu():
+        return HATALI_GIRIS
+    hatalar = s.scalars(select(TestKirilma)).all()
+    etkin = faults.GIRIS_HATA_MESAJI in {faults.satir_hatasi(k) for k in hatalar}
+    return faults.hatali_giris_mesaji(faults.GIRIS_HATA_MESAJI if etkin else None, HATALI_GIRIS)

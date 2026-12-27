@@ -57,6 +57,16 @@ describe("B16 Xray bağlantı ön kontrolü", () => {
     expect(screen.queryByTestId("xray-baglanti-hatasi")).not.toBeInTheDocument();
   });
 
+  it("N7: beklenmeyen kontrol hatası (bilinmeyen) yayını gizlemez, açık uyarı gösterir", async () => {
+    await oturumAc("testci");
+    xrayOnizleme({ ok: false, sinif: "bilinmeyen", mesaj: "Xray bağlantısı beklenmeyen bir hatayla doğrulanamadı.", zaman: null });
+    uygulama("/gereksinimler/req-tpd-1/yayin");
+    const uyari = await screen.findByTestId("xray-baglanti-belirsiz");
+    expect(uyari).toHaveTextContent("Xray bağlantısı doğrulanamadı");
+    expect(screen.queryByTestId("xray-baglanti-hatasi")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Seçilenleri yayınla/ })).toBeInTheDocument();
+  });
+
   it("önizlemedeki önbellek sonucu kullanılır (ikinci kontrol isteği yok)", async () => {
     await oturumAc("testci");
     xrayOnizleme(LISANS);
@@ -88,6 +98,23 @@ describe("B16 Xray bağlantı ön kontrolü", () => {
     expect(kart).toHaveTextContent("Yayın yapılamadı: Xray lisansı geçersiz");
     expect(kart).toHaveTextContent("Hiçbir case yayınlanmadı");
     expect(screen.queryByTestId("yayin-ozeti")).not.toBeInTheDocument();
+  });
+
+  it("N3: yayın ortasında kimlik hatası — hatayı alan case listede, 'yarıda kaldı' başlığı", async () => {
+    await oturumAc("testci");
+    vi.spyOn(api, "yayinla").mockResolvedValue({
+      hedef: "xray",
+      sonuclar: [{ case_id: "case-1-1", durum: "failed", external_key: null, hata: LISANS_MESAJI }],
+      toplu_hata: { tur: "xray_kimlik", sinif: "lisans", mesaj: `${LISANS_MESAJI} Kalan case'ler yayınlanmadı (2).` },
+    });
+    const u = userEvent.setup();
+    uygulama("/gereksinimler/req-tpd-1/yayin");
+    await u.click(await screen.findByRole("button", { name: /Seçilenleri yayınla/ }));
+    const kart = await screen.findByTestId("yayin-toplu-hata");
+    expect(kart).toHaveTextContent("Yayın yarıda kaldı: Xray lisansı geçersiz");
+    expect(kart).toHaveTextContent("Kalan case'ler yayınlanmadı (2)");
+    expect(kart).toHaveTextContent("Denenen case'lerin sonucu aşağıda");
+    expect(kart).not.toHaveTextContent("Hiçbir case yayınlanmadı");
   });
 
   it("Ayarlar bileşeni: hedef Xray ise 'Xray bağlantısını test et' yenile=true ile core'a gider", async () => {

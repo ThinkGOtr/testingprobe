@@ -2181,7 +2181,7 @@ def _merge_kaydet(
 
     main_ilerledi_sonra(
         depo, merge_sha, f"Onarım PR #{number} merge edildi; main ilerledi",
-        aktor=actor, nesne=f"script:{sid}", hata_eylemi="repair.branch_update_failed",
+        aktor=actor, nesne=f"script:{sid}", onarim=True,
     )  # fmt: skip
     return ci_run
 

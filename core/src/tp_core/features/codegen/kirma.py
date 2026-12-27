@@ -10,11 +10,16 @@ metot çağrıları) çıkarılır ve o alana uygun mutasyonlar seçilir:
   `demo-app/api/src/demoapp_api/faults.py` `KATALOG` + yalnız kırma için `KIRMA_KATALOGU`).
 
 Uygun mutasyon yoksa kırarak doğrulama "uygulanamaz"dır (`not_applicable`): test zayıf sayılmaz.
+Ürüne bağlı mutasyonlar (kampanya P-001, fiyat P-004) testin verisine göre de süzülür: testte
+hiç geçmeyen ürünü bozan mutasyon denenmez. Testin ürünleri belirlenemiyorsa mutasyon denenir;
+yeşil kalırsa "mutasyon etkisiz" sayılır (zayıf değil), yalnız uygulanabilirliği kesin bir
+mutasyonda yeşil kalan test zayıftır (`uygulanabilir`).
 Metot adları dil bağımsız eşlenir (küçük harf, `_` atılır: `expectLoggedIn` = `expect_logged_in`).
 """
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from collections.abc import Iterable
@@ -43,10 +48,31 @@ MUTASYONLAR: dict[str, Mutasyon] = {
         Mutasyon("fiyat_p004_31", "P-004 fiyatı 31,00 TL okunur", "fiyat"),
         Mutasyon("min_siparis_1000", "Minimum sipariş tutarı 1.000,00 TL", "minimum sipariş"),
         Mutasyon("min_siparis_500", "Minimum sipariş tutarı 500,00 TL", "minimum sipariş"),
-        Mutasyon("giris_hata_mesaji", "Giriş: hatalı parola mesajı değişir", "giriş"),
+        Mutasyon("giris_hata_mesaji", "Giriş: hatalı giriş mesajı değişir", "giriş"),
         Mutasyon("giris_karsilama_adi", "Giriş: karşılama adı yanlış", "giriş"),
     )
 }
+
+# Ürüne bağlı mutasyonların etkilediği ürünler (demo-app `seed.py`/`faults.py`): testte bu
+# ürünlerden biri geçmiyorsa mutasyon testin verisine uygulanamaz.
+MUTASYON_URUNLERI: dict[str, frozenset[str]] = {
+    KAMPANYA: frozenset({"P-001"}),
+    "kampanya_urunu_p002": frozenset({"P-001", "P-002"}),
+    "fiyat_p004_31": frozenset({"P-004"}),
+}
+# Veriden bağımsız olarak alanı her durumda bozan mutasyonlar (giriş akışı).
+KESIN_MUTASYONLAR = frozenset({"giris_hata_mesaji", "giris_karsilama_adi"})
+# Ürün adları (küçük harf; Türkçe/ASCII) → kod: testler ürünü adıyla da seçebilir.
+URUN_ADLARI: dict[str, str] = {
+    "portakal": "P-001",
+    "limonata": "P-002",
+    "maden suyu": "P-003",
+    "şeftali": "P-004",
+    "seftali": "P-004",
+    "soğuk çay": "P-004",
+    "soguk cay": "P-004",
+}
+_URUN_KODU = re.compile(r"\bP-\d{3}\b", re.IGNORECASE)
 
 _TUTAR = (KAMPANYA, "fiyat_p004_31")
 _MIN = ("min_siparis_1000", "min_siparis_500")
@@ -97,12 +123,41 @@ def normalize(metot: str) -> str:
     return metot.replace("_", "").lower()
 
 
-def mutasyon_sec(metotlar: Iterable[str]) -> list[str]:
+def urunler(metinler: Iterable[str]) -> frozenset[str]:
+    """Metinlerde (test kaynağı, adım argümanları) geçen demo ürün kodları."""
+    bulunan: set[str] = set()
+    for metin in metinler:
+        bulunan |= {k.upper() for k in _URUN_KODU.findall(metin or "")}
+        kucuk = (metin or "").lower()
+        bulunan |= {kod for ad_, kod in URUN_ADLARI.items() if ad_ in kucuk}
+    return frozenset(bulunan)
+
+
+def uygulanabilir(kod: str, test_urunleri: frozenset[str]) -> bool | None:
+    """Mutasyon testin verisine uygulanır mı? `True` kesin, `False` kesin değil, `None`
+    belirlenemedi (ürüne bağlı mutasyon ama testte hiç ürün geçmiyor ya da kurala bağlı)."""
+    hedef = MUTASYON_URUNLERI.get(kod)
+    if hedef is None:
+        return True if kod in KESIN_MUTASYONLAR else None
+    if not test_urunleri:
+        return None
+    return bool(hedef & test_urunleri)
+
+
+def mutasyon_sec(metotlar: Iterable[str], test_urunleri: frozenset[str] = frozenset()) -> list[str]:
     """Metot adlarından (sıra korunur) uygun mutasyon kodları; tekrarsız, en çok `MAKS_MUTASYON`.
 
     Önce her metodun ilk (en güçlü) mutasyonu, sonra yedekleri: farklı alanları doğrulayan bir
-    testte her alan en az bir kez denenir."""
-    listeler = [METOT_MUTASYONLARI.get(normalize(m), ()) for m in metotlar]
+    testte her alan en az bir kez denenir. Testin verisine kesin uygulanamayanlar
+    (`uygulanabilir` → `False`) atlanır."""
+    listeler = [
+        tuple(
+            k
+            for k in METOT_MUTASYONLARI.get(normalize(m), ())
+            if uygulanabilir(k, test_urunleri) is not False
+        )
+        for m in metotlar
+    ]
     secim: list[str] = []
     derinlik = max((len(x) for x in listeler), default=0)
     for i in range(derinlik):
@@ -117,9 +172,20 @@ def kaynak_metotlari(icerik: str | None) -> list[str]:
     return _CAGRI.findall(icerik or "")
 
 
+def script_urunleri(session: Session, script_id: uuid.UUID, icerik: str | None) -> frozenset[str]:
+    """Testin verisindeki ürünler: test kaynağı + adım eşlemelerinin argümanları."""
+    from tp_core.models import StepMapping
+
+    argumanlar = session.scalars(
+        select(StepMapping.argumanlar).where(StepMapping.script_id == script_id)
+    ).all()
+    return urunler([icerik or "", *(json.dumps(a, ensure_ascii=False) for a in argumanlar)])
+
+
 def script_mutasyonlari(session: Session, script_id: uuid.UUID, icerik: str | None) -> list[str]:
     """Script'in doğruladığı metotlara göre mutasyonlar: `step_mapping` varsa yalnız ondan, eşleme
-    kaydı hiç yoksa (eski script) test kaynağındaki çağrılardan."""
+    kaydı hiç yoksa (eski script) test kaynağındaki çağrılardan. Testin verisine kesin
+    uygulanamayan (testte geçmeyen ürünü bozan) mutasyonlar seçilmez."""
     from tp_core.models import StepMapping
 
     metotlar = list(
@@ -129,9 +195,10 @@ def script_mutasyonlari(session: Session, script_id: uuid.UUID, icerik: str | No
             .order_by(StepMapping.adim_no)
         ).all()
     )
+    test_urunleri = script_urunleri(session, script_id, icerik)
     if metotlar:
-        return mutasyon_sec(metotlar)
-    return mutasyon_sec(kaynak_metotlari(icerik))
+        return mutasyon_sec(metotlar, test_urunleri)
+    return mutasyon_sec(kaynak_metotlari(icerik), test_urunleri)
 
 
 def ad(kod: str) -> str:

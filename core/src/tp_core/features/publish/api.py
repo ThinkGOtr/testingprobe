@@ -59,18 +59,21 @@ def xray_baglanti(session: DbSession, _user: Onizleyici) -> dict[str, Any]:
 async def xray_baglanti_test(
     user: Onizleyici, response: Response, yenile: bool = False
 ) -> dict[str, Any]:
-    """Xray kimlik doğrulama denemesi (worker işi). `yenile` yoksa son `XRAY_BAGLANTI_TAZE_S`
-    içindeki sonuç döner (önizleme açılışları Xray'e art arda istek atmasın)."""
+    """Xray kimlik doğrulama denemesi (worker işi). `yenile` yoksa son `XRAY_BAGLANTI_TAZE_S`,
+    varsa son `XRAY_BAGLANTI_YENILE_ALT_S` içindeki sonuç döner (Xray'e art arda istek atılmaz);
+    kuyrukta/süren kontrol işi yeniden kullanılır."""
     hedef = get_jira_settings().test_mgmt
     if hedef != "xray":
         return {"hedef": hedef, "durum": "done", "baglanti": None}
 
     def taze_ya_da_kuyruk() -> tuple[dict[str, Any] | None, uuid.UUID | None]:
         with session_scope() as s:
-            if not yenile:
-                son = service.xray_baglanti_son(s, service.XRAY_BAGLANTI_TAZE_S)
-                if son is not None:
-                    return son, None
+            # `yenile` ile bile son XRAY_BAGLANTI_YENILE_ALT_S içindeki sonuç döner (review N2:
+            # art arda tıklama Xray'e istek yağdırmaz); süren kontrol varsa o iş beklenir.
+            taze = service.XRAY_BAGLANTI_YENILE_ALT_S if yenile else service.XRAY_BAGLANTI_TAZE_S
+            son = service.xray_baglanti_son(s, taze)
+            if son is not None:
+                return son, None
             return None, service.request_xray_baglanti(s, user)
 
     son, job_id = await run_in_threadpool(taze_ya_da_kuyruk)

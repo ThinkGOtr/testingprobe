@@ -128,9 +128,9 @@ class KirmaMutasyonu:
 KIRMA_KATALOGU: tuple[KirmaMutasyonu, ...] = (
     KirmaMutasyonu(
         GIRIS_HATA_MESAJI,
-        "Giriş: hatalı parola mesajı değişir",
-        f'Bu bayi hatalı parolayla girişte "{HATALI_GIRIS_BOZUK}" görür (doğrusu: "Kullanıcı '
-        'adı veya parola hatalı").',
+        "Giriş: hatalı giriş mesajı değişir",
+        f'Bu bayi hatalı parolayla girişte (bilinmeyen kullanıcı adında: herkes) '
+        f'"{HATALI_GIRIS_BOZUK}" görür (doğrusu: "Kullanıcı adı veya parola hatalı").',
     ),
     KirmaMutasyonu(
         GIRIS_KARSILAMA_ADI,
@@ -213,7 +213,7 @@ def kampanya_urunu(hata: str | None) -> str | None:
 
 # --------------------------------------------------------------------------- kırma (giriş)
 def hatali_giris_mesaji(hata: str | None, normal: str) -> str:
-    """Hatalı parola yanıtının mesajı (normal: `main.HATALI_GIRIS`)."""
+    """Hatalı giriş (yanlış parola / bilinmeyen kullanıcı) mesajı (normal: `main.HATALI_GIRIS`)."""
     return HATALI_GIRIS_BOZUK if hata == GIRIS_HATA_MESAJI else normal
 
 
