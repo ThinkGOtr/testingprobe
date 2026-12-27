@@ -1,0 +1,454 @@
+{
+  "bundle": "consistency-check",
+  "version": 6,
+  "date": "2026-12-27",
+  "model": "claude-sonnet-5-5",
+  "provider": "anthropic",
+  "mode": "live",
+  "passed": 6,
+  "total": 6,
+  "runs": 1,
+  "cases": [
+    {
+      "id": "tpd-1-tur-1",
+      "ok": true,
+      "failures": [],
+      "output": {
+        "findings": [
+          {
+            "id": "F1",
+            "type": "internal_contradiction",
+            "doc_ref": "AC3 ↔ AC6",
+            "claim": "AC3 'tüm siparişlerde' minimum tutar şartı koyar; AC6 kampanyalı siparişlerde şart aranmaz der.",
+            "observed": "İki kriter kampanyalı siparişler için birbiriyle çelişiyor.",
+            "evidence": [],
+            "severity": "blocking",
+            "suggested_doc_text": "AC3: Kampanyasız siparişlerde minimum sipariş tutarı 750,00 TL'dir; altında \"Minimum sipariş tutarı 750,00 TL\" uyarısı gösterilir ve onay butonu pasif olur."
+          },
+          {
+            "id": "F2",
+            "type": "doc_vs_data",
+            "doc_ref": "AC3",
+            "claim": "Minimum sipariş tutarı 500,00 TL.",
+            "observed": "ayar tablosunda min_siparis_tutari 750.00; kod bu değeri kullanıyor.",
+            "evidence": [
+              {
+                "kind": "data",
+                "query": "SELECT anahtar, deger FROM ayar",
+                "result_digest": "min_siparis_tutari=750.00"
+              }
+            ],
+            "severity": "blocking",
+            "suggested_doc_text": "AC3: Kampanyasız siparişlerde minimum sipariş tutarı 750,00 TL'dir; altında \"Minimum sipariş tutarı 750,00 TL\" uyarısı gösterilir ve onay butonu pasif olur."
+          },
+          {
+            "id": "F3",
+            "type": "doc_vs_code",
+            "doc_ref": "AC2",
+            "claim": "6 al 1 bedava: 7 adette 1 bedava (6 ücretli + 1 bedava üstüne).",
+            "observed": "Kod adet // 6 hesaplar: 6 adette zaten 1 bedava verir (ilk sapma 6 adet; 12 adette 2). Belgenin 'her 6 adet alımda 1' ifadesi ile '7 adette 1 bedava' örneği de kendi içinde tutarsız.",
+            "evidence": [
+              {
+                "kind": "code",
+                "repo": "demo-app",
+                "path": "api/src/demoapp_api/campaign.py",
+                "line": 23,
+                "snippet": "    return adet // 6"
+              }
+            ],
+            "severity": "blocking",
+            "suggested_doc_text": "AC2: \"6 al 1 bedava\" kampanyasında kampanyalı üründen sepette her 6 adet için 1 adet bedava verilir (6 adette 1, 11 adette 1, 12 adette 2 bedava)."
+          },
+          {
+            "id": "F4",
+            "type": "missing_in_code",
+            "doc_ref": "AC4",
+            "claim": "Tutar kredi limitini aşarsa 'Kredi limiti aşıldı' uyarısı gösterilir ve sipariş onaylanamaz.",
+            "observed": "Kodda kredi limiti karşılaştırması veya 'Kredi limiti aşıldı' mesajı yok; kredi_limiti yalnızca saklanıyor/gösteriliyor. onaylanabilir yalnızca boş sepet ve minimum tutara bakıyor.",
+            "evidence": [
+              {
+                "kind": "code",
+                "repo": "demo-app",
+                "path": "api/src/demoapp_api/pricing.py",
+                "line": 106,
+                "snippet": "        onaylanabilir=not bos and not uyarilar,"
+              }
+            ],
+            "severity": "blocking",
+            "suggested_doc_text": null
+          }
+        ],
+        "notes": "Kampanyalı siparişte min tutar muafiyeti kodda var (AC6 ile uyumlu), AC3 ile çelişiyor. AC1 ve AC5 için istemci akışları ayrıca incelenmedi."
+      },
+      "mode": "live",
+      "error": null,
+      "cost_usd": 0.082801,
+      "sure_ms": 23836
+    },
+    {
+      "id": "serbest-tur-1",
+      "ok": true,
+      "failures": [],
+      "output": {
+        "findings": [
+          {
+            "id": "F1",
+            "type": "doc_vs_code",
+            "doc_ref": "AC2",
+            "claim": "Kampanya indirimi her 7 adette 1 bedava kuralıyla hesaplanır.",
+            "observed": "Kod 'her 6 adette 1 bedava' uygular (adet // 6). 6 adette kod 1 bedava verir, belge 0; 12 adette kod 2, belge 1. İlk ayrışma 6 adette.",
+            "evidence": [
+              {
+                "kind": "code",
+                "repo": "demo-app",
+                "path": "api/src/demoapp_api/campaign.py",
+                "line": 23,
+                "snippet": "    return adet // 6"
+              },
+              {
+                "kind": "code",
+                "repo": "demo-app",
+                "path": "api/src/demoapp_api/campaign.py",
+                "line": 16,
+                "snippet": "KAMPANYA_ADI = \"6 al 1 bedava\""
+              }
+            ],
+            "severity": "blocking",
+            "suggested_doc_text": "AC2: Kaldırma sonrası kampanya indirimi, kampanyalı ürün satırında her 6 adette 1 bedava kuralıyla (6 al 1 bedava) yeniden hesaplanır."
+          },
+          {
+            "id": "F2",
+            "type": "doc_vs_data",
+            "doc_ref": "AC3",
+            "claim": "Sepet tutarı 500,00 TL altına düşerse minimum tutar uyarısı gösterilir.",
+            "observed": "Minimum sipariş tutarı ayar tablosunda 750,00 TL. Uyarı indirim sonrası toplam 750,00 TL'nin altındaysa gösterilir (750,00 dahil değil, uyarı yok).",
+            "evidence": [
+              {
+                "kind": "data",
+                "query": "SELECT anahtar, deger FROM ayar",
+                "result_digest": "min_siparis_tutari=750.00"
+              },
+              {
+                "kind": "code",
+                "repo": "demo-app",
+                "path": "api/src/demoapp_api/pricing.py",
+                "line": 96,
+                "snippet": "    if not bos and (min_aranir or faults.muafiyet_yok(hata)) and not saglandi:"
+              }
+            ],
+            "severity": "blocking",
+            "suggested_doc_text": "AC3: Kampanyasız sepette indirim sonrası toplam 750,00 TL altına düşerse minimum tutar uyarısı gösterilir (toplam 750,00 TL ise uyarı yoktur)."
+          },
+          {
+            "id": "F3",
+            "type": "missing_in_doc",
+            "doc_ref": "AC3",
+            "claim": "AC3 minimum tutar uyarısını tüm sepetler için tanımlıyor.",
+            "observed": "Kod, kampanyalı ürün içeren sepette minimum tutarı aramaz ve uyarı göstermez; ayrıca boş sepette uyarı yoktur. Kampanyalı ürün kaldırılınca muafiyet de değişir. Belgede yok.",
+            "evidence": [
+              {
+                "kind": "code",
+                "repo": "demo-app",
+                "path": "api/src/demoapp_api/pricing.py",
+                "line": 94,
+                "snippet": "    min_aranir = not any(s.kampanyali for s in satirlar)  # kampanyalı siparişte aranmaz"
+              }
+            ],
+            "severity": "blocking",
+            "suggested_doc_text": "AC3: Sepette kampanyalı ürün yoksa ve indirim sonrası toplam 750,00 TL altındaysa minimum tutar uyarısı gösterilir; kampanyalı ürün içeren sepette ve boş sepette uyarı gösterilmez."
+          }
+        ],
+        "notes": "AC1 (Kaldır butonu) web, mobil ve masaüstü istemcilerinde mevcut; sayaç davranışı ayrıca doğrulanmadı. Kontrol edilen kod: campaign.py, pricing.py ve ayar tablosu."
+      },
+      "mode": "live",
+      "error": null,
+      "cost_usd": 0.074383,
+      "sure_ms": 14156
+    },
+    {
+      "id": "tpd-4-tutarli",
+      "ok": true,
+      "failures": [],
+      "output": {
+        "findings": [],
+        "notes": "AC1 ve AC2 kodla uyumlu: /auth/login doğru bilgilerle oturum çerezi verir, hatalı parolada 401 ve \"Kullanıcı adı veya parola hatalı\" döner (main.py HATALI_GIRIS). Katalog yönlendirmesini web istemcisinde ayrıca doğrulamadım. faults.py'deki mesaj bozma yalnızca bilinçli hata enjeksiyon kataloğudur, normal davranış değildir."
+      },
+      "mode": "live",
+      "error": null,
+      "cost_usd": 0.023124,
+      "sure_ms": 8444
+    },
+    {
+      "id": "tpd-1-tur-1-mysql",
+      "ok": true,
+      "failures": [],
+      "output": {
+        "findings": [
+          {
+            "id": "F1",
+            "type": "internal_contradiction",
+            "doc_ref": "AC3 ↔ AC6",
+            "claim": "AC3 'Tüm siparişlerde' minimum 500,00 TL şartı koyar; AC6 kampanyalı siparişlerde minimum tutar aranmaz der.",
+            "observed": "İki kriter kampanyalı siparişler için çelişiyor.",
+            "evidence": [],
+            "severity": "blocking",
+            "suggested_doc_text": "AC3: Kampanyasız siparişlerde minimum sipariş tutarı 750,00 TL'dir; toplam bunun altındaysa \"Minimum sipariş tutarı 750,00 TL\" uyarısı gösterilir ve onay butonu pasif olur."
+          },
+          {
+            "id": "F2",
+            "type": "doc_vs_data",
+            "doc_ref": "AC3",
+            "claim": "Minimum sipariş tutarı 500,00 TL.",
+            "observed": "ayar tablosunda min_siparis_tutari=750.00; uyarı mesajı bu değerden üretilir (Minimum sipariş tutarı 750,00 TL).",
+            "evidence": [
+              {
+                "kind": "data",
+                "query": "SELECT anahtar, deger FROM ayar",
+                "result_digest": "min_siparis_tutari=750.00"
+              },
+              {
+                "kind": "code",
+                "repo": "demo-app",
+                "path": "api/src/demoapp_api/pricing.py",
+                "line": 59,
+                "snippet": "    return f\"Minimum sipariş tutarı {format_tl(min_tutar)}\""
+              }
+            ],
+            "severity": "blocking",
+            "suggested_doc_text": "AC3: Kampanyasız siparişlerde minimum sipariş tutarı 750,00 TL'dir; toplam bunun altındaysa \"Minimum sipariş tutarı 750,00 TL\" uyarısı gösterilir ve onay butonu pasif olur."
+          },
+          {
+            "id": "F3",
+            "type": "doc_vs_code",
+            "doc_ref": "AC2",
+            "claim": "Her 6 adet alımda 1 bedava; 7 adette 1 bedava (6 al 1 bedava: fayda 7 adette başlar).",
+            "observed": "Kod adet // 6 hesaplar: 6 adette zaten 1 bedava (belge anlamına göre 0 olmalı), 12 adette 2 (belgeye göre 7 adette 1, 14 adette 2). İlk fark 6 adet.",
+            "evidence": [
+              {
+                "kind": "code",
+                "repo": "demo-app",
+                "path": "api/src/demoapp_api/campaign.py",
+                "line": 23,
+                "snippet": "    return adet // 6"
+              }
+            ],
+            "severity": "blocking",
+            "suggested_doc_text": "AC2: \"6 al 1 bedava\" kampanyasında kampanyalı üründen her 6 adet alıma 1 adet bedava verilir; 6 adette 1 bedava, 12 adette 2 bedava, 5 adette bedava yoktur."
+          },
+          {
+            "id": "F4",
+            "type": "missing_in_code",
+            "doc_ref": "AC4",
+            "claim": "Sipariş tutarı kredi limitini aşarsa 'Kredi limiti aşıldı' uyarısı gösterilir ve sipariş onaylanamaz.",
+            "observed": "Kodda kredi limiti kontrolü ve 'Kredi limiti aşıldı' mesajı yok; kredi_limiti yalnızca asistan bilgisinde gösteriliyor, sepet onayı (onaylanabilir) yalnızca boş sepet ve minimum tutara bakıyor.",
+            "evidence": [
+              {
+                "kind": "code",
+                "repo": "demo-app",
+                "path": "api/src/demoapp_api/pricing.py",
+                "line": 106,
+                "snippet": "        onaylanabilir=not bos and not uyarilar,"
+              }
+            ],
+            "severity": "blocking",
+            "suggested_doc_text": null
+          }
+        ],
+        "notes": "Kampanyalı sipariş için minimum muafiyeti kodda var (AC6 ile uyumlu). Yalnızca API/hesap katmanı incelendi; AC4 için istemci kodlarında da arama yapıldı, kredi kontrolü bulunamadı."
+      },
+      "mode": "live",
+      "error": null,
+      "cost_usd": 0.070664,
+      "sure_ms": 21920
+    },
+    {
+      "id": "serbest-tur-1-mysql",
+      "ok": true,
+      "failures": [],
+      "output": {
+        "findings": [
+          {
+            "id": "F1",
+            "type": "doc_vs_code",
+            "doc_ref": "AC2",
+            "claim": "Kampanya indirimi her 7 adette 1 bedava kuralıyla hesaplanır.",
+            "observed": "Kod 'her 6 adette 1 bedava' uygular: adet // 6. 6 adette bedava 1 (belge: 0), 7 adette 1, 12 adette 2 (belge: 1), 14 adette 2. İlk ayrışma girdisi 6 adet. Belgedeki ifade ('7 adette 1') 'N al M bedava' okumasıyla 6 ödenen + 1 bedava = 7 adette ilk fayda anlamına da gelebilir; ancak kod 6. adette bedavayı verir.",
+            "evidence": [
+              {
+                "kind": "code",
+                "repo": "demo-app",
+                "path": "api/src/demoapp_api/campaign.py",
+                "line": 23,
+                "snippet": "    return adet // 6"
+              },
+              {
+                "kind": "code",
+                "repo": "demo-app",
+                "path": "api/src/demoapp_api/campaign.py",
+                "line": 16,
+                "snippet": "KAMPANYA_ADI = \"6 al 1 bedava\""
+              }
+            ],
+            "severity": "blocking",
+            "suggested_doc_text": "AC2: Kaldırma sonrası kampanya indirimi kampanyalı ürün satırında her 6 adette 1 bedava kuralıyla (bedava adet = adet / 6, tam bölme) yeniden hesaplanır."
+          },
+          {
+            "id": "F2",
+            "type": "doc_vs_data",
+            "doc_ref": "AC3",
+            "claim": "Sepet tutarı 500,00 TL altına düşerse minimum tutar uyarısı gösterilir.",
+            "observed": "Minimum sipariş tutarı ayar tablosunda 750,00 TL; uyarı toplam 750,00 TL altında verilir (500,00 ile 749,99 arası belgeye göre uyarısız, sistemde uyarılı).",
+            "evidence": [
+              {
+                "kind": "data",
+                "query": "SELECT anahtar, deger FROM ayar",
+                "result_digest": "min_siparis_tutari=750.00"
+              },
+              {
+                "kind": "code",
+                "repo": "demo-app",
+                "path": "api/src/demoapp_api/pricing.py",
+                "line": 59,
+                "snippet": "    return f\"Minimum sipariş tutarı {format_tl(min_tutar)}\""
+              }
+            ],
+            "severity": "blocking",
+            "suggested_doc_text": "AC3: Sepet toplamı (indirim sonrası) minimum sipariş tutarının (750,00 TL) altına düşerse minimum tutar uyarısı gösterilir."
+          },
+          {
+            "id": "F3",
+            "type": "missing_in_doc",
+            "doc_ref": "AC3",
+            "claim": "Minimum tutar uyarısı kampanyadan bağımsız gösterilir (belge muafiyetten söz etmez).",
+            "observed": "Kodda sepette kampanyalı ürün varsa minimum tutar aranmaz ve uyarı gösterilmez; belge bu muafiyeti belirtmiyor. Ayrıca uyarı toplam indirim sonrası hesaplanır ve toplam=minimum sınırda sağlanmış sayılır.",
+            "evidence": [
+              {
+                "kind": "code",
+                "repo": "demo-app",
+                "path": "api/src/demoapp_api/pricing.py",
+                "line": 94,
+                "snippet": "    min_aranir = not any(s.kampanyali for s in satirlar)  # kampanyalı siparişte aranmaz"
+              }
+            ],
+            "severity": "blocking",
+            "suggested_doc_text": "AC3: Sepette kampanyalı ürün yoksa ve indirim sonrası toplam 750,00 TL altındaysa minimum tutar uyarısı gösterilir; kampanyalı ürün içeren sepette minimum tutar aranmaz ve uyarı gösterilmez; toplam tam 750,00 TL ise uyarı yoktur."
+          }
+        ],
+        "notes": "Web, masaüstü ve mobil istemcilerde Kaldır butonu var; AC1 için web CartPage'de satır kaldırma API'ye gidip sepeti yeniden yüklüyor, sayaç ayrıca ayrıntılı doğrulanmadı. Belgede 'Kaldır' butonunun tüm istemcilerde davranışı için ek bulgu çıkarılmadı."
+      },
+      "mode": "live",
+      "error": null,
+      "cost_usd": 0.064663,
+      "sure_ms": 19598
+    },
+    {
+      "id": "tpd-1-tur-1-oracle",
+      "ok": true,
+      "failures": [],
+      "output": {
+        "findings": [
+          {
+            "id": "F1",
+            "type": "internal_contradiction",
+            "doc_ref": "AC3 ↔ AC6",
+            "claim": "AC3 'tüm siparişlerde' minimum 500,00 TL şartı koyuyor; AC6 kampanyalı siparişlerde şart aranmaz diyor.",
+            "observed": "İki kriter birbiriyle çelişiyor: 'tüm siparişler' ifadesi kampanyalı siparişleri de kapsıyor, AC6 ise muaf tutuyor.",
+            "evidence": [],
+            "severity": "blocking",
+            "suggested_doc_text": "AC3: Kampanyasız siparişlerde minimum sipariş tutarı 750,00 TL'dir; altında \"Minimum sipariş tutarı 750,00 TL\" uyarısı gösterilir ve onay butonu pasif olur."
+          },
+          {
+            "id": "F2",
+            "type": "doc_vs_data",
+            "doc_ref": "AC3",
+            "claim": "Minimum sipariş tutarı 500,00 TL ve uyarı metni 'Minimum sipariş tutarı 500,00 TL'.",
+            "observed": "ayar tablosunda min_siparis_tutari=750.00; uyarı metni bu değerden üretiliyor (Minimum sipariş tutarı 750,00 TL).",
+            "evidence": [
+              {
+                "kind": "data",
+                "query": "SELECT anahtar, deger FROM ayar",
+                "result_digest": "min_siparis_tutari=750.00"
+              },
+              {
+                "kind": "code",
+                "repo": "demo-app",
+                "path": "api/src/demoapp_api/pricing.py",
+                "line": 59,
+                "snippet": "    return f\"Minimum sipariş tutarı {format_tl(min_tutar)}\""
+              }
+            ],
+            "severity": "blocking",
+            "suggested_doc_text": "AC3: Kampanyasız siparişlerde minimum sipariş tutarı 750,00 TL'dir; altında \"Minimum sipariş tutarı 750,00 TL\" uyarısı gösterilir ve onay butonu pasif olur."
+          },
+          {
+            "id": "F3",
+            "type": "doc_vs_code",
+            "doc_ref": "AC2",
+            "claim": "Her 6 adet alımda 1 bedava; 7 adette 1 bedava (6 öde, 1 bedava → fayda 7 adette başlar).",
+            "observed": "Kod adet // 6 hesaplıyor: 6 adette 1 bedava (belgeye göre 0 olmalı), 12 adette 2 (belgeye göre 1), 13 adette 2. İlk ayrışma 6 adette. Belge kendi içinde de 'her 6 adette' ile '7 adette' arasında belirsiz.",
+            "evidence": [
+              {
+                "kind": "code",
+                "repo": "demo-app",
+                "path": "api/src/demoapp_api/campaign.py",
+                "line": 23,
+                "snippet": "    return adet // 6"
+              }
+            ],
+            "severity": "blocking",
+            "suggested_doc_text": "AC2: \"6 al 1 bedava\" kampanyasında kampanyalı üründen her 6 adet alımda 1 adet bedava verilir (6 adette 1 bedava, 12 adette 2 bedava; 5 adette bedava yok)."
+          },
+          {
+            "id": "F4",
+            "type": "missing_in_code",
+            "doc_ref": "AC4",
+            "claim": "Sipariş tutarı kredi limitini aşarsa 'Kredi limiti aşıldı' uyarısı gösterilir ve sipariş onaylanamaz.",
+            "observed": "Kodda kredi limiti yalnızca saklanıyor/gösteriliyor; sepet hesabında (onaylanabilir yalnızca boş sepet ve minimum uyarısına bağlı) ve sipariş oluşturmada kredi kontrolü ile 'Kredi limiti aşıldı' mesajı yok.",
+            "evidence": [
+              {
+                "kind": "code",
+                "repo": "demo-app",
+                "path": "api/src/demoapp_api/pricing.py",
+                "line": 106,
+                "snippet": "        onaylanabilir=not bos and not uyarilar,"
+              }
+            ],
+            "severity": "blocking",
+            "suggested_doc_text": null
+          }
+        ],
+        "notes": "Kredi limiti için kodda hiçbir kontrol bulunamadı (arama sonuçlarına göre). AC1 ve AC5 için ayrı bir tutarsızlık incelenmedi. AC3 öneri metni F1 ve F2'de aynı satırı kapsıyor; analist birleştirebilir."
+      },
+      "mode": "live",
+      "error": null,
+      "cost_usd": 0.074837,
+      "sure_ms": 22394
+    }
+  ],
+  "tamamlandi": true,
+  "set_vaka_sayisi": 6,
+  "kosu_sayisi": 6,
+  "maliyet_usd": 0.390472,
+  "butce_usd": 6.0,
+  "calisma_alani_basligi": true,
+  "guardrails_version": 1,
+  "kayit_adaylari": null,
+  "cagri_kaydi": "consistency-check-v6-2026-12-27.calls.jsonl",
+  "cagri_sayisi": 26,
+  "cagri_defteri": "exports/eval-live/ai_call.jsonl",
+  "amac": "consistency_check",
+  "via_flow": false,
+  "output_check": true,
+  "icerik_hash": null,
+  "olcumler": null,
+  "dagilim": {
+    "maliyet_usd": {
+      "medyan": 0.070664,
+      "p90": 0.082801
+    },
+    "sure_ms": {
+      "medyan": 19598,
+      "p90": 23836
+    }
+  }
+}

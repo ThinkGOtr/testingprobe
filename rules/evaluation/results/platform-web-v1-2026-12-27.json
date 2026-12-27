@@ -1,0 +1,720 @@
+{
+  "bundle": "platform-web",
+  "version": 1,
+  "date": "2026-12-27",
+  "model": "claude-sonnet-5-5",
+  "provider": "anthropic",
+  "mode": "live",
+  "passed": 1,
+  "total": 1,
+  "runs": 1,
+  "cases": [
+    {
+      "id": "tpd-4-web",
+      "ok": true,
+      "failures": [],
+      "output": {
+        "open_questions": [
+          {
+            "id": "Q1",
+            "question": "Geçersiz kullanıcı adı (kayıtlı olmayan) ile giriş denendiğinde hangi mesaj gösterilir? AC2 yalnızca hatalı parolayı tanımlıyor.",
+            "owner": "PO"
+          },
+          {
+            "id": "Q2",
+            "question": "Kullanıcı adı veya parola boş bırakıldığında beklenen davranış ve mesaj nedir?",
+            "owner": "PO"
+          },
+          {
+            "id": "Q3",
+            "question": "Ardışık hatalı denemelerde hesap kilitleme veya gecikme uygulanıyor mu; eşik ve süre nedir?",
+            "owner": "PO"
+          },
+          {
+            "id": "Q4",
+            "question": "Oturum zaman aşımı süresi nedir ve süre dolunca ne olur?",
+            "owner": "PO"
+          }
+        ],
+        "assumptions": [],
+        "coverage_items": [
+          {
+            "id": "EP-V1",
+            "ac_ref": "AC1",
+            "definition": "Geçerli kullanıcı adı ve geçerli parola (bayi1 / Demo123!)",
+            "valid": true
+          },
+          {
+            "id": "EP-I1",
+            "ac_ref": "AC2",
+            "definition": "Geçerli kullanıcı adı, hatalı parola",
+            "valid": false
+          },
+          {
+            "id": "EP-I2",
+            "ac_ref": "AC2",
+            "definition": "Kayıtlı olmayan kullanıcı adı; sonuç kaynakta tanımsız (Q1)",
+            "valid": false
+          },
+          {
+            "id": "EP-I3",
+            "ac_ref": "AC2",
+            "definition": "Boş kullanıcı adı veya boş parola; sonuç kaynakta tanımsız (Q2)",
+            "valid": false
+          },
+          {
+            "id": "UC-MF",
+            "ac_ref": "AC1",
+            "definition": "Ana akış: giriş yap, katalog açılır",
+            "valid": true
+          },
+          {
+            "id": "UC-EF1",
+            "ac_ref": "AC2",
+            "definition": "İstisna akış: hatalı parola, mesaj, giriş yapılmaz",
+            "valid": false
+          },
+          {
+            "id": "EG-1",
+            "ac_ref": "AC2",
+            "definition": "Hatalı parola alanına SQL enjeksiyonu girdisi; giriş yapılmaz, AC2 hatası, SQL/stack trace yok",
+            "valid": false
+          },
+          {
+            "id": "CL-1",
+            "ac_ref": "AC2",
+            "definition": "Web:Girdi güvenliği — SQL enjeksiyonu (WSTG-INPV-05)",
+            "valid": false
+          },
+          {
+            "id": "CL-2",
+            "ac_ref": "AC1",
+            "definition": "Web:Erişilebilirlik — klavyeyle giriş tamamlama (WCAG-2.1.1)",
+            "valid": true
+          },
+          {
+            "id": "CL-3",
+            "ac_ref": "AC2",
+            "definition": "Web:Tarayıcı davranışı — hatalı girişten sonra Geri/yenile ile korumalı sayfaya erişim olmaması; oturum açılmamış kalır",
+            "valid": false
+          }
+        ],
+        "negative_coverage": [
+          {
+            "item": "EP-I1",
+            "decision": "tested",
+            "rationale": "AC2 doğrudan tanımlar; bayi1 ile hatalı parola case'i vardır."
+          },
+          {
+            "item": "EP-I2",
+            "decision": "out_of_scope",
+            "rationale": "Sonuç kaynakta tanımsız; Q1 yanıtlanmadan case yazılmaz."
+          },
+          {
+            "item": "EP-I3",
+            "decision": "out_of_scope",
+            "rationale": "Boş alan sonucu kaynakta tanımsız; bkz. Q2."
+          },
+          {
+            "item": "UC-EF1",
+            "decision": "covered_by",
+            "rationale": "Hatalı parola case'i istisna akışı çalıştırır."
+          },
+          {
+            "item": "EG-1",
+            "decision": "tested",
+            "rationale": "Enjeksiyon girdisi hatalı parola alanında AC2 sonucuyla doğrulanır."
+          },
+          {
+            "item": "CL-1",
+            "decision": "covered_by",
+            "rationale": "EG-1 case'i bu kontrol listesi maddesini de çalıştırır."
+          },
+          {
+            "item": "CL-3",
+            "decision": "tested",
+            "rationale": "Giriş yapılmadığının Geri ile doğrulanması için case var."
+          }
+        ],
+        "not_covered": [
+          {
+            "item": "AC2",
+            "reason": "Kayıtlı olmayan kullanıcı adı ve boş alan sonuçları kaynakta tanımlı değil.",
+            "question_ref": "Q1"
+          },
+          {
+            "item": "AC2",
+            "reason": "Boş alan davranışı kaynakta tanımlı değil.",
+            "question_ref": "Q2"
+          },
+          {
+            "item": "AC2",
+            "reason": "Ardışık hatalı deneme / kilitleme davranışı kaynakta yok.",
+            "question_ref": "Q3"
+          },
+          {
+            "item": "AC1",
+            "reason": "Oturum zaman aşımı süresi kaynakta yok.",
+            "question_ref": "Q4"
+          },
+          {
+            "item": "Web:Responsive",
+            "reason": "Story'de tasarım kırılım noktası tanımı yok; çözünürlükler yalnızca çalıştırma hedefidir.",
+            "question_ref": null
+          },
+          {
+            "item": "Web:Ağ",
+            "reason": "Story ağ hatası davranışı tanımlamıyor.",
+            "question_ref": null
+          },
+          {
+            "item": "Web:Yerelleştirme",
+            "reason": "Story'de dil/format kuralı yok.",
+            "question_ref": null
+          }
+        ],
+        "observations": [],
+        "automation_open_points": [
+          "Otomasyon aracı bilinmiyor; kullanıcı adı, parola alanı, Giriş yap düğmesi ve hata mesajı için kararlı seçici bilgisi yok.",
+          "Giriş sayfasının URL'si ve alan etiketleri girdide verilmedi.",
+          "Ürün kataloğunun açıldığını doğrulayacak ayırt edici öğe belirtilmedi; Katalog etiketi kullanıldı.",
+          "Hata mesajının alan ile ilişkilendirilmesi (aria-describedby) için bilgi yok."
+        ],
+        "config_matrix": {
+          "parameters": [
+            {
+              "name": "Tarayıcı",
+              "values": [
+                "Chrome son 2",
+                "Firefox son 2"
+              ]
+            },
+            {
+              "name": "Çözünürlük",
+              "values": [
+                "1366x768",
+                "375x812"
+              ]
+            }
+          ],
+          "constraints": []
+        },
+        "testability_gaps": [],
+        "cases": [
+          {
+            "title": "Geçerli bayi bilgileriyle giriş yapılınca ürün kataloğu açılır",
+            "type": "positive",
+            "technique": [
+              "EP",
+              "UC"
+            ],
+            "covers": [
+              "EP-V1",
+              "UC-MF"
+            ],
+            "priority": "P1",
+            "priority_rationale": "Giriş, portalın ana akışının kapısıdır; bozulursa bayiler sipariş akışına hiç ulaşamaz.",
+            "acceptance_criteria_refs": [
+              "AC1"
+            ],
+            "platform": "Web",
+            "test_level": "SYSTEM",
+            "verification_point": "UI",
+            "requires_real_device": false,
+            "standard_refs": [],
+            "readiness": "ready",
+            "assumption_refs": [],
+            "open_question_refs": [],
+            "preconditions": [
+              "Bayi oturumu açık değil",
+              "Giriş sayfası açılabilir durumda"
+            ],
+            "test_data": [
+              {
+                "name": "kullanici_adi",
+                "value": "bayi1",
+                "class": "EP-V1",
+                "synthetic": true,
+                "is_attack_payload": false
+              },
+              {
+                "name": "parola",
+                "value": "Demo123!",
+                "class": "EP-V1",
+                "synthetic": true,
+                "is_attack_payload": false
+              }
+            ],
+            "steps": [
+              {
+                "id": "S1",
+                "action": "Giriş sayfasını aç",
+                "data": null,
+                "expected": "Giriş formu görüntülenir"
+              },
+              {
+                "id": "S2",
+                "action": "Kullanıcı adı alanına kullanici_adi değerini gir",
+                "data": "bayi1",
+                "expected": "Alan girilen değeri gösterir"
+              },
+              {
+                "id": "S3",
+                "action": "Parola alanına parola değerini gir",
+                "data": "Demo123!",
+                "expected": "Alan girilen değeri maskeli gösterir"
+              },
+              {
+                "id": "S4",
+                "action": "\"Giriş yap\" düğmesine tıkla",
+                "data": null,
+                "expected": "Ürün kataloğu açılır"
+              }
+            ],
+            "expected_result": "Geçerli kullanıcı adı ve parolayla giriş yapılır ve ürün kataloğu açılır.",
+            "teardown": [
+              "\"Çıkış yap\" ile oturumu kapat"
+            ],
+            "tags": [
+              "AI-generated",
+              "smoke"
+            ]
+          },
+          {
+            "title": "Hatalı parolayla giriş reddedilir ve hata mesajı gösterilir",
+            "type": "negative",
+            "technique": [
+              "EP",
+              "UC"
+            ],
+            "covers": [
+              "EP-I1",
+              "UC-EF1"
+            ],
+            "priority": "P1",
+            "priority_rationale": "Hatalı parolayla girişin geçmesi yetkisiz erişim (güvenlik açığı) demektir; yanlış parola yaygın bir girdidir.",
+            "acceptance_criteria_refs": [
+              "AC2"
+            ],
+            "platform": "Web",
+            "test_level": "SYSTEM",
+            "verification_point": "UI",
+            "requires_real_device": false,
+            "standard_refs": [
+              "WSTG-ATHN-04"
+            ],
+            "readiness": "ready",
+            "assumption_refs": [],
+            "open_question_refs": [],
+            "preconditions": [
+              "Bayi oturumu açık değil"
+            ],
+            "test_data": [
+              {
+                "name": "kullanici_adi",
+                "value": "bayi1",
+                "class": "EP-I1",
+                "synthetic": true,
+                "is_attack_payload": false
+              },
+              {
+                "name": "hatali_parola",
+                "value": "Yanlis456!",
+                "class": "EP-I1",
+                "synthetic": true,
+                "is_attack_payload": false
+              }
+            ],
+            "steps": [
+              {
+                "id": "S1",
+                "action": "Giriş sayfasını aç",
+                "data": null,
+                "expected": "Giriş formu görüntülenir"
+              },
+              {
+                "id": "S2",
+                "action": "Kullanıcı adı alanına kullanici_adi değerini gir",
+                "data": "bayi1",
+                "expected": "Alan girilen değeri gösterir"
+              },
+              {
+                "id": "S3",
+                "action": "Parola alanına hatali_parola değerini gir",
+                "data": "Yanlis456!",
+                "expected": "Alan girilen değeri maskeli gösterir"
+              },
+              {
+                "id": "S4",
+                "action": "\"Giriş yap\" düğmesine tıkla",
+                "data": null,
+                "expected": "\"Kullanıcı adı veya parola hatalı\" mesajı gösterilir; ürün kataloğu açılmaz"
+              }
+            ],
+            "expected_result": "\"Kullanıcı adı veya parola hatalı\" mesajı gösterilir ve giriş yapılmaz.",
+            "teardown": [],
+            "tags": [
+              "AI-generated",
+              "security"
+            ]
+          },
+          {
+            "title": "Parola alanındaki SQL enjeksiyonu girdisi reddedilir, AC2 hatası gösterilir",
+            "type": "negative",
+            "technique": [
+              "EG",
+              "CL"
+            ],
+            "covers": [
+              "EG-1",
+              "CL-1"
+            ],
+            "priority": "P1",
+            "priority_rationale": "Enjeksiyonla kimlik doğrulamanın aşılması güvenlik açığı olur; giriş formu yaygın saldırı hedefidir.",
+            "acceptance_criteria_refs": [
+              "AC2"
+            ],
+            "platform": "Web",
+            "test_level": "SYSTEM",
+            "verification_point": "UI",
+            "requires_real_device": false,
+            "standard_refs": [
+              "WSTG-INPV-05"
+            ],
+            "readiness": "ready",
+            "assumption_refs": [],
+            "open_question_refs": [],
+            "preconditions": [
+              "İzinli test ortamı",
+              "Bayi oturumu açık değil"
+            ],
+            "test_data": [
+              {
+                "name": "kullanici_adi",
+                "value": "bayi1",
+                "class": "EG-1",
+                "synthetic": true,
+                "is_attack_payload": false
+              },
+              {
+                "name": "sql_payload",
+                "value": "' OR '1'='1' --",
+                "class": "EG-1",
+                "synthetic": true,
+                "is_attack_payload": true
+              }
+            ],
+            "steps": [
+              {
+                "id": "S1",
+                "action": "Giriş sayfasını aç",
+                "data": null,
+                "expected": "Giriş formu görüntülenir"
+              },
+              {
+                "id": "S2",
+                "action": "Kullanıcı adı alanına kullanici_adi değerini gir",
+                "data": "bayi1",
+                "expected": "Alan girilen değeri gösterir"
+              },
+              {
+                "id": "S3",
+                "action": "Parola alanına sql_payload değerini gir",
+                "data": "sql_payload",
+                "expected": "Alan girdiyi maskeli gösterir"
+              },
+              {
+                "id": "S4",
+                "action": "\"Giriş yap\" düğmesine tıkla",
+                "data": null,
+                "expected": "\"Kullanıcı adı veya parola hatalı\" mesajı gösterilir; giriş yapılmaz; yanıtta SQL hatası veya stack trace görünmez"
+              }
+            ],
+            "expected_result": "Giriş yapılmaz, \"Kullanıcı adı veya parola hatalı\" mesajı gösterilir, SQL hatası veya stack trace ifşa edilmez.",
+            "teardown": [],
+            "tags": [
+              "AI-generated",
+              "security"
+            ]
+          },
+          {
+            "title": "Başarısız girişten sonra Geri ile korumalı sayfaya erişilemez",
+            "type": "negative",
+            "technique": [
+              "CL"
+            ],
+            "covers": [
+              "CL-3"
+            ],
+            "priority": "P2",
+            "priority_rationale": "Başarısız girişte oturum açılmış gibi davranılması yetkisiz erişim riski taşır ancak olasılığı düşüktür.",
+            "acceptance_criteria_refs": [
+              "AC2"
+            ],
+            "platform": "Web",
+            "test_level": "SYSTEM",
+            "verification_point": "UI",
+            "requires_real_device": false,
+            "standard_refs": [
+              "WSTG-SESS-01"
+            ],
+            "readiness": "ready",
+            "assumption_refs": [],
+            "open_question_refs": [],
+            "preconditions": [
+              "Bayi oturumu açık değil"
+            ],
+            "test_data": [
+              {
+                "name": "kullanici_adi",
+                "value": "bayi1",
+                "class": "CL-3",
+                "synthetic": true,
+                "is_attack_payload": false
+              },
+              {
+                "name": "hatali_parola",
+                "value": "Yanlis456!",
+                "class": "CL-3",
+                "synthetic": true,
+                "is_attack_payload": false
+              }
+            ],
+            "steps": [
+              {
+                "id": "S1",
+                "action": "Giriş sayfasını aç",
+                "data": null,
+                "expected": "Giriş formu görüntülenir"
+              },
+              {
+                "id": "S2",
+                "action": "Kullanıcı adı alanına kullanici_adi değerini gir",
+                "data": "bayi1",
+                "expected": "Alan girilen değeri gösterir"
+              },
+              {
+                "id": "S3",
+                "action": "Parola alanına hatali_parola değerini gir",
+                "data": "Yanlis456!",
+                "expected": "Alan girilen değeri maskeli gösterir"
+              },
+              {
+                "id": "S4",
+                "action": "\"Giriş yap\" düğmesine tıkla",
+                "data": null,
+                "expected": "\"Kullanıcı adı veya parola hatalı\" mesajı gösterilir"
+              },
+              {
+                "id": "S5",
+                "action": "Tarayıcıda Geri'ye, ardından İleri'ye bas",
+                "data": null,
+                "expected": "Ürün kataloğu açılmaz; giriş yapılmamış durum korunur"
+              },
+              {
+                "id": "S6",
+                "action": "Sayfayı yenile",
+                "data": null,
+                "expected": "Ürün kataloğu açılmaz; giriş yapılmamış durum korunur"
+              }
+            ],
+            "expected_result": "Başarısız girişten sonra Geri/İleri/yenileme ile ürün kataloğuna erişilemez; giriş yapılmamış durum korunur.",
+            "teardown": [],
+            "tags": [
+              "AI-generated",
+              "security"
+            ]
+          },
+          {
+            "title": "Giriş formu klavyeyle tamamlanır ve katalog açılır",
+            "type": "positive",
+            "technique": [
+              "CL"
+            ],
+            "covers": [
+              "CL-2"
+            ],
+            "priority": "P2",
+            "priority_rationale": "Klavye kullanıcıları için erişilebilirlik engeli oluşur; WCAG 2.2 AA benimsenmiştir, ancak fare ile giriş mümkündür.",
+            "acceptance_criteria_refs": [
+              "AC1"
+            ],
+            "platform": "Web",
+            "test_level": "SYSTEM",
+            "verification_point": "UI",
+            "requires_real_device": false,
+            "standard_refs": [
+              "WCAG-2.1.1"
+            ],
+            "readiness": "ready",
+            "assumption_refs": [],
+            "open_question_refs": [],
+            "preconditions": [
+              "Bayi oturumu açık değil",
+              "Yalnızca klavye kullanılır"
+            ],
+            "test_data": [
+              {
+                "name": "kullanici_adi",
+                "value": "bayi2",
+                "class": "CL-2",
+                "synthetic": true,
+                "is_attack_payload": false
+              },
+              {
+                "name": "parola",
+                "value": "Demo123!",
+                "class": "CL-2",
+                "synthetic": true,
+                "is_attack_payload": false
+              }
+            ],
+            "steps": [
+              {
+                "id": "S1",
+                "action": "Giriş sayfasını aç",
+                "data": null,
+                "expected": "Giriş formu görüntülenir"
+              },
+              {
+                "id": "S2",
+                "action": "Sekme tuşuyla kullanıcı adı alanına odaklan ve kullanici_adi değerini yaz",
+                "data": "bayi2",
+                "expected": "Odak görünür; alan değeri gösterir"
+              },
+              {
+                "id": "S3",
+                "action": "Sekme tuşuyla parola alanına geç ve parola değerini yaz",
+                "data": "Demo123!",
+                "expected": "Odak parola alanındadır; değer maskeli gösterilir"
+              },
+              {
+                "id": "S4",
+                "action": "Sekme tuşuyla \"Giriş yap\" düğmesine geç ve Enter'a bas",
+                "data": null,
+                "expected": "Ürün kataloğu açılır"
+              }
+            ],
+            "expected_result": "Tüm giriş adımları yalnızca klavyeyle tamamlanır, odak görünür kalır ve ürün kataloğu açılır.",
+            "teardown": [
+              "\"Çıkış yap\" ile oturumu kapat"
+            ],
+            "tags": [
+              "AI-generated",
+              "a11y"
+            ]
+          }
+        ]
+      },
+      "mode": "live",
+      "error": null,
+      "cost_usd": 0.151066,
+      "sure_ms": 59797
+    }
+  ],
+  "tamamlandi": true,
+  "set_vaka_sayisi": 1,
+  "kosu_sayisi": 1,
+  "maliyet_usd": 0.151066,
+  "butce_usd": 9.0,
+  "calisma_alani_basligi": true,
+  "guardrails_version": 1,
+  "kayit_adaylari": null,
+  "cagri_kaydi": "platform-web-v1-2026-12-27.calls.jsonl",
+  "cagri_sayisi": 2,
+  "cagri_defteri": "exports/eval-live/ai_call.jsonl",
+  "amac": "case_generation",
+  "via_flow": false,
+  "output_check": true,
+  "icerik_hash": "sha256:438654040a9aeb74ff2d1570baca56cd798b52a7989c0706df5e973f63a8883c",
+  "olcumler": {
+    "amac": "case_generation",
+    "output_check": true,
+    "vaka": 1,
+    "ilk_deneme_gecis": 0,
+    "ilk_deneme_gecis_orani": 0.0,
+    "kural_yeniden_isteme_orani": 1.0,
+    "sema_yeniden_isteme_orani": 0.0,
+    "duzelme_orani": 1.0,
+    "kalan_kural_ihlali": 0,
+    "ek_maliyet_usd": 0.081649,
+    "ek_maliyet_orani": 0.5405,
+    "ek_sure_ms": {
+      "p50": 27306.0,
+      "p95": 27306.0
+    },
+    "kural_turu_histogrami": {
+      "test_data[sql_payload]": 1
+    },
+    "ilk_deneme_maskeli_puanlama": 0,
+    "esikler": [
+      {
+        "ad": "ham_gecis_alt_siniri (bilgi)",
+        "deger": 0.0,
+        "esik": 0.7,
+        "gecti": false,
+        "bagliyici": false
+      }
+    ]
+  },
+  "dagilim": {
+    "toplam": {
+      "kosu": 1,
+      "readiness": {
+        "ready": 5
+      },
+      "technique": {
+        "CL": 3,
+        "EG": 1,
+        "EP": 2,
+        "UC": 2
+      },
+      "priority": {
+        "P1": 3,
+        "P2": 2
+      },
+      "case": 5,
+      "coverage_items": 10,
+      "covered_items": 8,
+      "not_covered": 7,
+      "open_questions": 4,
+      "yetim_soru": 0,
+      "tekrar": 0,
+      "tekrar_orani": 0.0,
+      "p1_orani": 0.6,
+      "sepet_okunamadi": 0
+    },
+    "kosular": {
+      "tpd-4-web": {
+        "case": 5,
+        "tekrar": 0,
+        "tekrar_ciftleri": [],
+        "readiness": {
+          "ready": 5
+        },
+        "technique": {
+          "CL": 3,
+          "EG": 1,
+          "EP": 2,
+          "UC": 2
+        },
+        "priority": {
+          "P1": 3,
+          "P2": 2
+        },
+        "p1_orani": 0.6,
+        "coverage_items": 10,
+        "covered_items": 8,
+        "invalid_items": 7,
+        "not_covered": 7,
+        "open_questions": 4,
+        "yetim_soru": 0,
+        "assumptions": 0,
+        "observations": 0
+      }
+    },
+    "uydurma": [],
+    "readiness_ihlali": [],
+    "sepet_okunamadi": []
+  }
+}

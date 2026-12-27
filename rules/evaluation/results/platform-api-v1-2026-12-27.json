@@ -1,0 +1,445 @@
+{
+  "bundle": "platform-api",
+  "version": 1,
+  "date": "2026-12-27",
+  "model": "claude-sonnet-5-5",
+  "provider": "anthropic",
+  "mode": "live",
+  "passed": 1,
+  "total": 1,
+  "runs": 1,
+  "cases": [
+    {
+      "id": "tpd-4-api",
+      "ok": true,
+      "failures": [],
+      "output": {
+        "open_questions": [
+          {
+            "id": "Q1",
+            "question": "Hatalı kullanıcı adı (parola doğru) ve var olmayan kullanıcı için sonuç AC2'de açıkça verilmiyor; aynı \"Kullanıcı adı veya parola hatalı\" mesajı mı gösterilir?",
+            "owner": "PO"
+          },
+          {
+            "id": "Q2",
+            "question": "API sözleşmesi (giriş endpoint'i, istek biçimi, yanıt kodları) girdide yok; giriş isteğinin yolu, gövde alanları ve başarılı/başarısız yanıt kodları nedir?",
+            "owner": "developer"
+          },
+          {
+            "id": "Q3",
+            "question": "Boş kullanıcı adı veya boş parola gönderildiğinde beklenen sonuç nedir (aynı mesaj mı, ayrı doğrulama mesajı mı)?",
+            "owner": "PO"
+          },
+          {
+            "id": "Q4",
+            "question": "Ardışık başarısız girişte hesap kilitleme veya hız sınırı var mı? Kaynakta belirtilmiyor.",
+            "owner": "PO"
+          }
+        ],
+        "assumptions": [],
+        "coverage_items": [
+          {
+            "id": "EP-V1",
+            "ac_ref": "AC1",
+            "definition": "Geçerli kullanıcı adı ve geçerli parola (bayi1 / Demo123!)",
+            "valid": true
+          },
+          {
+            "id": "EP-I1",
+            "ac_ref": "AC2",
+            "definition": "Geçerli kullanıcı adı, hatalı parola",
+            "valid": false
+          },
+          {
+            "id": "EP-I2",
+            "ac_ref": "AC2",
+            "definition": "Var olmayan kullanıcı adı veya hatalı kullanıcı adı (sonuç kaynakta tanımsız, Q1)",
+            "valid": false
+          },
+          {
+            "id": "EP-I3",
+            "ac_ref": "AC2",
+            "definition": "Boş kullanıcı adı veya boş parola (sonuç kaynakta tanımsız, Q3)",
+            "valid": false
+          },
+          {
+            "id": "UC-MF",
+            "ac_ref": "AC1",
+            "definition": "Ana akış: bayi giriş yapar ve ürün kataloğu açılır",
+            "valid": true
+          },
+          {
+            "id": "EG-1",
+            "ac_ref": "AC2",
+            "definition": "Hatalı girişte oturum çerezi ile kimlik doğrulanmış oturum oluşmaz; korumalı kataloğa erişilemez",
+            "valid": false
+          },
+          {
+            "id": "CL-1",
+            "ac_ref": "AC2",
+            "definition": "API:Kimlik ve yetkilendirme — kimlik doğrulaması olmadan kataloğa erişim reddedilir",
+            "valid": false
+          },
+          {
+            "id": "CL-2",
+            "ac_ref": "AC2",
+            "definition": "API:Veri güvenliği — hata yanıtında yığın izi/SQL ifşası yok, hatalı parola yanıtı parola içermez",
+            "valid": false
+          }
+        ],
+        "negative_coverage": [
+          {
+            "item": "EP-I1",
+            "decision": "tested",
+            "rationale": "AC2 doğrudan hatalı parolayı tanımlar; kimlik doğrulama (güvenlik) riski."
+          },
+          {
+            "item": "EP-I2",
+            "decision": "out_of_scope",
+            "rationale": "Sonuç kaynakta tanımsız; Q1 yanıtlanınca case yazılır."
+          },
+          {
+            "item": "EP-I3",
+            "decision": "out_of_scope",
+            "rationale": "Boş alan sonucu kaynakta tanımsız; Q3 bekleniyor."
+          },
+          {
+            "item": "EG-1",
+            "decision": "covered_by",
+            "rationale": "Hatalı parola case'inde oturumun oluşmadığı kataloğa erişimle doğrulanır."
+          },
+          {
+            "item": "CL-1",
+            "decision": "tested",
+            "rationale": "Oturumsuz katalog erişimi güvenlik riski taşır; kaynak AC1 'giriş yapınca katalog açılır' der, reddin biçimi Q2'de."
+          },
+          {
+            "item": "CL-2",
+            "decision": "covered_by",
+            "rationale": "Hatalı parola case'inde yanıtta yığın izi/SQL olmadığı kontrol edilir."
+          }
+        ],
+        "not_covered": [
+          {
+            "item": "AC2",
+            "reason": "Hatalı kullanıcı adı / var olmayan kullanıcı sonucu kaynakta yok.",
+            "question_ref": "Q1"
+          },
+          {
+            "item": "EP-I3",
+            "reason": "Boş alan sonucu kaynakta yok.",
+            "question_ref": "Q3"
+          },
+          {
+            "item": "API:Eşzamanlılık/hız sınırı",
+            "reason": "Kilitleme ve hız sınırı davranışı kaynakta belirtilmiyor.",
+            "question_ref": "Q4"
+          },
+          {
+            "item": "API:Sayfalama ve filtreler",
+            "reason": "Story'de sayfalama/filtre yok.",
+            "question_ref": null
+          },
+          {
+            "item": "API:Dayanıklılık",
+            "reason": "Story'de bağımlı servis davranışı yok.",
+            "question_ref": null
+          }
+        ],
+        "observations": [],
+        "automation_open_points": [
+          "Giriş endpoint'i yolu, istek gövdesi alanları ve yanıt kodları sözleşmede yok (Q2).",
+          "Otomasyon aracı bilinmiyor.",
+          "Oturum çerezinin adı ve kataloğu getiren isteğin yolu girdide yok."
+        ],
+        "config_matrix": {
+          "parameters": [],
+          "constraints": []
+        },
+        "testability_gaps": [],
+        "cases": [
+          {
+            "title": "Geçerli bayi bilgileriyle giriş yapılınca ürün kataloğu açılır",
+            "type": "positive",
+            "technique": [
+              "EP",
+              "UC"
+            ],
+            "covers": [
+              "EP-V1",
+              "UC-MF"
+            ],
+            "priority": "P1",
+            "priority_rationale": "Giriş ana akışın kapısıdır; bozulursa bayiler siparişe hiç ulaşamaz ve çözüm yolu yoktur.",
+            "acceptance_criteria_refs": [
+              "AC1"
+            ],
+            "platform": "API",
+            "test_level": "SYSTEM",
+            "verification_point": "API",
+            "requires_real_device": false,
+            "standard_refs": [],
+            "readiness": "ready",
+            "assumption_refs": [],
+            "open_question_refs": [],
+            "preconditions": [
+              "Test kullanıcısı bayi1 tanımlı ve oturum açık değil"
+            ],
+            "test_data": [
+              {
+                "name": "kullanici_adi",
+                "value": "bayi1",
+                "class": "EP-V1",
+                "synthetic": true,
+                "is_attack_payload": false
+              },
+              {
+                "name": "parola",
+                "value": "Demo123!",
+                "class": "EP-V1",
+                "synthetic": true,
+                "is_attack_payload": false
+              }
+            ],
+            "steps": [
+              {
+                "id": "S1",
+                "action": "Giriş isteği kullanıcı adı ve parolayla gönderilir (Giriş yap)",
+                "data": "kullanici_adi, parola",
+                "expected": "Giriş başarılı olur ve oturum çerezi ile kimlik doğrulanmış oturum oluşur"
+              },
+              {
+                "id": "S2",
+                "action": "Aynı oturumla ürün kataloğu (Katalog) istenir",
+                "data": null,
+                "expected": "Ürün kataloğu açılır; P-001, P-002, P-003 ve P-004 ürünleri listelenir"
+              }
+            ],
+            "expected_result": "bayi1 / Demo123! ile giriş başarılı olur ve ürün kataloğu açılır.",
+            "teardown": [
+              "Çıkış yap ile oturumu kapat"
+            ],
+            "tags": [
+              "AI-generated",
+              "smoke"
+            ]
+          },
+          {
+            "title": "Geçerli kullanıcı adı ve hatalı parolada hata mesajı gösterilir, giriş yapılmaz",
+            "type": "negative",
+            "technique": [
+              "EP",
+              "EG",
+              "CL"
+            ],
+            "covers": [
+              "EP-I1",
+              "EG-1",
+              "CL-2"
+            ],
+            "priority": "P1",
+            "priority_rationale": "Hatalı parolayla girişin kabul edilmesi yetkisiz erişim açar (güvenlik); olasılığı düşük ama etkisi yüksek.",
+            "acceptance_criteria_refs": [
+              "AC2"
+            ],
+            "platform": "API",
+            "test_level": "SYSTEM",
+            "verification_point": "API",
+            "requires_real_device": false,
+            "standard_refs": [],
+            "readiness": "ready",
+            "assumption_refs": [],
+            "open_question_refs": [],
+            "preconditions": [
+              "Test kullanıcısı bayi1 tanımlı ve oturum açık değil"
+            ],
+            "test_data": [
+              {
+                "name": "kullanici_adi",
+                "value": "bayi1",
+                "class": "EP-I1",
+                "synthetic": true,
+                "is_attack_payload": false
+              },
+              {
+                "name": "hatali_parola",
+                "value": "Yanlis456!",
+                "class": "EP-I1",
+                "synthetic": true,
+                "is_attack_payload": false
+              }
+            ],
+            "steps": [
+              {
+                "id": "S1",
+                "action": "Giriş isteği geçerli kullanıcı adı ve hatalı parolayla gönderilir (Giriş yap)",
+                "data": "kullanici_adi, hatali_parola",
+                "expected": "Yanıtta \"Kullanıcı adı veya parola hatalı\" mesajı gösterilir; yanıtta yığın izi veya SQL ifadesi yoktur"
+              },
+              {
+                "id": "S2",
+                "action": "Aynı istemci oturumuyla ürün kataloğu (Katalog) istenir",
+                "data": null,
+                "expected": "Ürün kataloğu açılmaz; kimlik doğrulanmış oturum oluşmamıştır"
+              }
+            ],
+            "expected_result": "\"Kullanıcı adı veya parola hatalı\" mesajı gösterilir, giriş yapılmaz ve katalog açılmaz.",
+            "teardown": [],
+            "tags": [
+              "AI-generated",
+              "security"
+            ]
+          },
+          {
+            "title": "Oturum açılmadan ürün kataloğu istenirse katalog açılmaz",
+            "type": "authorization",
+            "technique": [
+              "CL"
+            ],
+            "covers": [
+              "CL-1"
+            ],
+            "priority": "P2",
+            "priority_rationale": "Oturumsuz erişim güvenlik riskidir; ancak reddin biçimi sözleşmede yok ve hatalı parola case'i de oturumsuz erişimi dolaylı sınar.",
+            "acceptance_criteria_refs": [
+              "AC1"
+            ],
+            "platform": "API",
+            "test_level": "SYSTEM",
+            "verification_point": "API",
+            "requires_real_device": false,
+            "standard_refs": [],
+            "readiness": "ready",
+            "assumption_refs": [],
+            "open_question_refs": [],
+            "preconditions": [
+              "İstemcide oturum çerezi yok"
+            ],
+            "test_data": [],
+            "steps": [
+              {
+                "id": "S1",
+                "action": "Oturum çerezi olmadan ürün kataloğu (Katalog) istenir",
+                "data": null,
+                "expected": "Ürün kataloğu açılmaz; ürün listesi (P-001…P-004) döndürülmez"
+              }
+            ],
+            "expected_result": "Giriş yapılmadan ürün kataloğu açılmaz.",
+            "teardown": [],
+            "tags": [
+              "AI-generated",
+              "security"
+            ]
+          }
+        ]
+      },
+      "mode": "live",
+      "error": null,
+      "cost_usd": 0.07815,
+      "sure_ms": 21963
+    }
+  ],
+  "tamamlandi": true,
+  "set_vaka_sayisi": 1,
+  "kosu_sayisi": 1,
+  "maliyet_usd": 0.07815,
+  "butce_usd": 9.0,
+  "calisma_alani_basligi": true,
+  "guardrails_version": 1,
+  "kayit_adaylari": null,
+  "cagri_kaydi": "platform-api-v1-2026-12-27.calls.jsonl",
+  "cagri_sayisi": 1,
+  "cagri_defteri": "exports/eval-live/ai_call.jsonl",
+  "amac": "case_generation",
+  "via_flow": false,
+  "output_check": true,
+  "icerik_hash": "sha256:f481698402d5ac638fac9f98f3d95053ceb3663aca0bce7cdcf2b4826c29d68c",
+  "olcumler": {
+    "amac": "case_generation",
+    "output_check": true,
+    "vaka": 1,
+    "ilk_deneme_gecis": 1,
+    "ilk_deneme_gecis_orani": 1.0,
+    "kural_yeniden_isteme_orani": 0.0,
+    "sema_yeniden_isteme_orani": 0.0,
+    "duzelme_orani": null,
+    "kalan_kural_ihlali": 0,
+    "ek_maliyet_usd": 0.0,
+    "ek_maliyet_orani": 0.0,
+    "ek_sure_ms": {
+      "p50": null,
+      "p95": null
+    },
+    "kural_turu_histogrami": {},
+    "ilk_deneme_maskeli_puanlama": 0,
+    "esikler": [
+      {
+        "ad": "ham_gecis_alt_siniri (bilgi)",
+        "deger": 1.0,
+        "esik": 0.7,
+        "gecti": true,
+        "bagliyici": false
+      }
+    ]
+  },
+  "dagilim": {
+    "toplam": {
+      "kosu": 1,
+      "readiness": {
+        "ready": 3
+      },
+      "technique": {
+        "CL": 2,
+        "EG": 1,
+        "EP": 2,
+        "UC": 1
+      },
+      "priority": {
+        "P1": 2,
+        "P2": 1
+      },
+      "case": 3,
+      "coverage_items": 8,
+      "covered_items": 6,
+      "not_covered": 5,
+      "open_questions": 4,
+      "yetim_soru": 0,
+      "tekrar": 0,
+      "tekrar_orani": 0.0,
+      "p1_orani": 0.6667,
+      "sepet_okunamadi": 0
+    },
+    "kosular": {
+      "tpd-4-api": {
+        "case": 3,
+        "tekrar": 0,
+        "tekrar_ciftleri": [],
+        "readiness": {
+          "ready": 3
+        },
+        "technique": {
+          "CL": 2,
+          "EG": 1,
+          "EP": 2,
+          "UC": 1
+        },
+        "priority": {
+          "P1": 2,
+          "P2": 1
+        },
+        "p1_orani": 0.6667,
+        "coverage_items": 8,
+        "covered_items": 6,
+        "invalid_items": 6,
+        "not_covered": 5,
+        "open_questions": 4,
+        "yetim_soru": 0,
+        "assumptions": 0,
+        "observations": 0
+      }
+    },
+    "uydurma": [],
+    "readiness_ihlali": [],
+    "sepet_okunamadi": []
+  }
+}

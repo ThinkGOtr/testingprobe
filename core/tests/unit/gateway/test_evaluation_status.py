@@ -51,19 +51,19 @@ def test_every_prompt_bundle_has_a_current_evaluation_record() -> None:
     assert not stale_or_missing, f"evaluations.yaml güncellenmedi: {stale_or_missing}"
 
 
-def test_verify_and_map_v5_bekliyor_v4_raporu_kayitli() -> None:
-    """v5 (E2E 2026-12-24 B13/B14/B24: bileşik metot, parametresiz expect, önerilen imza) canlı
-    değerlendirme bekliyor; v4'ün 2026-11-18 canlı raporu (tam set, ts + python + csharp, gerçek
-    Playwright MCP) kayıtta kalır. Golden'lar elle kalır (eval-live ajan koşusu golden yazmaz)."""
+def test_verify_and_map_v5_canli_degerlendirildi() -> None:
+    """v5 (E2E 2026-12-24 B13/B14/B24: bileşik metot, parametresiz expect, önerilen imza)
+    2026-12-27'de tam setle (ts + python + csharp, gerçek Playwright MCP) canlı değerlendirildi.
+    Golden'lar elle kalır (eval-live ajan koşusu golden yazmaz)."""
     st = evaluation_status(RULES, "verify-and-map")
     assert st.prompt_version == 5
-    assert st.status == "pending" and not st.mergeable
+    assert st.status == "evaluated" and st.mergeable
     rapor = json.loads(
-        (RULES / "evaluation/results/verify-and-map-v4-2026-11-18.json").read_text(encoding="utf-8")
+        (RULES / "evaluation/results/verify-and-map-v5-2026-12-27.json").read_text(encoding="utf-8")
     )
-    assert rapor["mode"] == "live" and rapor["version"] == 4
+    assert rapor["mode"] == "live" and rapor["version"] == 5
     assert rapor["passed"] == rapor["total"] == rapor["set_vaka_sayisi"]
-    assert (RULES / "evaluation/results/verify-and-map-v4-2026-11-18.calls.jsonl").is_file()
+    assert (RULES / "evaluation/results/verify-and-map-v5-2026-12-27.calls.jsonl").is_file()
 
 
 def test_no_waiver_is_recorded_without_owner_approval() -> None:
