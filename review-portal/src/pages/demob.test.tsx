@@ -129,6 +129,26 @@ describe("Kod üretimi: ekranlar (örnek veri)", () => {
     await waitFor(() => expect(screen.queryByText("Dal main'in gerisinde")).not.toBeInTheDocument());
   });
 
+  it("B23: dal geride işaretli değilken de açık PR'da 'Dalı main ile güncelle' core'a gider", async () => {
+    await oturumAc("muhendis");
+    const u = userEvent.setup();
+    const s = mockVerisi().scriptler.find((x) => x.id === "scr-2")!;
+    s.pr!.dal = { geride: false, guncelleme: null, neden: null };
+    uygulama("/kod/scr-2");
+    const dugme = await screen.findByRole("button", { name: "Dalı main ile güncelle" });
+    expect(screen.queryByText("Dal main'in gerisinde")).not.toBeInTheDocument();
+    await u.click(dugme);
+    expect(await screen.findByText("Dal güncellemesi kuyruğa alındı.")).toBeInTheDocument();
+  });
+
+  it("B23: güncelleme sürerken 'Dalı main ile güncelle' kapalı", async () => {
+    await oturumAc("muhendis");
+    const s = mockVerisi().scriptler.find((x) => x.id === "scr-2")!;
+    s.pr!.dal = { geride: false, guncelleme: "queued", neden: null };
+    uygulama("/kod/scr-2");
+    expect(await screen.findByRole("button", { name: "Dalı main ile güncelle" })).toBeDisabled();
+  });
+
   it("zayıf test: kapı açık, uyarı açık kabulle merge edilir ve kabul notu core'a gider", async () => {
     await oturumAc("muhendis");
     const u = userEvent.setup();

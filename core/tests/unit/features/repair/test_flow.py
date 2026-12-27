@@ -8,7 +8,7 @@ import uuid
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, select, text
 
 from tests.unit.features.repair.conftest import (
     SOZLESME_KATALOG,
@@ -605,3 +605,49 @@ def test_onarim_web_testi_dil_baglarini_ayni_prda_gunceller(
         base=main_once,
     )
     assert guard(kotu)["ok"] is False
+
+
+def test_onarim_merge_acik_tp_prlarinin_dalini_gunceller(
+    engine: Engine, ortam: Ortam, api: Any, muhendis: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B23: onarım PR'ı merge olunca aynı depodaki açık TP test PR'larının dalı otomatik
+    güncellenir (`codegen.main_ilerledi` → `_geride_isaretle(guncelle=True)`); başka depo ve
+    kapalı PR etkilenmez."""
+    from tp_core.features.codegen import service as cg_service
+
+    cagrilar: list[tuple[uuid.UUID, str | None, str, bool]] = []
+
+    def sahte(s: Any, sid: uuid.UUID, main_sha: str | None, neden: str, *, guncelle: bool):
+        cagrilar.append((sid, main_sha, neden, guncelle))
+        return uuid.uuid4()
+
+    monkeypatch.setattr(cg_service, "_geride_isaretle", sahte)
+    with session_scope() as s:
+
+        def test_scripti(durum: str, depo: str, no: int) -> uuid.UUID:
+            sc = Script(
+                tur="test", dosya_yolu=f"e2e/tests/generated/t{no}.spec.ts", durum="pending",
+                pr_no=no, head_sha="a" * 40, depo=depo,
+            )  # fmt: skip
+            s.add(sc)
+            s.flush()
+            # Durum makinesi yeni satırı yalnız `pending` ile kabul eder; test durumu ham SQL'le.
+            s.execute(text("UPDATE script SET durum = :d WHERE id = :i"), {"d": durum, "i": sc.id})
+            return sc.id
+
+        acik = test_scripti("pr_open", "", 9001)
+        test_scripti("pr_open", "acme/baska", 9002)  # başka depo: main'i ilerlemedi
+        test_scripti("merged", "", 9003)
+
+    yesil_kosu(engine, aria_dosyasi=YESIL_ARIA, artifacts=ortam.artifacts)
+    fid = kirik_hata(engine)
+    assert _fix(api, fid).status_code == 202
+    run_jobs(engine)
+    sc = _script(fid)
+    with session_scope() as s:
+        service.request_merge(s, sc.pr_no, muhendis, sc.icerik_hash, sc.head_sha)
+    assert [x.durum for x in run_jobs(engine)] == ["done"]
+    merge_sha = ortam.forge.head_sha("main")
+    assert cagrilar == [
+        (acik, merge_sha, f"Onarım PR #{sc.pr_no} merge edildi; main ilerledi", True)
+    ]

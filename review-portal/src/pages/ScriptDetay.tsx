@@ -1153,6 +1153,23 @@ export function ScriptDetay() {
                 </EylemCubugu>
               </Uyari>
             )}
+            {prAcik && !s.pr.dal?.geride && (
+              // B23: main ilerlediğini çekirdek bilmese de (ör. forge arayüzünden merge) dal portaldan
+              // güncellenebilir; güncel daldaki istek yeni commit yazmaz.
+              <EylemCubugu>
+                <IslemDugmesi
+                  izin="code.review"
+                  tur="ikincil"
+                  calisiyor={islem.calisiyor}
+                  disabled={s.pr.dal?.guncelleme === "queued" || s.pr.dal?.guncelleme === "running"}
+                  title="Dal güncellemesi sürüyor."
+                  onClick={() => s.pr && eylem(() => api.prDaliGuncelle(s.pr!.number, s.pr!.depo), "Dal güncellemesi kuyruğa alındı.", "pr")}
+                >
+                  Dalı main ile güncelle
+                </IslemDugmesi>
+                <span className="soluk kucuk">Yeni head'de CI yeniden koşar; merge onayı yenilenir.</span>
+              </EylemCubugu>
+            )}
             {s.pass_at_1 !== null && <p className="kucuk">pass@1 (düzeltme turu öncesi): {s.pass_at_1 ? "✓" : "✗"}</p>}
           </>
         ) : (

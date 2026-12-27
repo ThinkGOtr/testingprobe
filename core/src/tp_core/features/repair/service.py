@@ -71,6 +71,7 @@ from sqlalchemy import Engine, select, text
 from sqlalchemy.orm import Session
 
 from tp_core.audit import append_audit, audit_on_commit
+from tp_core.audit.session import geri_al_denetim, pending_audit
 from tp_core.events.bus import publish_tx
 from tp_core.features.codegen import platform as platformlar
 from tp_core.features.repair import aria, locators
@@ -2166,6 +2167,24 @@ def _merge_kaydet(
                                "aktor": actor, "tur": TUR})  # fmt: skip
         _olay(s, "repair.merged", {"script_id": sid, "failure_id": fid, "pr_number": number,
                                    "merge_sha": merge_sha, "aktor": actor})  # fmt: skip
+        # B23: onarım main'i ilerletti; aynı depodaki açık TP test PR'larının dalı main'in
+        # gerisinde kaldı (eski kırmızı CI ile "merge kapısı kapalı"). Dallar otomatik güncellenir
+        # (`codegen.update_branch`, aktör tp-bot; denetim `codegen.branch_stale`).
+        from tp_core.features.codegen.service import main_ilerledi
+
+        bekleyen_n = len(pending_audit(s))
+        try:
+            with s.begin_nested():  # hata merge kaydını geri almasın (savepoint)
+                main_ilerledi(
+                    s, sc.depo or "", merge_sha,
+                    f"Onarım PR #{number} merge edildi; main ilerledi",
+                )  # fmt: skip
+        except Exception as exc:  # merge yapıldı; dal güncelleme işaretlemesi denetime yazılır
+            log.warning("onarım sonrası açık PR dal güncellemesi açılamadı: %s", exc)
+            geri_al_denetim(s, bekleyen_n)  # geri alınan savepoint'in denetimleri düşer
+            audit_on_commit(
+                s, actor, "repair.branch_update_failed", f"script:{sid}", {"hata": str(exc)[:300]}
+            )
         from tp_core.features.ci import enqueue_ci
 
         try:

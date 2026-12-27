@@ -4288,21 +4288,7 @@ def _merged_isaretle(
             {"script_id": sid, "pr_number": number, "depo": depo, "merge_sha": merge_sha,
              "aktor": actor},
         )  # fmt: skip
-        # main ilerledi: AYNI DEPODAKİ diğer açık bot PR'larının dalı artık main'in gerisinde
-        # (LocalForge "güncel dal" kuralı). Dalları otomatik güncellenir; yeni head'de PR CI ve
-        # yeni onay. Başka platform deposunun main'i ilerlemedi (0046).
-        for diger in s.scalars(
-            select(Script.id).where(
-                Script.durum == "pr_open",
-                Script.pr_no.is_not(None),
-                Script.tur == "test",
-                Script.depo == depo,
-                Script.id != sid,
-            )
-        ).all():
-            _geride_isaretle(
-                s, diger, merge_sha, f"PR #{number} merge edildi; main ilerledi", guncelle=True
-            )
+        main_ilerledi(s, depo, merge_sha, f"PR #{number} merge edildi; main ilerledi", haric=sid)
     # GitHub'da sha bilinmiyorsa CI işi main'in o anki head'ini çözer (enqueue_ci sha=None).
     ci = _ci_tetikle(engine, merge_sha, None, trigger="push", script_id=sid, isteyen=actor)
     return {"durum": "merged", "pr": number, "merge_sha": merge_sha, "ci": ci}
@@ -4581,6 +4567,34 @@ def _geride_isaretle(
     )
     _olay(s, "codegen.branch", {"script_id": sid, "pr_number": sc.pr_no, "durum": "geride"})
     return job_id
+
+
+def main_ilerledi(
+    s: Session,
+    depo: str,
+    main_sha: str | None,
+    neden: str,
+    *,
+    haric: uuid.UUID | None = None,
+) -> list[uuid.UUID]:
+    """Bir PR (test ya da onarım) merge edildi: AYNI DEPODAKİ açık test PR'larının dalı artık
+    main'in gerisinde (LocalForge "güncel dal" kuralı). Dalları otomatik güncellenir (aktör
+    `tp-bot`, denetim `codegen.branch_stale`); yeni head'de PR CI ve yeni onay. Başka platform
+    deposunun main'i ilerlemedi (0046). Açılan güncelleme işlerinin kimlikleri döner."""
+    sorgu = select(Script.id).where(
+        Script.durum == "pr_open",
+        Script.pr_no.is_not(None),
+        Script.tur == "test",
+        Script.depo == (depo or ""),
+    )
+    if haric is not None:
+        sorgu = sorgu.where(Script.id != haric)
+    isler: list[uuid.UUID] = []
+    for diger in s.scalars(sorgu).all():
+        job_id = _geride_isaretle(s, diger, main_sha, neden, guncelle=True)
+        if job_id is not None:
+            isler.append(job_id)
+    return isler
 
 
 def request_update_branch(
