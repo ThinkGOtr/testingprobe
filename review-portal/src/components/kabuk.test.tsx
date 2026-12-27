@@ -197,7 +197,7 @@ describe("Katmanlar ve bildirim konumu", () => {
     return "";
   }
 
-  it("üst çubuk 20, menü perdesi 29, yan menü 30, Bu ne? 39, başlatıcı/panel 40, panel içi modal 45, bildirimler 50, .atla 100", () => {
+  it("üst çubuk 20, menü perdesi 29, yan menü 30, Bu ne? 39, başlatıcı/panel 40, panel içi modal 45, rol menüsü 48, bildirimler 50, .atla 100", () => {
     const sira = [
       katman(stiller, ".ust-cubuk"),
       katman(stiller, ".menu-perde"),
@@ -206,10 +206,12 @@ describe("Katmanlar ve bildirim konumu", () => {
       katman(asistanCss, ".asistan-baslatici-kap"),
       katman(asistanCss, ".asistan-panel"),
       katman(asistanCss, ".asistan-modal-arka"),
+      // B29 (tur 3): üst çubuk rol menüsü gövdeye çizilir, asistan panelinin üstünde.
+      katman(stiller, ".rol-secici-menu-katmanli"),
       katman(stiller, ".bildirimler"),
       katman(stiller, ".atla"),
     ];
-    expect(sira).toEqual([20, 29, 30, 39, 40, 40, 45, 50, 100]);
+    expect(sira).toEqual([20, 29, 30, 39, 40, 40, 45, 48, 50, 100]);
   });
 
   it("açık mobil menüde (≤860 px) başlatıcı kabı perdenin üstünde görünmez", () => {

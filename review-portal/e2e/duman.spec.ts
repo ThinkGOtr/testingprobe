@@ -1586,3 +1586,27 @@ test("B4 (tur 3): Kod üretimi aday listesi dil seçenekleri yüklenince kaymaz 
     }
   }
 });
+
+test("B29 (tur 3): asistan paneli açıkken üst çubuğun rol menüsü panelin üstünde", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await girisYap(page, "testci");
+  await page.goto("/gereksinimler");
+  await page.getByRole("button", { name: "Asistanı aç", exact: true }).click();
+  await expect(page.getByTestId("asistan-paneli")).toBeVisible();
+  // Örnek veride oturum tek rollü (seçici çizilmez): RolSecici'nin `katmanli` menüsüyle aynı yapı (gövdenin
+  // çocuğu, aynı sınıflar, düğmenin altındaki konum) kurulur; panelle örtüşen noktada en üstteki öğe menü olmalı.
+  const sonuc = await page.evaluate(() => {
+    const menu = document.createElement("div");
+    menu.className = "rol-secici-menu rol-secici-menu-katmanli";
+    menu.setAttribute("role", "menu");
+    Object.assign(menu.style, { top: "62px", right: "16px", height: "200px" });
+    menu.textContent = "Rolleriniz";
+    document.body.appendChild(menu);
+    const p = document.querySelector('[data-testid="asistan-paneli"]')!.getBoundingClientRect();
+    const m = menu.getBoundingClientRect();
+    const ust = document.elementFromPoint(Math.max(p.left, m.left) + 5, Math.max(p.top, m.top) + 20);
+    return { ortusuyor: m.right > p.left && m.bottom > p.top, menuUstte: !!ust && menu.contains(ust), bilgi: JSON.stringify({ p, m, ust: ust?.className }) };
+  });
+  expect(sonuc.ortusuyor, sonuc.bilgi).toBe(true);
+  expect(sonuc.menuUstte, sonuc.bilgi).toBe(true);
+});

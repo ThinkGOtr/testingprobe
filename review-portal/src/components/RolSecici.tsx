@@ -5,7 +5,8 @@
 // kararlar seçilen rol hesabı adına kaydedilir. Tek rollü oturumda ya da `local` kipte yalnız etkin
 // rol etiketi gösterilir. Liste açılırken taze okunur (rol AI Probe'dan kaldırıldıysa görünmez).
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import { hataMesaji } from "../api/http";
@@ -62,14 +63,21 @@ export function projedekiHesaplar(hesaplar: AiprobeHesabi[], k: Kullanici | null
   return hesaplar.filter((h) => h.id === k.id || izinli.has(h.rol));
 }
 
-export function RolSecici() {
+/**
+ * `katmanli` (üst çubuk): menü `document.body`'ye çizilir (sabit konum, z-index 48). B29 (tur 3): üst
+ * çubuk `.kabuk` yığın bağlamının içindedir; asistan paneli (kök bağlamda, 40) açıkken çubuğun içindeki
+ * menü panelin arkasında kalıyordu. Çekmecedeki (dar ekran) seçici satır içi kalır.
+ */
+export function RolSecici({ katmanli = false }: { katmanli?: boolean } = {}) {
   const { kullanici, oturumKur } = useOturum();
   const kip = useKimlikKipi();
   const git = useNavigate();
   const bildir = useBildirim();
   const kap = useRef<HTMLDivElement>(null);
   const dugme = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const [acik, setAcik] = useState(false);
+  const [konum, setKonum] = useState<CSSProperties | null>(null);
   const [hesaplar, setHesaplar] = useState<AiprobeHesabi[] | null>(null);
   const [hata, setHata] = useState<string | null>(null);
   const [gonderilen, setGonderilen] = useState<string | null>(null);
@@ -86,7 +94,8 @@ export function RolSecici() {
       .then((v) => !iptal && setHesaplar(projedekiHesaplar(v.hesaplar, kullanici)))
       .catch((e: unknown) => !iptal && setHata(hataMesaji(e)));
     const disTik = (e: MouseEvent) => {
-      if (kap.current && !kap.current.contains(e.target as Node)) setAcik(false);
+      const hedef = e.target as Node;
+      if (kap.current && !kap.current.contains(hedef) && !menuRef.current?.contains(hedef)) setAcik(false);
     };
     // Escape yalnız rol listesini kapatır: yakalama (capture) evresinde tüketilir ki mobil çekmecenin
     // (Kabuk) document dinleyicisi çekmeceyi de kapatmasın (defaultPrevented + yayılım durur). Odak rol
@@ -106,6 +115,20 @@ export function RolSecici() {
       document.removeEventListener("keydown", tus, true);
     };
   }, [acik]);
+
+  // Katmanlı menü düğmenin hemen altında, sağ kenarı düğmeyle hizalı (pencere boyutu değişince yeniden).
+  useLayoutEffect(() => {
+    if (!acik || !katmanli) return;
+    const yerlestir = () => {
+      const r = dugme.current?.getBoundingClientRect();
+      if (r) setKonum({ top: r.bottom + 6, right: Math.max(8, document.documentElement.clientWidth - r.right) });
+    };
+    yerlestir();
+    window.addEventListener("resize", yerlestir);
+    // Menü gövdenin sonundadır: açılınca odak menüye taşınır (Tab sırası düğmeden menüye geçer), Esc düğmeye döndürür.
+    menuRef.current?.focus();
+    return () => window.removeEventListener("resize", yerlestir);
+  }, [acik, katmanli]);
 
   if (!kullanici) return null;
   if (!cokRollu) return <span className="kullanici-rol">{rolEtiketi(kullanici.rol)}</span>;
@@ -133,6 +156,8 @@ export function RolSecici() {
     }
   }
 
+  const menuCiz = (menu: JSX.Element) => (katmanli ? createPortal(menu, document.body) : menu);
+
   return (
     <div className="rol-secici" ref={kap}>
       <button
@@ -146,8 +171,21 @@ export function RolSecici() {
       >
         {rolEtiketi(kullanici.rol)} <span aria-hidden="true">▾</span>
       </button>
-      {acik && (
-        <div className="rol-secici-menu" role="menu" aria-label="Atanmış roller">
+      {acik && menuCiz(
+        <div
+          ref={menuRef}
+          className={`rol-secici-menu${katmanli ? " rol-secici-menu-katmanli" : ""}`}
+          role="menu"
+          aria-label="Atanmış roller"
+          tabIndex={katmanli ? -1 : undefined}
+          style={katmanli ? (konum ?? { visibility: "hidden" }) : undefined}
+          data-testid="rol-secici-menu"
+          onBlur={(e) => {
+            // Odak menüden ve düğmeden çıkınca (Tab ile sayfaya) menü kapanır.
+            const sonraki = e.relatedTarget as Node | null;
+            if (katmanli && sonraki && !menuRef.current?.contains(sonraki) && !kap.current?.contains(sonraki)) setAcik(false);
+          }}
+        >
           <p className="rol-secici-baslik">Rolleriniz</p>
           {!hesaplar && !hata && <p className="soluk" role="status">Yükleniyor…</p>}
           {hata && (
@@ -173,7 +211,7 @@ export function RolSecici() {
               </button>
             );
           })}
-        </div>
+        </div>,
       )}
     </div>
   );
