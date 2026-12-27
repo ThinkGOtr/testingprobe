@@ -1,10 +1,12 @@
-"""B19 Ö2: worker bağlantılarında `lock_timeout` + TCP keepalive; kilit beklemesi süresiz olmaz ve
-`LockNotAvailable` worker'ın DB hatası yolunda (DB_HATALARI → bekle, tekrar dene) ele alınır.
-API/migrate/test motoru etkilenmez (süreç rolü yalnız worker açılışında kurulur)."""
+"""B19 Ö2: worker bağlantılarında TCP keepalive; `lock_timeout` yalnız kuyruk yazımlarında
+(`SET LOCAL`, `kuyruk_kilit_siniri`). Kilitli satırda kuyruk yazımı süresiz beklemez ve
+`LockNotAvailable` worker'ın DB hatası yolunda ele alınır; işleyicilerin advisory/satır kilidi
+beklemeleri bu sınırdan etkilenmez (oturum geneli `lock_timeout` yok)."""
 
 from __future__ import annotations
 
 import threading
+import time
 import uuid
 
 import psycopg
@@ -14,7 +16,7 @@ from sqlalchemy.exc import OperationalError
 
 from tp_core import db as tp_db
 from tp_core import worker
-from tp_core.workflow.jobs import claim, complete, enqueue
+from tp_core.workflow.jobs import claim, complete, enqueue, kuyruk_kilit_siniri
 
 
 def test_varsayilan_motor_worker_ayari_tasimaz() -> None:
@@ -22,30 +24,61 @@ def test_varsayilan_motor_worker_ayari_tasimaz() -> None:
     assert tp_db._worker_baglantisi is False
 
 
-def test_worker_baglanti_argumanlari(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("TP_WORKER_LOCK_TIMEOUT_MS", raising=False)
+def test_worker_baglanti_argumanlari_yalniz_keepalive() -> None:
     args = tp_db.baglanti_argumanlari(worker=True)
-    assert args["options"] == "-c lock_timeout=30000"
     assert (args["keepalives"], args["keepalives_idle"]) == (1, 60)
-    assert "statement_timeout" not in str(args)
-    monkeypatch.setenv("TP_WORKER_LOCK_TIMEOUT_MS", "0")
-    assert "options" not in tp_db.baglanti_argumanlari(worker=True)
+    assert "options" not in args  # oturum geneli lock_timeout / statement_timeout yok
 
 
-def test_worker_baglantisi_kur_motoru_yeniden_kurar(db, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_worker_baglantisi_kur_oturum_geneli_sinir_yok(db, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TP_WORKER_LOCK_TIMEOUT_MS", "1500")
     monkeypatch.setattr(tp_db, "_worker_baglantisi", False)
     try:
         tp_db.worker_baglantisi_kur()
-        with tp_db.get_engine().connect() as c:
-            assert c.execute(text("SHOW lock_timeout")).scalar_one() == "1500ms"
+        eng = tp_db.get_engine()
+        with eng.begin() as c:
+            assert c.execute(text("SHOW lock_timeout")).scalar_one() == "0"
             assert c.execute(text("SHOW statement_timeout")).scalar_one() == "0"
+            kuyruk_kilit_siniri(c)
+            assert c.execute(text("SHOW lock_timeout")).scalar_one() == "1500ms"
+        with eng.begin() as c:  # SET LOCAL işlem dışına (havuzdaki bağlantıya) sızmaz
+            assert c.execute(text("SHOW lock_timeout")).scalar_one() == "0"
     finally:
         tp_db.get_engine().dispose()
         tp_db.get_engine.cache_clear()
 
 
-def test_kilitli_satirda_complete_beklemez_db_hatasi_yolunda(
+def test_advisory_kilit_beklemesi_sinirdan_etkilenmez(
+    db, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TP_WORKER_LOCK_TIMEOUT_MS", "100")
+    wengine = create_engine(db.app_url, connect_args=tp_db.baglanti_argumanlari(worker=True))
+    sonuc: list[object] = []
+    try:
+        with engine.connect() as tutan:
+            tx = tutan.begin()
+            tutan.execute(text("SELECT pg_advisory_xact_lock(424242)"))
+
+            def bekleyen() -> None:
+                try:
+                    with wengine.begin() as c:
+                        c.execute(text("SELECT pg_advisory_xact_lock(424242)"))
+                        sonuc.append("alindi")
+                except Exception as exc:  # olmamalı
+                    sonuc.append(exc)
+
+            t = threading.Thread(target=bekleyen, daemon=True)
+            t.start()
+            time.sleep(0.5)  # sınırın (100 ms) 5 katı bekledi, hata yok
+            assert sonuc == []
+            tx.rollback()
+            t.join(timeout=5)
+        assert sonuc == ["alindi"]
+    finally:
+        wengine.dispose()
+
+
+def test_kilitli_satirda_kuyruk_yazimi_beklemez_db_hatasi_yolunda(
     db, engine: Engine, proje: object, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("TP_WORKER_LOCK_TIMEOUT_MS", "200")
@@ -59,6 +92,7 @@ def test_kilitli_satirda_complete_beklemez_db_hatasi_yolunda(
             tx = tutan.begin()
             tutan.execute(text("SELECT 1 FROM job WHERE id = :i FOR UPDATE"), {"i": jid})
             with pytest.raises(OperationalError) as hata, wengine.begin() as c:
+                kuyruk_kilit_siniri(c)
                 complete(c, jid, "w")
             tx.rollback()
         assert isinstance(hata.value.orig, psycopg.errors.LockNotAvailable)
