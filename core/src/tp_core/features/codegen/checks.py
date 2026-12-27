@@ -14,10 +14,11 @@ Ajanın `step_mapping` / `expects` çıktısı koda dönüşmeden önce:
 4. En az bir doğrulama olmalı (doğrulamasız test hiçbir şey yakalamaz).
 5. Her doğrulama argümanı onaylı case'in beklenen metninde (`steps[].expected`,
    `expected_result`) **literal** geçmeli (normalize edilerek: `1.250,00 TL` ≡ `1250`); adım
-   argümanları case metninin herhangi bir yerinde (başlık, ön koşul, eylem, veri, beklenen)
-   geçmeli. Kaynaksız değer → insan ("kaynağı olmayan beklenen değer"). Doğrulamanın metin
-   (string) değeri ayrıca case'teki yazımla **aynen** geçmeli (`150 TL` ≠ `150,00 TL`): doğrulama
-   metotları birebir metin karşılaştırır; biçim farkı aksi halde sahte "defect adayı" üretir.
+   argümanları case metninin herhangi bir yerinde (başlık, ön koşul, eylem, veri, beklenen,
+   v3 `test_data[].value` ve `teardown[]`; B26b) geçmeli. Kaynaksız değer → insan ("kaynağı
+   olmayan beklenen değer"). Doğrulamanın metin (string) değeri ayrıca case'teki yazımla
+   **aynen** geçmeli (`150 TL` ≠ `150,00 TL`): doğrulama metotları birebir metin karşılaştırır;
+   biçim farkı aksi halde sahte "defect adayı" üretir.
 
 Bileşik metot (B14/B24): ardışık FARKLI adımların aynı çağrıya (aynı `po.method` + argümanlar)
 eşlenmesi meşrudur (ör. S2 kullanıcı adı, S3 parola, S4 Giriş yap → `LoginPage.login(u, p)`); her
@@ -30,6 +31,10 @@ ekle" bağlantısının yanında gösterir. Kod üretimine girmez (yalnız öner
 
 Doğrulamasız eşleme (B13): `expects` boş ve `missing_methods` boşsa engel (4. kural); mesaj
 modelin beklenen sonucu eksik metot olarak bildirmesi gerektiğini söyler.
+
+Çözülmemiş test verisi atfı (B26b): denetim çözülmüş case (`testveri.case_coz`) üzerinde koşar;
+argümanda `{veri:…}` atfı kalmışsa ajan gerçek değeri değil atıf metnini yazmış demektir (şablon
+atfı literal basardı). Bu durum ayrı ve açık bir `unsourced_value` bulgusudur.
 
 Biri tutmazsa kod üretilmez; neden Türkçe ve adım kimliğiyle insana gösterilir.
 """
@@ -44,6 +49,8 @@ from typing import Any
 
 from tp_core.features.codegen.normalize import find_exact_source, find_source
 
+# B26b: `{veri:<anahtar>}` atfı (`testveri.atif.ATIF_RE` ile aynı biçim; saf modül bağımlılığı yok).
+_ATIF_RE = re.compile(r"\{veri:[a-z0-9_]+(?:\.[a-z0-9_]+){0,5}\}")
 # `\A…\Z` + `fullmatch`: `$` sondaki `\n`'i geçirirdi (GÜV-D1).
 IDENT_RE = re.compile(r"\A[A-Za-z_$][A-Za-z0-9_$]*\Z")
 # Engel türleri: öncelik sırasıyla (ilk görülen tür script'in engel_turu olur).
@@ -278,6 +285,13 @@ def case_texts(case: Mapping[str, Any]) -> tuple[list[str], list[str]]:
     for s in steps:
         tum += [str(s.get("action") or ""), str(s.get("data") or ""), str(s.get("expected") or "")]
     tum.append(str(case.get("expected_result") or ""))
+    # B26b: v3 case girdiyi adımda değil adlandırılmış test verisinde taşıyabilir (adım veriye
+    # adıyla atıf yapar; parola `test_data[].value`'da). Onaylı case metnidir: girdi kaynağı
+    # sayılır (beklenen değer kaynağı değil). Temizlik adımları da onaylı metindir.
+    tum += [
+        str(v.get("value") or "") for v in case.get("test_data") or [] if isinstance(v, Mapping)
+    ]
+    tum += [str(t) for t in case.get("teardown") or [] if isinstance(t, str)]
     return [t for t in beklenen if t], [t for t in tum if t]
 
 
@@ -396,7 +410,18 @@ def check_mapping(
         b.extend(_imza(table, po, method, args, "action", sid, sid))
         kullanilan.add(po)
         for a in args:
-            if find_source(a, tum_metin) is None:
+            atiflar = _ATIF_RE.findall(a) if isinstance(a, str) else []
+            if atiflar:
+                b.append(
+                    Bulgu(
+                        "unsourced_value",
+                        f"{sid}: {po}.{method} girdisi çözülmemiş test verisi atfı içeriyor "
+                        f"({', '.join(dict.fromkeys(atiflar))}); ajan gerçek değeri değil atıf "
+                        "metnini yazmış, eşleme kabul edilmez",
+                        sid,
+                    )
+                )
+            elif find_source(a, tum_metin) is None:
                 b.append(
                     Bulgu(
                         "unsourced_value",
