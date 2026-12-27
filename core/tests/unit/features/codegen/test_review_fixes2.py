@@ -209,6 +209,42 @@ def test_iki_pr_birinci_merge_ikincinin_dali_guncellenir_ve_yeni_onayla_merge(
     assert codegen.forge.read_file(b.dosya_yolu, ref="main") == b.icerik
 
 
+def test_merge_sonrasi_dal_guncelleme_hatasi_merge_kaydini_korur(
+    api: TestClient,
+    engine: Engine,
+    codegen: Any,
+    hazir: dict[str, Any],
+    muhendis: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review Ö1: açık PR dallarının güncellenmesi merge işlemi commit edildikten sonra ayrı
+    işlemde, en iyi çabayla yapılır; patlarsa merge ve `codegen.merged` korunur, hata
+    `codegen.branch_update_failed` olarak yazılır; denetim zinciri sağlam kalır."""
+    from tp_core.audit import verify_chain
+
+    a = _pr_ac(api, engine, hazir["cases"][2])
+    _pr_ac(api, engine, hazir["cases"][1])
+
+    def patla(*x: Any, **k: Any) -> list[uuid.UUID]:
+        raise RuntimeError("forge erişilemedi")
+
+    monkeypatch.setattr(service, "main_ilerledi", patla)
+    durum, hata = _isi_isle(engine, _merge_kuyruga(a.id, muhendis))
+    assert durum == "done", hata
+    assert script_of(a.id)[0].durum == "merged"
+    assert _bekleyen_isler(engine, service.UPDATE_JOB) == []
+    with engine.connect() as c:
+        eylemler = list(
+            c.execute(
+                text("SELECT eylem FROM audit_event WHERE nesne = :n ORDER BY id"),
+                {"n": f"script:{a.id}"},
+            ).scalars()
+        )
+        assert eylemler.index("codegen.merged") < eylemler.index("codegen.branch_update_failed")
+        for pid in list(c.execute(text("SELECT DISTINCT project_id FROM audit_event")).scalars()):
+            assert verify_chain(c, pid).ok, pid
+
+
 def test_forge_dal_guncel_degil_reddinde_dal_otomatik_guncellenir(
     api: TestClient, engine: Engine, codegen: Any, hazir: dict[str, Any], muhendis: Any
 ) -> None:

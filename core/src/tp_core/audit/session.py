@@ -51,13 +51,6 @@ def pending_audit(session: Session) -> list[tuple[str, str, str | None, Any]]:
     return [k[:4] for k in session.info.get(_ANAHTAR, ())]
 
 
-def geri_al_denetim(session: Session, n: int) -> None:
-    """İlk `n`'den sonraki bekleyen kayıtları düşürür (geri alınan savepoint'in kayıtları)."""
-    bekleyen = session.info.get(_ANAHTAR)
-    if bekleyen is not None:
-        del bekleyen[n:]
-
-
 def _yaz(session: Session) -> None:
     bekleyen = session.info.pop(_ANAHTAR, None)
     if not bekleyen:

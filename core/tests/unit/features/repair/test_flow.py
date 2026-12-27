@@ -651,3 +651,100 @@ def test_onarim_merge_acik_tp_prlarinin_dalini_gunceller(
     assert cagrilar == [
         (acik, merge_sha, f"Onarım PR #{sc.pr_no} merge edildi; main ilerledi", True)
     ]
+
+
+def _zincirler_saglam(engine: Engine) -> None:
+    from tp_core.audit import verify_chain
+
+    with engine.connect() as conn:
+        pidler = conn.execute(text("SELECT DISTINCT project_id FROM audit_event")).scalars()
+        for pid in list(pidler):
+            sonuc = verify_chain(conn, pid)
+            assert sonuc.ok, (pid, sonuc)
+
+
+def _acik_test_pr(engine: Engine, no: int) -> uuid.UUID:
+    """Aynı depoda (varsayılan) açık TP test PR'ı: Script + ScriptCodegen (+ gereksinim/case)."""
+    from sqlalchemy.orm import Session
+
+    from tp_core.models import Requirement, TestCase
+    from tp_core.models.codegen_feature import ScriptCodegen
+    from tp_core.models.guard import allow_state_write
+
+    with Session(engine) as s, s.begin(), allow_state_write():
+        req = Requirement(kaynak="jira", jira_key=f"TPD-{no}", baslik="b", kaynak_hash="h",
+                          durum="cases_ready")  # fmt: skip
+        s.add(req)
+        s.flush()
+        tc = TestCase(id=uuid.uuid4(), requirement_id=req.id, sira_no=1,
+                      icerik={"title": "t", "expected_result": "t"}, icerik_hash="h",
+                      durum="approved", ai_generated=True)  # fmt: skip
+        s.add(tc)
+        s.flush()
+        case_id = tc.id
+        sc = Script(
+            tur="test", dosya_yolu=f"e2e/tests/generated/t{no}.spec.ts", durum="pr_open",
+            pr_no=no, head_sha="a" * 40, depo="",
+        )  # fmt: skip
+        s.add(sc)
+        s.flush()
+        s.add(ScriptCodegen(script_id=sc.id, test_case_id=case_id, case_hash="h", sira_no=no))
+        return sc.id
+
+
+def _onarim_merge(engine: Engine, ortam: Ortam, api: Any, muhendis: Any) -> Script:
+    yesil_kosu(engine, aria_dosyasi=YESIL_ARIA, artifacts=ortam.artifacts)
+    fid = kirik_hata(engine)
+    assert _fix(api, fid).status_code == 202
+    run_jobs(engine)
+    sc = _script(fid)
+    with session_scope() as s:
+        service.request_merge(s, sc.pr_no, muhendis, sc.icerik_hash, sc.head_sha)
+    assert run_jobs(engine, limit=1)[0].durum == "done"
+    return sc
+
+
+def test_onarim_merge_gercek_dal_isaretleme_denetim_zincirini_bozmaz(
+    engine: Engine, ortam: Ortam, api: Any, muhendis: Any
+) -> None:
+    """Review Ö1: dal güncelleme (gerçek `_geride_isaretle`) merge işlemi commit edildikten
+    sonra ayrı işlemde çalışır; `repair.merged` ve `codegen.branch_stale` zincire sırayla
+    yazılır, zincir doğrulanır."""
+    from tp_core.models.codegen_feature import ScriptCodegen
+
+    acik = _acik_test_pr(engine, 9101)
+    sc = _onarim_merge(engine, ortam, api, muhendis)
+    assert _script(sc.failure_id).durum == "merged"
+    assert "repair.merged" in _eylemler(engine, f"script:{sc.id}")
+    assert "codegen.branch_stale" in _eylemler(engine, f"script:{acik}")
+    with session_scope() as s:
+        cg = s.get(ScriptCodegen, acik)
+        assert cg.dal["geride"] is True and cg.dal["job_id"]
+        assert cg.dal["main"] == ortam.forge.head_sha("main")
+    _zincirler_saglam(engine)
+
+
+def test_onarim_merge_dal_guncelleme_hatasi_merge_kaydini_korur(
+    engine: Engine, ortam: Ortam, api: Any, muhendis: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review Ö1: `main_ilerledi` patlarsa merge durumu ve `repair.merged` denetimi korunur;
+    hata ayrı işlemde `repair.branch_update_failed` olarak yazılır."""
+    from tp_core.features.codegen import service as cg_service
+
+    def patla(*a: Any, **k: Any) -> list[uuid.UUID]:
+        raise RuntimeError("forge erişilemedi")
+
+    monkeypatch.setattr(cg_service, "main_ilerledi", patla)
+    sc = _onarim_merge(engine, ortam, api, muhendis)
+    assert _script(sc.failure_id).durum == "merged"
+    eylemler = _eylemler(engine, f"script:{sc.id}")
+    assert "repair.merged" in eylemler
+    assert eylemler.index("repair.merged") < eylemler.index("repair.branch_update_failed")
+    with session_scope() as s:
+        f = s.get(Failure, sc.failure_id)
+        assert f.oneri_durumu == "merged"
+        ozet = s.scalars(
+            select(AuditEvent.ozet).where(AuditEvent.eylem == "repair.branch_update_failed")
+        ).one()
+        assert "forge erişilemedi" in ozet["hata"]
+    _zincirler_saglam(engine)

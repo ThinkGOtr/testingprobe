@@ -4385,7 +4385,12 @@ def _merged_isaretle(
             {"script_id": sid, "pr_number": number, "depo": depo, "merge_sha": merge_sha,
              "aktor": actor},
         )  # fmt: skip
-        main_ilerledi(s, depo, merge_sha, f"PR #{number} merge edildi; main ilerledi", haric=sid)
+    # main ilerledi: diğer açık test PR'larının dalı merge kaydı commit edildikten SONRA ayrı
+    # işlemde güncellenir (hata merge kaydını etkilemez; zincir kilidi işlem sonunda kalır).
+    main_ilerledi_sonra(
+        depo, merge_sha, f"PR #{number} merge edildi; main ilerledi", haric=sid,
+        aktor=actor, nesne=f"script:{sid}", hata_eylemi="codegen.branch_update_failed",
+    )  # fmt: skip
     # GitHub'da sha bilinmiyorsa CI işi main'in o anki head'ini çözer (enqueue_ci sha=None).
     ci = _ci_tetikle(engine, merge_sha, None, trigger="push", script_id=sid, isteyen=actor)
     return {"durum": "merged", "pr": number, "merge_sha": merge_sha, "ci": ci}
@@ -4687,11 +4692,40 @@ def main_ilerledi(
     if haric is not None:
         sorgu = sorgu.where(Script.id != haric)
     isler: list[uuid.UUID] = []
-    for diger in s.scalars(sorgu).all():
+    for diger in s.scalars(sorgu.order_by(Script.id)).all():  # sabit kilit sırası
         job_id = _geride_isaretle(s, diger, main_sha, neden, guncelle=True)
         if job_id is not None:
             isler.append(job_id)
     return isler
+
+
+def main_ilerledi_sonra(
+    depo: str,
+    main_sha: str | None,
+    neden: str,
+    *,
+    aktor: str,
+    nesne: str,
+    hata_eylemi: str,
+    haric: uuid.UUID | None = None,
+) -> list[uuid.UUID]:
+    """`main_ilerledi` merge kaydı commit edildikten sonra, AYRI işlemde ve en iyi çabayla.
+
+    Hata merge'ü geri almaz: ayrı işlemde `hata_eylemi` denetimi yazılır, boş liste döner."""
+    try:
+        with session_scope() as s:
+            return main_ilerledi(s, depo, main_sha, neden, haric=haric)
+    except Exception as exc:
+        log.warning("merge sonrası açık PR dal güncellemesi açılamadı: %s", exc)
+        try:
+            with session_scope() as s:
+                audit_on_commit(
+                    s, aktor, hata_eylemi, nesne,
+                    {"hata": f"{type(exc).__name__}: {exc}"[:300], "main": main_sha},
+                )  # fmt: skip
+        except Exception:  # pragma: no cover - denetim de yazılamazsa yalnızca log
+            log.exception("dal güncelleme hatası denetime yazılamadı")
+        return []
 
 
 def request_update_branch(
