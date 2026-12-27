@@ -279,26 +279,45 @@ describe("Kod üretimi: dil seçici", () => {
     expect(await screen.findByTestId("dil-notu")).toHaveTextContent("e2e/, e2e-java/, C# ve Python test projelerinde elle yazılmış test bulunamadı; varsayılan: TypeScript.");
   });
 
-  it("B4: dil seçenekleri yüklenirken aday listesinde seçim kilitli; yükleme bitince açılır", async () => {
+  it("B4: dil seçenekleri yüklenirken aday listesi görünmez ve kilitli; seçici ve notlar yerleşince son konumunda açılır", async () => {
     await oturumAc("muhendis");
     let coz: (d: KodDilleri) => void = () => {};
     vi.spyOn(api, "kodDilleri").mockReturnValue(new Promise<KodDilleri>((r) => (coz = r)));
     const u = userEvent.setup();
     uygulama("/kod");
-    const kutu = await screen.findByRole("checkbox", { name: /minimum tutarın altında uyarı/ });
+    const blok = await screen.findByTestId("kod-aday-blok");
     expect(screen.getByTestId("dil-yukleniyor")).toHaveTextContent("Dil seçenekleri yükleniyor…");
-    expect(kutu).toBeDisabled();
-    expect(screen.getByTestId("kod-aday-listesi")).toHaveAttribute("aria-busy", "true");
-    await u.click(kutu);
-    expect(kutu).not.toBeChecked();
+    // Yer kaplar ama görünmez: kayacak satır hedeflenemez, onay kutuları erişilebilirlik ağacında yok ve kilitli.
+    expect(blok).toHaveStyle({ visibility: "hidden" });
+    expect(blok).toHaveAttribute("aria-busy", "true");
+    expect(screen.queryByRole("checkbox", { name: /minimum tutarın altında uyarı/ })).toBeNull();
+    expect(within(blok).getAllByRole("checkbox", { hidden: true }).every((k) => (k as HTMLInputElement).disabled)).toBe(true);
     coz(WEB_DILLERI);
-    await screen.findByRole("group", { name: "Dil" });
+    // Seçici ve dil notu, liste görünür olduğu çizimde zaten yerleşik (sonradan kayma yok).
+    const kutu = await screen.findByRole("checkbox", { name: /minimum tutarın altında uyarı/ });
+    expect(screen.getByRole("group", { name: "Dil" })).toBeInTheDocument();
+    expect(screen.getByTestId("dil-notu")).toBeInTheDocument();
     expect(screen.queryByTestId("dil-yukleniyor")).toBeNull();
-    const sonra = screen.getByRole("checkbox", { name: /minimum tutarın altında uyarı/ });
-    expect(sonra).toBeEnabled();
-    expect(screen.getByTestId("kod-aday-listesi")).not.toHaveAttribute("aria-busy");
-    await u.click(sonra);
-    expect(sonra).toBeChecked();
+    expect(blok).not.toHaveAttribute("aria-busy");
+    expect(kutu).toBeEnabled();
+    await u.click(kutu);
+    expect(kutu).toBeChecked();
+  });
+
+  it("B4: dil seçenekleri yüklenemezse liste açılır, seçim yapılabilir", async () => {
+    await oturumAc("muhendis");
+    let reddet: (e: Error) => void = () => {};
+    vi.spyOn(api, "kodDilleri").mockReturnValue(new Promise<KodDilleri>((_, r) => (reddet = r)));
+    const u = userEvent.setup();
+    uygulama("/kod");
+    expect(await screen.findByTestId("kod-aday-blok")).toHaveStyle({ visibility: "hidden" });
+    reddet(new Error("Ağ hatası."));
+    expect(await screen.findByText("Dil seçenekleri yüklenemedi")).toBeInTheDocument();
+    const kutu = await screen.findByRole("checkbox", { name: /minimum tutarın altında uyarı/ });
+    expect(kutu).toBeEnabled();
+    expect(screen.getByTestId("kod-aday-blok")).not.toHaveAttribute("aria-busy");
+    await u.click(kutu);
+    expect(kutu).toBeChecked();
   });
 
   it("B6: haftalar önceki ortam hatası 'Dikkat gerekenler'de değil, katlı 'Eski üretim hataları'nda", async () => {
@@ -323,9 +342,14 @@ describe("Kod üretimi: dil seçici", () => {
     uygulama("/kod");
     const grup = await screen.findByText(/^Eski üretim hataları \(1\)/);
     expect(grup.closest("tbody")).toHaveAttribute("data-grup", "eski");
+    // Not başlık hücresinin dışında; düğme notu tanım olarak okur ve grubu denetler.
+    expect(grup.closest("th")).not.toHaveTextContent("ortam/bağlantı");
     expect(screen.queryByRole("link", { name: "Eski Android denemesi" })).toBeNull();
     expect(screen.getByTestId("eski-hata-notu")).toHaveTextContent("3 günden eski");
-    await u.click(screen.getByRole("button", { name: "Eski üretim hatalarını göster" }));
+    const dugme = screen.getByRole("button", { name: "Eski üretim hatalarını göster" });
+    expect(dugme).toHaveAttribute("aria-controls", "kod-grup-eski");
+    expect(dugme).toHaveAccessibleDescription(/ortam\/bağlantı hataları/);
+    await u.click(dugme);
     expect(screen.getByRole("link", { name: "Eski Android denemesi" })).toBeInTheDocument();
   });
 

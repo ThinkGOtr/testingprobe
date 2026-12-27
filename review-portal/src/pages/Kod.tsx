@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api/client";
 import { useOlay } from "../api/events";
@@ -147,9 +147,14 @@ export function Kod() {
   // B6: yerine yenisi geçmiş ya da günlerce önceki geçici (ortam) üretim hataları dikkatte kalıcı durmaz;
   // "Eski üretim hataları" grubunda katlı durur (silinmez, oradan yeniden üretilebilir).
   const GRUP_SIRASI: ScriptGrubu[] = ["dikkat", "suren", "eski", "birlesen"];
+  // Eski kayıtlar bir kez hesaplanır (her script tüm listeye karşı bakılır).
+  const eskiler = useMemo(() => {
+    const tumu = scriptler.veri ?? [];
+    return new Set(tumu.filter((s) => eskiHataMi(s, tumu)).map((s) => s.id));
+  }, [scriptler.veri]);
   const gruplar = GRUP_SIRASI.map((g) => ({
     g,
-    ogeler: gorunenHam.filter((s) => scriptGrubu(s, veriDegistiGecerli(s, tumScriptler), eskiHataMi(s, tumScriptler)) === g),
+    ogeler: gorunenHam.filter((s) => scriptGrubu(s, veriDegistiGecerli(s, tumScriptler), eskiler.has(s.id)) === g),
   })).filter((x) => x.ogeler.length > 0);
   const [eskiAcik, setEskiAcik] = useState(false);
   const grupAcik = (g: ScriptGrubu) => (g === "birlesen" ? birlesenAcik : g === "eski" ? eskiAcik || gruplar.length === 1 : true);
@@ -168,9 +173,10 @@ export function Kod() {
   const eylemSutunu = gruplar.some(({ g, ogeler }) => grupAcik(g) && ogeler.some(yenidenUretilebilirMi));
   // Kod üretim kuyruğu: herhangi bir açık platformda kodu üretilmemiş onaylı case var mı (seçici pano yalnız o zaman açık).
   const kuyrukBos = !!caseler.veri && adaylar.length === 0;
-  // B4: dil seçenekleri ilk kez yüklenirken (veri henüz yok) seçici ve dile bağlı notlar yerleşince aday listesi
-  // aşağı kayar; o anda tıklanan onay kutusu yanlış satıra denk gelir. Yükleme bitene dek listede seçim kilitli
-  // (aria-busy), yer tutucu seçici yüksekliğini ayırır.
+  // B4: dil seçenekleri ilk kez yüklenirken (veri henüz yok) seçici ve dile bağlı notlar (algılama notu, kurulum
+  // bilgisi) yerleşince aday listesi aşağı kayar; o anda tıklanan onay kutusu yanlış satıra denk gelir. Yükleme
+  // bitene dek aday listesi görünmez ve kilitlidir (yer kaplar, aria-busy); seçici, notlarla birlikte aynı çizimde
+  // yerleştiğinde liste son konumunda görünür — kullanıcı kayan bir satırı hedefleyemez. Hata olursa da açılır.
   const dilYukleniyor = dilOkur && !platformYok && !dilVerisi && diller.yukleniyor;
 
   // Yeniden üretim: dil yalnız kullanıcı onu elle seçtiyse (`dil_kaynagi="secildi"`) taşınır; algılanan ya da
@@ -323,6 +329,7 @@ export function Kod() {
             ) : adaylar.length === 0 ? null : (
               <>
               {/* Sıradaki adım: aday listesi başlıklı, sayılı; tümünü seç / temizle tek dokunuş. */}
+              <div style={dilYukleniyor ? { visibility: "hidden" } : undefined} aria-busy={dilYukleniyor || undefined} data-testid="kod-aday-blok">
               <div className="kod-aday-baslik">
                 <h3>
                   Bu platformda kodu üretilmemiş onaylı case'ler ({adaylar.length})
@@ -338,7 +345,7 @@ export function Kod() {
                   </button>
                 )}
               </div>
-              <ul className="secim-liste" aria-busy={dilYukleniyor || undefined} data-testid="kod-aday-listesi">
+              <ul className="secim-liste" data-testid="kod-aday-listesi">
                 {adaylar.map((c) => (
                   <li key={c.id}>
                     <label>
@@ -361,6 +368,7 @@ export function Kod() {
                   </li>
                 ))}
               </ul>
+              </div>
               </>
             )}
           </>
@@ -406,7 +414,7 @@ export function Kod() {
                 </tr>
               </thead>
               {gruplar.map(({ g, ogeler }) => (
-              <tbody key={g} data-grup={g}>
+              <tbody key={g} data-grup={g} id={`kod-grup-${g}`}>
                 <tr className="kod-grup-satiri">
                   <th scope="colgroup" colSpan={eylemSutunu ? 6 : 5}>
                     {GRUP_BASLIGI[g]} ({ogeler.length})
@@ -425,6 +433,8 @@ export function Kod() {
                           type="button"
                           className="dugme dugme-hayalet dugme-kucuk"
                           aria-expanded={eskiAcik}
+                          aria-controls="kod-grup-eski"
+                          aria-describedby="eski-hata-notu"
                           aria-label={`Eski üretim hatalarını ${eskiAcik ? "gizle" : "göster"}`}
                           onClick={() => setEskiAcik(!eskiAcik)}
                         >
@@ -432,13 +442,16 @@ export function Kod() {
                         </button>
                       </>
                     )}
-                    {g === "eski" && (
-                      <div className="kucuk soluk" data-testid="eski-hata-notu">
-                        Yerine yenisi üretilmiş ya da {ESKI_HATA_GUN} günden eski ortam hataları; ortam o günden beri değişmiş olabilir. Gerekirse yeniden üretin.
-                      </div>
-                    )}
                   </th>
                 </tr>
+                {g === "eski" && (
+                  /* Not başlık hücresinin dışında: grup başlığının erişilebilir adı kısa kalır. */
+                  <tr className="kod-grup-satiri kod-grup-notu">
+                    <td className="yigin-baslik kucuk soluk" colSpan={eylemSutunu ? 6 : 5} id="eski-hata-notu" data-testid="eski-hata-notu">
+                      Yerine yenisi üretilmiş ya da {ESKI_HATA_GUN} günden eski ortam/bağlantı hataları; ortam o günden beri değişmiş olabilir. Gerekirse yeniden üretin.
+                    </td>
+                  </tr>
+                )}
                 {(grupAcik(g) ? ogeler : []).map((s) => {
                   const isaret = scriptIsareti(s);
                   const neden = dikkatNedeni(s, veriDegistiGecerli(s, tumScriptler));

@@ -7220,6 +7220,11 @@ code {
 .kod-tablosu .kod-grup-satiri th {
   font-size: var(--fs-ikincil);
 }
+/* B6: "Eski üretim hataları" grubunun açıklaması (başlık hücresinin dışında, aynı zeminde). */
+.kod-tablosu .kod-grup-notu td {
+  background: var(--surface-2);
+  padding-top: 0;
+}
 
 /* Otomasyon (IA-25): kart başı tek cümle etki (durum çipi başlıkta), ayrıntı "Nasıl çalışır?" açılırında. */
 .otomasyon-etki {

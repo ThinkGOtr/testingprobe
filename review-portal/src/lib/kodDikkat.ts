@@ -72,13 +72,16 @@ export function dikkatNedeni(s: Script, veriDegisti = false): DikkatNedeni | nul
 
 /** B6: geçici (ortam/bağlantı/ajan) üretim hatası bu kadar gün sonra "Dikkat gerekenler"den düşer. */
 export const ESKI_HATA_GUN = 3;
-/** Ortam kaynaklı, kod tarafında düzeltilecek bir şey olmayan engel türleri (yeniden üretim doğru eylemdir). */
-const GECICI_ENGEL = new Set(["environment", "agent_error", "flaky", "replay_miss"]);
+/**
+ * Ortam/bağlantı kaynaklı, kod tarafında düzeltilecek bir şey olmayan engel türleri (yeniden üretim doğru
+ * eylemdir). `flaky` bilerek yok: test kodunda düzeltme isteyebilir, dikkatte kalır.
+ */
+const GECICI_ENGEL = new Set(["environment", "agent_error", "replay_miss"]);
 const GUN_MS = 86_400_000;
 
 /**
- * B6: başarısız/insana düşmüş script eski mi: (a) aynı platformda aynı case için daha yeni bir üretim var
- * (yerine yenisi geçti), ya da (b) hata geçici türde (ortam, ör. "app-mcp'ye bağlanılamadı") ve
+ * B6: başarısız/insana düşmüş script eski mi: (a) aynı platformda case'lerinin hepsi için daha yeni, kapatılmamış
+ * üretim var (yerine yenisi geçti), ya da (b) hata ortam/bağlantı türünde (ör. "app-mcp'ye bağlanılamadı") ve
  * {@link ESKI_HATA_GUN} günden eski. Eski kayıt silinmez, kapatılmaz: listede ayrı, katlı "Eski üretim hataları"
  * grubunda durur ve oradan yeniden üretilebilir. Defect adayı ve page object eksikliği gibi kod tarafında
  * eylem isteyen nedenler yaşlanmaz (dikkatte kalır).
@@ -88,14 +91,9 @@ export function eskiHataMi(s: Script, tumu: readonly Script[], simdi: number = D
   const olusturma = Date.parse(s.olusturma);
   if (Number.isNaN(olusturma)) return false;
   const platform = s.platform ?? "web";
-  const yenisiVar = tumu.some(
-    (d) =>
-      d.id !== s.id &&
-      (d.platform ?? "web") === platform &&
-      Date.parse(d.olusturma) > olusturma &&
-      d.case_ids.some((c) => s.case_ids.includes(c)),
-  );
-  if (yenisiVar) return true;
+  // Yerine yenisi geçti: eski kaydın her case'i aynı platformda daha yeni ve kapatılmamış bir kayıtla kapsanıyor.
+  const yeniler = tumu.filter((d) => d.id !== s.id && d.durum !== "closed" && (d.platform ?? "web") === platform && Date.parse(d.olusturma) > olusturma);
+  if (s.case_ids.length > 0 && s.case_ids.every((c) => yeniler.some((d) => d.case_ids.includes(c)))) return true;
   const tur = s.engel?.tur ?? (s.mode === "replay_miss" ? "replay_miss" : null);
   return tur !== null && GECICI_ENGEL.has(tur) && simdi - olusturma > ESKI_HATA_GUN * GUN_MS;
 }

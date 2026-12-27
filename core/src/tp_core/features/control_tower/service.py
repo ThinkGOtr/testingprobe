@@ -437,30 +437,34 @@ def _son_sonuc(
 
 
 def _defect_ele_alindi(session: Session, script_id: uuid.UUID, failure_id: Any) -> bool:
-    """Defect adayı insan kararıyla kapandı mı: triage kaydının (`failure_ek.script_id` ya da
-    `script.failure_id`) bug taslağı yayınlandı (Jira'da bug — `acik_bug`'a geçer) ya da reddedildi
-    (dismissed: "bug değil"). Taslak yoksa ya da karar bekliyorsa aday açıktır (Kontrol Kulesi
-    gözlemi 2026-12-26: Jira'ya bağlanmış eski TPD-1 adayı "açık defect adayı" olarak kalıyordu)."""
+    """Defect adayı insan kararıyla kapandı mı. Karar adayın **en son** triage kaydına (kırma koşusu
+    dışı; `failure_ek.script_id` ya da `script.failure_id`) göre verilir: o kaydın bug taslağı
+    yayınlandıysa (Jira'da bug — `acik_bug`'a geçer; Jira'dan silinmiş yayın sayılmaz, `_acik_bug`
+    ile aynı süzgeç) ya da reddedildiyse (dismissed: "bug değil") aday kapanmıştır. Taslak yoksa,
+    karar bekliyorsa ya da daha yeni bir kayıt kararsızsa aday açıktır (Kontrol Kulesi gözlemi
+    2026-12-26: Jira'ya bağlanmış eski TPD-1 adayı "açık defect adayı" olarak kalıyordu)."""
     from tp_core.models.triage_feature import FailureEk
 
-    hatalar = set(
-        session.scalars(select(FailureEk.failure_id).where(FailureEk.script_id == script_id)).all()
-    )
+    kosul = Failure.id.in_(select(FailureEk.failure_id).where(FailureEk.script_id == script_id))
     if failure_id is not None:
-        hatalar.add(failure_id)
-    if not hatalar:
+        kosul = or_(kosul, Failure.id == failure_id)
+    son = session.scalars(
+        select(Failure.id)
+        .join(Run, Run.id == Failure.run_id)
+        .where(kosul, _kirma_degil())
+        .order_by(Failure.olusturma.desc(), Failure.id.desc())
+        .limit(1)
+    ).first()
+    if son is None:
         return False
-    return (
-        session.scalars(
-            select(BugDraft.id)
-            .where(
-                BugDraft.failure_id.in_(hatalar),
-                BugDraft.durum.in_(("published", "dismissed")),
-            )
-            .limit(1)
-        ).first()
-        is not None
-    )
+    for durum, yayin in session.execute(
+        select(BugDraft.durum, BugDraftEk.yayin)
+        .outerjoin(BugDraftEk, BugDraftEk.bug_draft_id == BugDraft.id)
+        .where(BugDraft.failure_id == son, BugDraft.durum.in_(("published", "dismissed")))
+    ).all():
+        if durum == "dismissed" or not (yayin or {}).get("jira_silindi"):
+            return True
+    return False
 
 
 def _acik_defect_adayi(session: Session, case_ids: list[uuid.UUID]) -> int:

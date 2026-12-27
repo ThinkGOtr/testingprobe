@@ -165,6 +165,14 @@ describe("IA-13 Kod üretimi: dikkat nedeni ve grup", () => {
     expect(eskiHataMi(taze, [taze, { ...yeni, platform: "ios" }], simdi)).toBe(false);
     // Başarılı/süren kayıt eski hata değildir.
     expect(eskiHataMi(yeni, [yeni], simdi)).toBe(false);
+    // Review Ö3: flaky yaşlanmaz (test kodu düzeltmesi isteyebilir).
+    const flaky = { ...ortam, engel: { tur: "flaky", neden: null } };
+    expect(eskiHataMi(flaky, [flaky], simdi)).toBe(false);
+    // Review Ö4: yalnız case'lerinin hepsi daha yeni ve kapatılmamış kayıtlarla kapsanıyorsa yerine yenisi geçmiştir.
+    const ikili = { ...taze, case_ids: ["c1", "c2"] };
+    expect(eskiHataMi(ikili, [ikili, yeni], simdi)).toBe(false);
+    expect(eskiHataMi(ikili, [ikili, yeni, { ...yeni, id: "a3", case_ids: ["c2"] }], simdi)).toBe(true);
+    expect(eskiHataMi(taze, [taze, { ...yeni, durum: "closed" }], simdi)).toBe(false);
   });
 });
 

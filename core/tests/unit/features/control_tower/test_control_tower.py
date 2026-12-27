@@ -26,6 +26,7 @@ from tp_core.models import (
     StepMapping,
     TestResult,
 )
+from tp_core.models.bugs_feature import BugDraftEk
 from tp_core.models.codegen_feature import ScriptCodegen, ScriptKontrol
 from tp_core.models.guard import allow_state_write
 from tp_core.models.triage_feature import FailureEk
@@ -724,3 +725,67 @@ def test_model_kipi_yanitta(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(kip, "uretim_kipi", patla)
     with Session(engine) as s:
         assert ct.control_tower(s, artefakt=True)["model_kipi"] is None
+
+
+def _defect_hata(
+    s: Session,
+    sid: uuid.UUID,
+    bug_durumu: str | None,
+    *,
+    zaman: datetime,
+    jira_silindi: bool = False,
+    kirma: bool = False,
+) -> None:
+    """Script'e triage kaydı (failure_ek.script_id) + isteğe bağlı bug taslağı."""
+    ortam = {"break_campaign": True} if kirma else {}
+    r = _run_ekle(s, "manual", "failed", zaman, [], **ortam)
+    f = Failure(run_id=r, test_adi="C3", hata_imzasi="imza", sinif="product_defect")
+    s.add(f)
+    s.flush()
+    s.execute(update(Failure).where(Failure.id == f.id).values(olusturma=zaman))
+    s.add(FailureEk(failure_id=f.id, anahtar=f"k-{f.id.hex[:8]}", script_id=sid))
+    if bug_durumu is None:
+        return
+    b = BugDraft(failure_id=f.id, icerik={"summary": "x"}, icerik_hash="x")
+    s.add(b)
+    s.flush()
+    jira = "TPD-9" if bug_durumu == "published" else None
+    s.execute(update(BugDraft).where(BugDraft.id == b.id).values(durum=bug_durumu, jira_key=jira))
+    s.add(
+        BugDraftEk(
+            bug_draft_id=b.id,
+            kaynak="failure",
+            yayin={"jira_silindi": True} if jira_silindi else {},
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "durum",
+    ["jira_silindi", "kirma", "eski_karar_yeni_bekliyor", "eski_bekliyor_yeni_karar"],
+)
+def test_acik_defect_adayi_acik_bug_suzgecleri_ve_son_kayit(
+    engine: Engine, make_requirement_case, durum: str
+) -> None:
+    """Review Ö1/Ö2: Jira'dan silinmiş yayın ve kırma koşusu taslağı adayı kapatmaz; karar en son
+    triage kaydına göre verilir."""
+    c = make_requirement_case(title="defect")
+    t0 = datetime.now(UTC) - timedelta(hours=3)
+    t1 = datetime.now(UTC) - timedelta(hours=1)
+    with Session(engine) as s, s.begin(), allow_state_write():
+        sid = _script(s, c, "blocked", pass_at_1=False, engel="defect_candidate",
+                      ilk_sinif="defect_adayi")  # fmt: skip
+        if durum == "jira_silindi":
+            _defect_hata(s, sid, "published", zaman=t1, jira_silindi=True)
+        elif durum == "kirma":
+            _defect_hata(s, sid, "published", zaman=t1, kirma=True)
+        elif durum == "eski_karar_yeni_bekliyor":
+            _defect_hata(s, sid, "dismissed", zaman=t0)
+            _defect_hata(s, sid, "draft", zaman=t1)
+        else:
+            _defect_hata(s, sid, "draft", zaman=t0)
+            _defect_hata(s, sid, "published", zaman=t1)
+    with Session(engine) as s:
+        k = ct.control_tower(s, artefakt=True)
+    beklenen = 0 if durum == "eski_bekliyor_yeni_karar" else 1
+    assert sum(x["acik_defect_adayi"] for x in k["karne"]) == beklenen
