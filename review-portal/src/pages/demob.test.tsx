@@ -7,6 +7,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Rotalar } from "../App";
 import { yapilandir } from "../api/http";
+import { kirmaUyarla } from "../api/uyumDemoB";
 import { ayar, mockVerisi } from "../api/mock/handlers";
 import { OturumProvider, varsayilanSayfa } from "../auth";
 import { BildirimProvider } from "../components/Bildirim";
@@ -129,16 +130,109 @@ describe("Kod üretimi: ekranlar (örnek veri)", () => {
     await waitFor(() => expect(screen.queryByText("Dal main'in gerisinde")).not.toBeInTheDocument());
   });
 
+  it("B22: uygun mutasyon yoksa 'uygulanamaz' — zayıf test işareti yok, mutasyon listesi görünür", async () => {
+    await oturumAc("muhendis");
+    const s = mockVerisi().scriptler.find((x) => x.id === "scr-2")!;
+    s.zayif_test = false;
+    s.break_verify = { durum: "not_applicable", asamalar: [], neden: "Kırarak doğrulama uygulanamaz: testin alanı için mutasyon yok." };
+    uygulama("/kod/scr-2?sekme=kirarak-dogrula");
+    const kutu = await screen.findByTestId("kirma-uygulanamaz");
+    expect(kutu).toHaveTextContent("zayıf test işareti değildir");
+    expect(screen.getByTestId("kirma-durum")).toHaveTextContent("Uygulanamaz");
+    expect(screen.queryByText(/Zayıf test:/)).not.toBeInTheDocument();
+  });
+
+  it("B22: kirmaUyarla not_applicable ve mutasyonları uyarlar", () => {
+    expect(kirmaUyarla({ durum: "not_applicable", neden: "yok", asamalar: [] }, false)).toEqual({
+      durum: "not_applicable",
+      asamalar: [],
+      neden: "yok",
+      mutasyonlar: [],
+    });
+    const bv = kirmaUyarla(
+      {
+        durum: "passed",
+        asamalar: [],
+        mutasyonlar: [{ kod: "giris_karsilama_adi", ad: "Giriş: karşılama adı yanlış", sonuc: "yakalandi" }, { ad: "kodsuz" }],
+      },
+      false,
+    );
+    expect(bv.mutasyonlar).toEqual([{ kod: "giris_karsilama_adi", ad: "Giriş: karşılama adı yanlış", sonuc: "yakalandi" }]);
+  });
+
+  it("B23: dal geride işaretli değilken de açık PR'da 'Dalı main ile güncelle' core'a gider", async () => {
+    await oturumAc("muhendis");
+    const u = userEvent.setup();
+    const s = mockVerisi().scriptler.find((x) => x.id === "scr-2")!;
+    s.pr!.dal = { geride: false, guncelleme: null, neden: null };
+    uygulama("/kod/scr-2");
+    const dugme = await screen.findByRole("button", { name: "Dalı main ile güncelle" });
+    expect(dugme).not.toHaveAttribute("title"); // N6: açıklama yalnız düğme kapalıyken
+    expect(screen.queryByText("Dal main'in gerisinde")).not.toBeInTheDocument();
+    await u.click(dugme);
+    expect(await screen.findByText("Dal güncellemesi kuyruğa alındı.")).toBeInTheDocument();
+  });
+
+  it("B23: güncelleme sürerken 'Dalı main ile güncelle' kapalı", async () => {
+    await oturumAc("muhendis");
+    const s = mockVerisi().scriptler.find((x) => x.id === "scr-2")!;
+    s.pr!.dal = { geride: false, guncelleme: "queued", neden: null };
+    uygulama("/kod/scr-2");
+    const dugme = await screen.findByRole("button", { name: "Dalı main ile güncelle" });
+    expect(dugme).toBeDisabled();
+    expect(dugme).toHaveAttribute("title", "Dal güncellemesi sürüyor.");
+  });
+
+  it("N6: kırarak doğrulama sürerken 'Dalı main ile güncelle' kapalı", async () => {
+    await oturumAc("muhendis");
+    const s = mockVerisi().scriptler.find((x) => x.id === "scr-2")!;
+    s.pr!.dal = { geride: false, guncelleme: null, neden: null };
+    s.break_verify = { ...s.break_verify, durum: "running" };
+    uygulama("/kod/scr-2?sekme=pr");
+    const dugme = await screen.findByRole("button", { name: "Dalı main ile güncelle" });
+    expect(dugme).toBeDisabled();
+    expect(dugme.getAttribute("title")).toContain("Kırarak doğrulama sürüyor");
+  });
+
+  it("Ö3: mutasyon denendi ama etkisiz — 'etkisiz/uygulanamaz', zayıf değil, aşamalar kalır", async () => {
+    const bv = kirmaUyarla(
+      {
+        durum: "not_applicable",
+        neden: "Mutasyon etkisiz/uygulanamaz: …",
+        asamalar: [
+          { ad: "baseline", sonuc: "passed", run_id: "r1", zaman: null },
+          { ad: "broken", sonuc: "passed", run_id: "r2", zaman: null },
+          { ad: "restored", sonuc: "passed", run_id: "r3", zaman: null },
+        ],
+        mutasyonlar: [{ kod: "fiyat_p004_31", ad: "P-004 fiyatı 31,00 TL okunur", sonuc: "etkisiz" }],
+      },
+      false,
+    );
+    expect(bv.durum).toBe("not_applicable");
+    expect(bv.asamalar.map((a) => a.ad)).toEqual(["baseline", "broken", "restored"]);
+    expect(bv.mutasyonlar?.[0].sonuc).toBe("etkisiz");
+    await oturumAc("muhendis");
+    const s = mockVerisi().scriptler.find((x) => x.id === "scr-2")!;
+    s.zayif_test = false;
+    s.break_verify = bv;
+    uygulama("/kod/scr-2?sekme=kirarak-dogrula");
+    const kutu = await screen.findByTestId("kirma-uygulanamaz");
+    expect(kutu).toHaveTextContent("Mutasyon etkisiz/uygulanamaz");
+    expect(screen.getByTestId("kirma-durum")).toHaveTextContent("Mutasyon etkisiz");
+    expect(screen.getByTestId("kirma-mutasyonlar")).toHaveTextContent("Etkisiz");
+    expect(screen.queryByText(/Zayıf test:/)).not.toBeInTheDocument();
+  });
+
   it("zayıf test: kapı açık, uyarı açık kabulle merge edilir ve kabul notu core'a gider", async () => {
     await oturumAc("muhendis");
     const u = userEvent.setup();
     uygulama("/kod/scr-1?sekme=kirarak-dogrula");
-    expect(await screen.findByText(/Zayıf test: kırılmış uygulamada da yeşil kaldı\./)).toBeInTheDocument();
+    expect(await screen.findByText(/Zayıf test: testin doğruladığı alana uygun kural bozulduğu hâlde kırılmış uygulamada da yeşil kaldı\./)).toBeInTheDocument();
     await sekmeAc("Pull request");
     const kapi = screen.getByTestId("merge-kapisi");
     expect(kapi).toHaveTextContent("açık ✓");
     // Mock core gibi `merge_kabul_gerekli` gönderir; portal metni aynen gösterir.
-    expect(screen.getByTestId("merge-uyarilari")).toHaveTextContent("Zayıf test: kampanya kuralı bilerek bozulan uygulamada da yeşil kaldı (açık kabul gerekir).");
+    expect(screen.getByTestId("merge-uyarilari")).toHaveTextContent("Zayıf test: testin alanına uygun kural bilerek bozulan uygulamada da yeşil kaldı (açık kabul gerekir).");
     const dugme = screen.getByRole("button", { name: "Merge et" });
     expect(dugme).toHaveAttribute("aria-disabled", "true");
     expect(dugme).toHaveAttribute("title", "Önce uyarıyı kabul edin");

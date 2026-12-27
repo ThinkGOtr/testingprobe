@@ -26,6 +26,7 @@ from tp_core.config import get_settings
 from tp_core.features.codegen import depo as depolar
 from tp_core.features.codegen import platform as platformlar
 from tp_core.features.codegen.browser import AgentConfig, sayfa_adresi
+from tp_core.features.codegen.checks import onerilen_imza
 from tp_core.features.codegen.classify import GORUNEN_ADIMLAR
 from tp_core.features.codegen.ozet import ham_cikti, insan_ozeti
 from tp_core.features.codegen.service import (
@@ -382,7 +383,16 @@ def _break_verify(sc: Script, cg: ScriptCodegen) -> dict[str, Any]:
         {"ad": ad, "sonuc": "pending", "run_id": None, "zaman": None}
         for ad in ("baseline", "broken", "restored")
     ]
-    return {"durum": cg.break_durum, "asamalar": asamalar, "neden": kd.get("neden")}
+    if cg.break_durum == "not_applicable" and not kd.get("mutasyonlar"):
+        asamalar = []  # B22: koşu yapılmadı (uygun mutasyon yok)
+    return {
+        "durum": cg.break_durum,
+        "asamalar": asamalar,
+        "neden": kd.get("neden"),
+        # B22: denenen mutasyonlar `{kod, ad, sonuc: pending|yakalandi|yesil|etkisiz|hata}`;
+        # `etkisiz`: yeşil kaldı ama testin verisine uygulanabilirliği belirlenemedi (Ö3).
+        "mutasyonlar": list(kd.get("mutasyonlar") or []),
+    }
 
 
 log = logging.getLogger(__name__)
@@ -581,7 +591,16 @@ def serialize(
         "mode": cg.uretim_modu,
         # 013 §3.2: elle (kod üretimi ekranı) | otomatik (case onayı sonrası).
         "tetik": cg.tetik,
-        "engel": ({"tur": cg.engel_turu, "neden": cg.engel_nedeni} if cg.engel_turu else None),
+        "engel": (
+            {
+                "tur": cg.engel_turu,
+                "neden": cg.engel_nedeni,
+                # B14: eksik metot bulgularında modelin önerdiği metot imzaları (yoksa boş).
+                "onerilen_imzalar": onerilen_imzalar(cg.dogrulama),
+            }
+            if cg.engel_turu
+            else None
+        ),
         "olusturma": sc.olusturma.isoformat(),
         "hata": cg.engel_nedeni,
         # 013 §3.3 (K10) / §10: üretimde kullanılan test verisi değer özetleri (tuzlu HMAC,
@@ -590,6 +609,18 @@ def serialize(
         "veri_degisen": veri_degisen,
         "veri_degisti": bool(veri_degisen),
     }
+
+
+def onerilen_imzalar(dogrulama: Any) -> list[str]:
+    """B14: `missing_method` bulgularındaki önerilen metot imzaları (sırayla, tekrarsız)."""
+    out: list[str] = []
+    for b in dogrulama or []:
+        if not isinstance(b, Mapping) or b.get("tur") != "missing_method":
+            continue
+        imza = onerilen_imza(b.get("onerilen_imza"))
+        if imza and imza not in out:
+            out.append(imza)
+    return out
 
 
 def dogrulanmamis(sc: Script) -> bool:
@@ -728,6 +759,13 @@ def uyarilar(sc: Script, cg: ScriptCodegen) -> list[str]:
         out.append("Kırarak doğrulama henüz yapılmadı (merge öncesi önerilir).")
     if cg.break_durum == "weak":
         out.append("Zayıf test: uygulama kırıldığında test yeşil kaldı.")
+    if cg.break_durum == "not_applicable":
+        out.append(
+            "Mutasyon etkisiz/uygulanamaz: testin verisinin mutasyondan etkilendiği belirlenemedi "
+            "(zayıf test değil)."
+            if (sc.kirma_dogrulama or {}).get("mutasyonlar")
+            else "Kırarak doğrulama uygulanamaz: testin alanı için mutasyon yok (zayıf test değil)."
+        )
     return out
 
 

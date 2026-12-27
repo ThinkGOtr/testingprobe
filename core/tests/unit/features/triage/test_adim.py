@@ -151,3 +151,24 @@ def test_adimsiz_baslik_kaynaga_duser() -> None:
 )  # fmt: skip
 def test_cagri_argumanlari(satir: str, java: bool, args: list[Any] | None) -> None:
     assert cagri_argumanlari(satir, java=java) == args
+
+
+@pytest.mark.parametrize(
+    ("yorum", "beklenen"),
+    [
+        ("    // S2–S4 — Kullanıcı adını gir; Parolayı gir; Giriş yap", "steps[3].expected"),
+        ("    // S2, S4 — Kullanıcı adını gir; Giriş yap", "steps[3].expected"),
+        ("    // S2 — Bayi kullanıcısıyla giriş yap", "steps[1].expected"),
+    ],
+)
+def test_bilesik_cagri_araligi_son_adima_aittir(yorum: str, beklenen: str) -> None:
+    """B24: tek basılan bileşik çağrının yorumu `S2–S4` / `S2, S4`; hata grubun son adımına."""
+    kaynak = "\n".join(
+        [
+            "test('x', async ({ loginPage }) => {",
+            yorum,
+            '    await loginPage.login("bayi1", "Demo123!");',
+            "});",
+        ]
+    )
+    assert hata_alanlari(C3, kaynak=kaynak, satir=3) == frozenset({beklenen})

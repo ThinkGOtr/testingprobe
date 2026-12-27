@@ -259,6 +259,8 @@ export interface OnInceleme {
   zaman: string;
   /** Modelin inceleme özeti (enjeksiyon notları dahil); karar dayanağı değildir. */
   ozet?: string | null;
+  /** B11: özet özgün metne göredir; sonradan doküman düzeltmesiyle değişen maddeler ("AC3", "Açıklama"). */
+  ozet_sonra_degisen?: string[];
 }
 
 export interface GereksinimDetay extends Gereksinim {
@@ -407,6 +409,8 @@ export interface Bulgu {
   severity: "blocking" | "warning";
   mevcut_doc_text: string | null;
   suggested_doc_text: string | null;
+  /** B10: öneri istemci kapsamı eksik olduğu için geri tutulduysa nedeni (yoksa null/undefined). */
+  oneri_geri_tutuldu?: string | null;
   karar: BulguKarari | null;
   karar_metni: string | null;
   gerekce: string | null;
@@ -1163,6 +1167,24 @@ export interface YayinOnizleme {
   jira_browse_url?: string | null;
   /** Bu gereksinimin case'lerini içeren son yayın işi (core `son_yayin`); yenilemede sonuç kartı buradan çizilir. */
   son_yayin?: SonYayin | null;
+  /** B16: Xray hedefinde son bağlantı kontrolü (kısa önbellek); null → portal kontrolü ister. Jira hedefinde null. */
+  baglanti?: XrayBaglanti | null;
+}
+
+/** B16: Xray kimlik doğrulama denemesinin sonucu (core `publish.xray_baglanti` işi). */
+export interface XrayBaglanti {
+  ok: boolean;
+  /** `lisans` | `kimlik` | `erisim` | `yapilandirma`; başarılıysa null. */
+  sinif: string | null;
+  mesaj: string;
+  zaman: string | null;
+}
+
+/** B16: kimlik doğrulama hatası yayının tamamını durdurdu (case başına satır yok). */
+export interface YayinTopluHata {
+  tur: string;
+  sinif: string | null;
+  mesaj: string;
 }
 
 export interface SonYayin {
@@ -1172,6 +1194,7 @@ export interface SonYayin {
   sonuclar: YayinSonucKalemi[];
   hata: string | null;
   bitis: string | null;
+  toplu_hata?: YayinTopluHata | null;
 }
 
 export interface YayinSonucKalemi {
@@ -1186,6 +1209,8 @@ export interface YayinSonucKalemi {
 export interface YayinSonucu {
   hedef: YayinHedefi;
   sonuclar: YayinSonucKalemi[];
+  /** B16: kimlik doğrulama (Xray lisansı vb.) yayını başlamadan/ortasında durdurdu: tek hata. */
+  toplu_hata?: YayinTopluHata | null;
 }
 
 // ---------------------------------------------------------------- Kod üretimi
@@ -1274,9 +1299,22 @@ export interface MergeGirdisi {
 
 export type BreakAsamasi = "baseline" | "broken" | "restored";
 
+/** B22: kırarak doğrulamada denenen mutasyon (`break_campaign` ya da demo uygulama `TP_FAULT` kodu). */
+export interface KirmaMutasyonu {
+  kod: string;
+  ad: string;
+  /** `etkisiz` (Ö3): yeşil kaldı ama testin verisine uygulanabilirliği belirlenemedi (zayıf değil). */
+  sonuc: "pending" | "yakalandi" | "yesil" | "etkisiz" | "hata";
+}
+
 export interface BreakVerify {
-  /** `failed`: doğrulama tamamlanamadı (ör. bayraksız koşu kırmızı ya da ortam hatası). */
-  durum: "not_started" | "running" | "passed" | "weak" | "failed";
+  /**
+   * `failed`: doğrulama tamamlanamadı (ör. bayraksız koşu kırmızı ya da ortam hatası).
+   * `not_applicable` (B22): testin alanına uygun mutasyon yok — koşu yapılmaz, zayıf sayılmaz.
+   */
+  durum: "not_started" | "running" | "passed" | "weak" | "failed" | "not_applicable";
+  /** B22: alana göre seçilen mutasyonlar ve sonuçları (core gönderirse). */
+  mutasyonlar?: KirmaMutasyonu[];
   /** Tamamlanamadıysa ya da zayıfsa core'un nedeni. */
   neden?: string | null;
   asamalar: {
@@ -1311,8 +1349,11 @@ export interface Script {
   /** Kırarak doğrulamada uygulama kırıldığında da yeşil kaldı (core `script.zayif_test`). */
   zayif_test: boolean;
   break_verify: BreakVerify;
-  /** İnsana düşme nedeni (core `script_codegen.engel_turu`/`engel_nedeni`), yoksa null. */
-  engel: { tur: string; neden: string | null } | null;
+  /**
+   * İnsana düşme nedeni (core `script_codegen.engel_turu`/`engel_nedeni`), yoksa null. B14:
+   * `onerilen_imzalar` eksik metot bulgularında modelin önerdiği page object metot imzaları.
+   */
+  engel: { tur: string; neden: string | null; onerilen_imzalar?: string[] } | null;
   /** Yerel kontrolün sınıfı (liste rozeti: "defect adayı"); kontrol yapılmadıysa null. */
   yerel_sinif: YerelKontrolSinifi | null;
   /** Defect adayının triage kaydı (core `script.failure_id`); yoksa null/yok. */
@@ -3404,6 +3445,11 @@ export interface Kosu {
 export interface KontrolKulesi {
   /** `?ortam=` ile istendiyse core'un uyguladığı ortam kimliği; yoksa null. */
   ortam_suzgeci?: string | null;
+  /**
+   * Etkin model kipi (core `gateway.kip.uretim_kipi`): live | replay | record; null bilinmiyor,
+   * `undefined` eski core. Geçmiş REPLAY kayıtlarına dayanan metinler canlı kipte "eski" yazılır.
+   */
+  model_kipi?: "live" | "replay" | "record" | null;
 }
 
 export interface IsYaniti {

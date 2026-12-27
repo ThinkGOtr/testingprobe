@@ -195,15 +195,7 @@ def build_context(inp: r.RenderInput, platform: str, template_hash: str) -> dict
             "args": args,
         }
 
-    steps: list[dict[str, Any]] = []
-    for m in inp.mapping.get("step_mapping") or []:
-        sid = str(m.get("step_id"))
-        if steps and steps[-1]["sid"] == sid:
-            steps[-1]["calls"].append(cagri(m))
-            continue
-        eylem = (adimlar.get(sid) or {}).get("action") or ""
-        etiket = r._maskeli(f"{sid} — {eylem}", maske)
-        steps.append({"sid": sid, "label": etiket, "calls": [cagri(m)]})
+    steps = r.adim_gruplari(inp.mapping.get("step_mapping") or [], adimlar, maske, cagri)
     expects = [cagri(e) for e in inp.mapping.get("expects") or []]
     if not nesneler:
         raise r.RenderError("eşleme boş: render edilecek çağrı yok")
@@ -222,7 +214,7 @@ def build_context(inp: r.RenderInput, platform: str, template_hash: str) -> dict
         "case_hash": inp.case_hash,
         "mode": inp.mode or "-",
         "bundle_hash": inp.bundle_hash or "-",
-        "mapping_hash": r.mapping_hash(inp.mapping),
+        "mapping_hash": r.girdi_mapping_hash(inp),
         "template_hash": template_hash,
         "ajan": "verify_and_map" if web else "verify_and_map_app",
         "platform": platform,

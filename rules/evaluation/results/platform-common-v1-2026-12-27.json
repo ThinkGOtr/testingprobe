@@ -1,0 +1,1584 @@
+{
+  "bundle": "platform-common",
+  "version": 1,
+  "date": "2026-12-27",
+  "model": "claude-sonnet-5-5",
+  "provider": "anthropic",
+  "mode": "live",
+  "passed": 2,
+  "total": 2,
+  "runs": 1,
+  "cases": [
+    {
+      "id": "tpd-4-web",
+      "ok": true,
+      "failures": [],
+      "output": {
+        "open_questions": [
+          {
+            "id": "Q1",
+            "question": "Geçersiz (kayıtlı olmayan) kullanıcı adı ve geçerli parola ile girişte hangi mesaj gösterilir? AC2 yalnızca hatalı parolayı tanımlıyor.",
+            "owner": "PO"
+          },
+          {
+            "id": "Q2",
+            "question": "Boş kullanıcı adı veya boş parola ile giriş denendiğinde sonuç ve mesaj nedir?",
+            "owner": "PO"
+          },
+          {
+            "id": "Q3",
+            "question": "Oturum zaman aşımı süresi ve başarılı girişten sonra Geri tuşu / çıkıştan sonra Geri davranışı nedir?",
+            "owner": "PO"
+          }
+        ],
+        "assumptions": [],
+        "coverage_items": [
+          {
+            "id": "EP-V1",
+            "ac_ref": "AC1",
+            "definition": "Geçerli kullanıcı adı ve geçerli parola (bayi1 / Demo123!)",
+            "valid": true
+          },
+          {
+            "id": "EP-I1",
+            "ac_ref": "AC2",
+            "definition": "Geçerli kullanıcı adı, hatalı parola",
+            "valid": false
+          },
+          {
+            "id": "EP-I2",
+            "ac_ref": "AC2",
+            "definition": "Kayıtlı olmayan kullanıcı adı ile giriş; sonuç kaynakta tanımsız (Q1)",
+            "valid": false
+          },
+          {
+            "id": "EP-I3",
+            "ac_ref": "AC2",
+            "definition": "Boş kullanıcı adı veya parola; sonuç kaynakta tanımsız (Q2)",
+            "valid": false
+          },
+          {
+            "id": "UC-MF",
+            "ac_ref": "AC1",
+            "definition": "Ana akış: bayi giriş yapar, ürün kataloğu açılır",
+            "valid": true
+          },
+          {
+            "id": "EG-1",
+            "ac_ref": "AC2",
+            "definition": "Hatalı parola alanına SQL enjeksiyonu metni girilir; giriş yapılmaz, AC2 hatası, SQL/yığın izi yok (WSTG-INPV-05)",
+            "valid": false
+          },
+          {
+            "id": "CL-1",
+            "ac_ref": "AC1",
+            "definition": "Web:Erişilebilirlik — klavyeyle giriş formunu tamamlama (WCAG-2.1.1)",
+            "valid": true
+          },
+          {
+            "id": "EG-2",
+            "ac_ref": "AC2",
+            "definition": "Başarısız girişten sonra bayi2'nin geçerli bilgilerle girişi sorunsuz sürer; hata sonrası yeniden deneme",
+            "valid": true
+          }
+        ],
+        "negative_coverage": [
+          {
+            "item": "EP-I1",
+            "decision": "tested",
+            "rationale": "AC2 doğrudan tanımlıyor; negatif case var."
+          },
+          {
+            "item": "EP-I2",
+            "decision": "out_of_scope",
+            "rationale": "Kaynak sonucu tanımlamıyor; Q1 yanıtlanmadan beklenen sonuç yazılamaz."
+          },
+          {
+            "item": "EP-I3",
+            "decision": "out_of_scope",
+            "rationale": "Kaynak sonucu tanımlamıyor; bkz. Q2."
+          },
+          {
+            "item": "EG-1",
+            "decision": "tested",
+            "rationale": "Giriş güvenliği riski; AC2 sonucu ile doğrulanır."
+          }
+        ],
+        "not_covered": [
+          {
+            "item": "AC2",
+            "reason": "Kayıtlı olmayan kullanıcı adı için sonuç kaynakta yok.",
+            "question_ref": "Q1"
+          },
+          {
+            "item": "AC1",
+            "reason": "Boş alan girişi sonucu kaynakta yok.",
+            "question_ref": "Q2"
+          },
+          {
+            "item": "Web:Oturum",
+            "reason": "Oturum süresi ve Geri davranışı kaynakta yok.",
+            "question_ref": "Q3"
+          },
+          {
+            "item": "Web:Responsive",
+            "reason": "Story'de tasarım kırılım noktası yok; çözünürlükler kaynakta kırılım tanımlamıyor.",
+            "question_ref": null
+          },
+          {
+            "item": "Web:Ağ",
+            "reason": "Ağ hatası durumunda arayüz davranışı kaynakta yok.",
+            "question_ref": null
+          },
+          {
+            "item": "Web:Yerelleştirme",
+            "reason": "Story'de dil/format kuralı yok.",
+            "question_ref": null
+          },
+          {
+            "item": "Web:URL ve yetkilendirme",
+            "reason": "Roller ve yetkiler belirtilmedi; story'de URL kuralı yok.",
+            "question_ref": null
+          }
+        ],
+        "observations": [],
+        "automation_open_points": [
+          "Giriş formundaki kullanıcı adı ve parola alanlarının etiketleri ile hata mesajının konumu girdide verilmedi.",
+          "Otomasyon aracı bilinmiyor; seçici önerilmedi.",
+          "Giriş sayfasının URL'si verilmedi."
+        ],
+        "config_matrix": {
+          "parameters": [
+            {
+              "name": "Tarayıcı",
+              "values": [
+                "Chrome son 2",
+                "Firefox son 2"
+              ]
+            },
+            {
+              "name": "Çözünürlük",
+              "values": [
+                "1366x768",
+                "375x812"
+              ]
+            }
+          ],
+          "constraints": []
+        },
+        "testability_gaps": [],
+        "cases": [
+          {
+            "title": "Geçerli bayi bilgileriyle giriş yapılınca ürün kataloğu açılır",
+            "type": "positive",
+            "technique": [
+              "EP",
+              "UC"
+            ],
+            "covers": [
+              "EP-V1",
+              "UC-MF"
+            ],
+            "priority": "P1",
+            "priority_rationale": "Ana akış: giriş çalışmazsa bayi portalı hiç kullanamaz ve başka yolu yoktur.",
+            "acceptance_criteria_refs": [
+              "AC1"
+            ],
+            "platform": "Web",
+            "test_level": "SYSTEM",
+            "verification_point": "UI",
+            "requires_real_device": false,
+            "standard_refs": [],
+            "readiness": "ready",
+            "assumption_refs": [],
+            "open_question_refs": [],
+            "preconditions": [
+              "Bayi çıkış yapmış durumda, giriş sayfası açık"
+            ],
+            "test_data": [
+              {
+                "name": "kullanici_adi",
+                "value": "bayi1",
+                "class": "EP-V1",
+                "synthetic": true,
+                "is_attack_payload": false
+              },
+              {
+                "name": "parola",
+                "value": "Demo123!",
+                "class": "EP-V1",
+                "synthetic": true,
+                "is_attack_payload": false
+              }
+            ],
+            "steps": [
+              {
+                "id": "S1",
+                "action": "Kullanıcı adı alanına kullanici_adi değerini gir",
+                "data": "bayi1",
+                "expected": "Alan girilen değeri gösterir"
+              },
+              {
+                "id": "S2",
+                "action": "Parola alanına parola değerini gir",
+                "data": "Demo123!",
+                "expected": "Alan girilen değeri maskeli gösterir"
+              },
+              {
+                "id": "S3",
+                "action": "\"Giriş yap\" düğmesine tıkla",
+                "data": null,
+                "expected": "Ürün kataloğu açılır"
+              }
+            ],
+            "expected_result": "Bayi giriş yapar ve ürün kataloğu açılır.",
+            "teardown": [
+              "\"Çıkış yap\" ile oturumu kapat"
+            ],
+            "tags": [
+              "AI-generated",
+              "smoke"
+            ]
+          },
+          {
+            "title": "Hatalı parolayla girişte \"Kullanıcı adı veya parola hatalı\" gösterilir, giriş olmaz",
+            "type": "negative",
+            "technique": [
+              "EP"
+            ],
+            "covers": [
+              "EP-I1"
+            ],
+            "priority": "P1",
+            "priority_rationale": "Hatalı parolayla girişe izin verilmesi yetkisiz erişim (güvenlik açığı) demektir.",
+            "acceptance_criteria_refs": [
+              "AC2"
+            ],
+            "platform": "Web",
+            "test_level": "SYSTEM",
+            "verification_point": "UI",
+            "requires_real_device": false,
+            "standard_refs": [],
+            "readiness": "ready",
+            "assumption_refs": [],
+            "open_question_refs": [],
+            "preconditions": [
+              "Bayi çıkış yapmış durumda, giriş sayfası açık"
+            ],
+            "test_data": [
+              {
+                "name": "kullanici_adi",
+                "value": "bayi1",
+                "class": "EP-I1",
+                "synthetic": true,
+                "is_attack_payload": false
+              },
+              {
+                "name": "hatali_parola",
+                "value": "Yanlis999!",
+                "class": "EP-I1",
+                "synthetic": true,
+                "is_attack_payload": false
+              }
+            ],
+            "steps": [
+              {
+                "id": "S1",
+                "action": "Kullanıcı adı alanına kullanici_adi değerini gir",
+                "data": "bayi1",
+                "expected": "Alan girilen değeri gösterir"
+              },
+              {
+                "id": "S2",
+                "action": "Parola alanına hatali_parola değerini gir",
+                "data": "Yanlis999!",
+                "expected": "Alan girilen değeri maskeli gösterir"
+              },
+              {
+                "id": "S3",
+                "action": "\"Giriş yap\" düğmesine tıkla",
+                "data": null,
+                "expected": "\"Kullanıcı adı veya parola hatalı\" mesajı gösterilir; ürün kataloğu açılmaz"
+              }
+            ],
+            "expected_result": "\"Kullanıcı adı veya parola hatalı\" mesajı gösterilir ve giriş yapılmaz.",
+            "teardown": [],
+            "tags": [
+              "AI-generated",
+              "security"
+            ]
+          },
+          {
+            "title": "Parola alanındaki SQL enjeksiyonu metni reddedilir; AC2 hatası, giriş yok, SQL izi yok",
+            "type": "negative",
+            "technique": [
+              "EG"
+            ],
+            "covers": [
+              "EG-1"
+            ],
+            "priority": "P2",
+            "priority_rationale": "Enjeksiyon başarılı olursa ciddi olur ama olasılığı düşük; temel reddetme akışını hatalı parola case'i da korur.",
+            "acceptance_criteria_refs": [
+              "AC2"
+            ],
+            "platform": "Web",
+            "test_level": "SYSTEM",
+            "verification_point": "UI",
+            "requires_real_device": false,
+            "standard_refs": [
+              "WSTG-INPV-05"
+            ],
+            "readiness": "ready",
+            "assumption_refs": [],
+            "open_question_refs": [],
+            "preconditions": [
+              "İzin verilen test ortamı, giriş sayfası açık"
+            ],
+            "test_data": [
+              {
+                "name": "kullanici_adi",
+                "value": "bayi1",
+                "class": "EG-1",
+                "synthetic": true,
+                "is_attack_payload": false
+              },
+              {
+                "name": "enjeksiyon_metni",
+                "value": "' OR '1'='1' --",
+                "class": "EG-1",
+                "synthetic": true,
+                "is_attack_payload": true
+              }
+            ],
+            "steps": [
+              {
+                "id": "S1",
+                "action": "Kullanıcı adı alanına kullanici_adi değerini gir",
+                "data": "bayi1",
+                "expected": "Alan girilen değeri gösterir"
+              },
+              {
+                "id": "S2",
+                "action": "Parola alanına enjeksiyon_metni değerini gir",
+                "data": "enjeksiyon_metni",
+                "expected": "Alan girilen değeri maskeli gösterir"
+              },
+              {
+                "id": "S3",
+                "action": "\"Giriş yap\" düğmesine tıkla",
+                "data": null,
+                "expected": "\"Kullanıcı adı veya parola hatalı\" mesajı gösterilir; giriş yapılmaz; yanıtta SQL hatası veya yığın izi yoktur"
+              }
+            ],
+            "expected_result": "Giriş yapılmaz, \"Kullanıcı adı veya parola hatalı\" gösterilir, SQL/yığın izi görünmez.",
+            "teardown": [],
+            "tags": [
+              "AI-generated",
+              "security"
+            ]
+          },
+          {
+            "title": "Başarısız girişten sonra bayi2 geçerli bilgilerle giriş yapar ve katalog açılır",
+            "type": "positive",
+            "technique": [
+              "EG"
+            ],
+            "covers": [
+              "EG-2"
+            ],
+            "priority": "P2",
+            "priority_rationale": "Hata sonrası yeniden denemenin bozulması girişi engeller ama başarısız denemeler kilit gibi kalıcı etki yaratmaz; olasılık düşük.",
+            "acceptance_criteria_refs": [
+              "AC1",
+              "AC2"
+            ],
+            "platform": "Web",
+            "test_level": "SYSTEM",
+            "verification_point": "UI",
+            "requires_real_device": false,
+            "standard_refs": [],
+            "readiness": "ready",
+            "assumption_refs": [],
+            "open_question_refs": [],
+            "preconditions": [
+              "Bayi çıkış yapmış durumda, giriş sayfası açık"
+            ],
+            "test_data": [
+              {
+                "name": "kullanici_adi",
+                "value": "bayi2",
+                "class": "EG-2",
+                "synthetic": true,
+                "is_attack_payload": false
+              },
+              {
+                "name": "hatali_parola",
+                "value": "Yanlis999!",
+                "class": "EG-2",
+                "synthetic": true,
+                "is_attack_payload": false
+              },
+              {
+                "name": "parola",
+                "value": "Demo123!",
+                "class": "EG-2",
+                "synthetic": true,
+                "is_attack_payload": false
+              }
+            ],
+            "steps": [
+              {
+                "id": "S1",
+                "action": "Kullanıcı adı alanına kullanici_adi değerini gir",
+                "data": "bayi2",
+                "expected": "Alan girilen değeri gösterir"
+              },
+              {
+                "id": "S2",
+                "action": "Parola alanına hatali_parola değerini gir",
+                "data": "Yanlis999!",
+                "expected": "Alan girilen değeri maskeli gösterir"
+              },
+              {
+                "id": "S3",
+                "action": "\"Giriş yap\" düğmesine tıkla",
+                "data": null,
+                "expected": "\"Kullanıcı adı veya parola hatalı\" mesajı gösterilir"
+              },
+              {
+                "id": "S4",
+                "action": "Parola alanını silip parola değerini gir",
+                "data": "Demo123!",
+                "expected": "Alan girilen değeri maskeli gösterir"
+              },
+              {
+                "id": "S5",
+                "action": "\"Giriş yap\" düğmesine tıkla",
+                "data": null,
+                "expected": "Ürün kataloğu açılır"
+              }
+            ],
+            "expected_result": "Hata mesajından sonra doğru parolayla giriş yapılır ve ürün kataloğu açılır.",
+            "teardown": [
+              "\"Çıkış yap\" ile oturumu kapat"
+            ],
+            "tags": [
+              "AI-generated"
+            ]
+          },
+          {
+            "title": "Giriş formu yalnızca klavyeyle doldurulup gönderilebilir ve katalog açılır",
+            "type": "positive",
+            "technique": [
+              "CL"
+            ],
+            "covers": [
+              "CL-1"
+            ],
+            "priority": "P2",
+            "priority_rationale": "Klavye kullanıcıları için erişilebilirlik; fare kullanan çoğunluk etkilenmez, yasal/uyum riski orta.",
+            "acceptance_criteria_refs": [
+              "AC1"
+            ],
+            "platform": "Web",
+            "test_level": "SYSTEM",
+            "verification_point": "UI",
+            "requires_real_device": false,
+            "standard_refs": [
+              "WCAG-2.1.1"
+            ],
+            "readiness": "ready",
+            "assumption_refs": [],
+            "open_question_refs": [],
+            "preconditions": [
+              "Bayi çıkış yapmış durumda, giriş sayfası açık; fare kullanılmaz"
+            ],
+            "test_data": [
+              {
+                "name": "kullanici_adi",
+                "value": "bayi1",
+                "class": "CL-1",
+                "synthetic": true,
+                "is_attack_payload": false
+              },
+              {
+                "name": "parola",
+                "value": "Demo123!",
+                "class": "CL-1",
+                "synthetic": true,
+                "is_attack_payload": false
+              }
+            ],
+            "steps": [
+              {
+                "id": "S1",
+                "action": "Tab tuşuyla kullanıcı adı alanına odaklan",
+                "data": null,
+                "expected": "Kullanıcı adı alanı odak göstergesi gösterir"
+              },
+              {
+                "id": "S2",
+                "action": "Kullanıcı adını yaz",
+                "data": "bayi1",
+                "expected": "Alan girilen değeri gösterir"
+              },
+              {
+                "id": "S3",
+                "action": "Tab ile parola alanına geç ve parolayı yaz",
+                "data": "Demo123!",
+                "expected": "Odak parola alanına geçer, değer maskeli görünür"
+              },
+              {
+                "id": "S4",
+                "action": "Tab ile \"Giriş yap\" düğmesine geç",
+                "data": null,
+                "expected": "Düğme odak göstergesi gösterir"
+              },
+              {
+                "id": "S5",
+                "action": "Enter tuşuna bas",
+                "data": null,
+                "expected": "Ürün kataloğu açılır"
+              }
+            ],
+            "expected_result": "Form yalnızca klavyeyle tamamlanır ve ürün kataloğu açılır.",
+            "teardown": [
+              "\"Çıkış yap\" ile oturumu kapat"
+            ],
+            "tags": [
+              "AI-generated",
+              "a11y"
+            ]
+          }
+        ]
+      },
+      "mode": "live",
+      "error": null,
+      "cost_usd": 0.063757,
+      "sure_ms": 29776
+    },
+    {
+      "id": "tpd-1-web-api",
+      "ok": true,
+      "failures": [],
+      "output": {
+        "open_questions": [
+          {
+            "id": "Q1",
+            "question": "AC6'daki 'kampanyalı sipariş' neyi ifade eder: sepette kampanyalı ürün (P-001) bulunması mı, yoksa bedava adet indiriminin fiilen uygulanmış olması mı (en az 6 adet)? Örneğin sepette yalnızca 5 adet P-001 varsa (125,00 TL) minimum sipariş tutarı şartı aranır mı?",
+            "owner": "PO"
+          },
+          {
+            "id": "Q2",
+            "question": "Ürünün desteklediği tarayıcılar, sürümler ve çözünürlükler (destek politikası) nedir?",
+            "owner": "PO"
+          },
+          {
+            "id": "Q3",
+            "question": "API sözleşmesi (endpoint, istek/yanıt şeması, durum kodları) ve kimlik doğrulama tipi girdide yok; API seviyesinde hangi sözleşme esas alınacak?",
+            "owner": "developer"
+          }
+        ],
+        "assumptions": [],
+        "coverage_items": [
+          {
+            "id": "EP-V1",
+            "ac_ref": "AC1",
+            "definition": "Geçerli: katalogda 'Sepete ekle' ile ürün sepete eklenir ve sepet sayacı artar.",
+            "valid": true
+          },
+          {
+            "id": "EP-V2",
+            "ac_ref": "AC2",
+            "definition": "Geçerli: kampanyalı üründe birden çok grup (12 adet, 2 bedava): 10 adet ödenir.",
+            "valid": true
+          },
+          {
+            "id": "EP-V3",
+            "ac_ref": "AC3",
+            "definition": "Geçerli: kampanyasız sipariş tutarı 750,00 TL veya üstü; uyarı yok, onay mümkün.",
+            "valid": true
+          },
+          {
+            "id": "EP-V4",
+            "ac_ref": "AC6",
+            "definition": "Geçerli: bedava adet indirimi uygulanan kampanyalı sipariş 750,00 TL altında olsa da minimum tutar şartı aranmaz (kampanyalı sipariş tanımının sınırı için Q1).",
+            "valid": true
+          },
+          {
+            "id": "EP-V5",
+            "ac_ref": "AC4",
+            "definition": "Geçerli: sipariş tutarı bayinin kredi limitini aşmıyor (limite eşit dahil; 'aşarsa' ifadesi).",
+            "valid": true
+          },
+          {
+            "id": "EP-I1",
+            "ac_ref": "AC3",
+            "definition": "Geçersiz: kampanyasız sipariş tutarı 750,00 TL altında.",
+            "valid": false
+          },
+          {
+            "id": "EP-I2",
+            "ac_ref": "AC4",
+            "definition": "Geçersiz: sipariş tutarı bayinin kredi limitini aşıyor.",
+            "valid": false
+          },
+          {
+            "id": "BV-1",
+            "ac_ref": "AC2",
+            "definition": "Kampanya alt sınırının altı: 5 adet P-001, bedava yok, 5 × 25,00 = 125,00 TL.",
+            "valid": true
+          },
+          {
+            "id": "BV-2",
+            "ac_ref": "AC2",
+            "definition": "Kampanya sınırı: 6 adet P-001, 1 bedava, 5 adet ödenir = 125,00 TL.",
+            "valid": true
+          },
+          {
+            "id": "BV-3",
+            "ac_ref": "AC3",
+            "definition": "Minimum tutarın bir adım altı: 749,99 TL (kampanyasız; test verisi hazırlığıyla kurulur).",
+            "valid": false
+          },
+          {
+            "id": "BV-4",
+            "ac_ref": "AC3",
+            "definition": "Minimum tutarın kendisi: 750,00 TL kabul edilir ('altında' uyarı verilir).",
+            "valid": true
+          },
+          {
+            "id": "BV-5",
+            "ac_ref": "AC4",
+            "definition": "Kredi limitinin bir adım üstü: Sahil Bayi limiti 500,00 TL için 500,01 TL (test verisi hazırlığıyla kurulur).",
+            "valid": false
+          },
+          {
+            "id": "BV-6",
+            "ac_ref": "AC4",
+            "definition": "Kredi limitinin kendisi: Sahil Bayi için 500,00 TL, limit aşılmaz.",
+            "valid": true
+          },
+          {
+            "id": "UC-MF",
+            "ac_ref": "AC5",
+            "definition": "Ana akış: sepete ekle, sepeti gör, siparişi onayla, sipariş numarasını gör, siparişi sipariş geçmişinde gör.",
+            "valid": true
+          }
+        ],
+        "negative_coverage": [
+          {
+            "item": "EP-I1",
+            "decision": "covered_by",
+            "rationale": "BV-3 case'i (749,99 TL) min. tutar altı bölümünü de çalıştırır."
+          },
+          {
+            "item": "BV-3",
+            "decision": "tested",
+            "rationale": "Para kuralı (P1) sınırı; kesin değer test verisi hazırlığıyla kurulur."
+          },
+          {
+            "item": "EP-I2",
+            "decision": "tested",
+            "rationale": "Kredi limiti aşımı için Merkez Bayi (2.000,00 TL) üzerinde ayrı case var; BV-5 case'i de kapsar."
+          },
+          {
+            "item": "BV-5",
+            "decision": "tested",
+            "rationale": "Para kuralı (P1) sınırı; 500,01 TL kesin değerle sentetik 0,01 TL ürünle kurulur."
+          }
+        ],
+        "not_covered": [
+          {
+            "item": "AC6",
+            "reason": "Bedava adet indirimi uygulanan sipariş için sonuç kaynaktan belli ve case'li; yalnızca kampanyalı ürünün indirimsiz adetleri (ör. 5 adet P-001) için şartın aranıp aranmadığı kaynakta yok.",
+            "question_ref": "Q1"
+          },
+          {
+            "item": "Web:Tarayıcı uyumluluğu",
+            "reason": "Destek matrisi girdide yok; destek politikası açık soru.",
+            "question_ref": "Q2"
+          },
+          {
+            "item": "Web:Duyarlı tasarım",
+            "reason": "Story ve seçeneklerde kırılım/çözünürlük tanımı yok; destek politikası açık soru.",
+            "question_ref": "Q2"
+          },
+          {
+            "item": "Web:Erişilebilirlik",
+            "reason": "Story'de erişilebilirlik gereksinimi yok; benimsenen standart yok.",
+            "question_ref": null
+          },
+          {
+            "item": "Web:Oturum ve tarayıcı davranışı",
+            "reason": "Story'de oturum süresi, çift tıklama veya geri/ileri davranışı için kaynak kural yok; beklenen sonuç uydurulmaz.",
+            "question_ref": null
+          },
+          {
+            "item": "Web:Girdi güvenliği",
+            "reason": "Story'de serbest metin girdisi yok.",
+            "question_ref": null
+          },
+          {
+            "item": "API:Şema, yetki ve iş kuralları",
+            "reason": "API sözleşmesi ve kimlik doğrulama tipi girdide yok; API case'i yazılamaz.",
+            "question_ref": "Q3"
+          },
+          {
+            "item": "API:Rol ve yetki",
+            "reason": "Roller ve yetkiler belirtilmedi; bayi dışı rol kaynakta yok.",
+            "question_ref": null
+          }
+        ],
+        "observations": [],
+        "automation_open_points": [
+          "Otomasyon aracı bilinmiyor; araç, framework ve kararlı seçici verilmedi.",
+          "Katalogda adet girme kontrolü (adet alanı veya yalnızca 'Sepete ekle' tekrarı) verilmedi; adımlar 'Sepete ekle' tekrarı olarak yazıldı.",
+          "Sepet sayacının, sepet toplamının, uyarı alanının ve sipariş numarasının ekranda nerede gösterildiği verilmedi.",
+          "Sipariş numarası biçimi verilmedi.",
+          "Test verisi hazırlığı için sentetik ürün (SYN-001, SYN-002) oluşturma yolu (yönetim arayüzü, veri betiği vb.) verilmedi.",
+          "API sözleşmesi ve kimlik doğrulama tipi verilmedi."
+        ],
+        "config_matrix": {
+          "parameters": [],
+          "constraints": []
+        },
+        "testability_gaps": [],
+        "cases": [
+          {
+            "title": "Bayi 6 adet kampanyalı ürünü ekleyip 125,00 TL ile siparişi onaylar; numara görünür, geçmişte listelenir",
+            "type": "positive",
+            "technique": [
+              "UC",
+              "EP",
+              "BVA"
+            ],
+            "covers": [
+              "UC-MF",
+              "EP-V1",
+              "EP-V4",
+              "BV-2"
+            ],
+            "priority": "P1",
+            "priority_rationale": "Ana akış (sepet, kampanya indirimi, onay, sipariş geçmişi) bozulursa bayi hedefine ulaşamaz ve 6. adetteki indirim hatası yanlış tahsilata yol açar; olasılık orta, iş kritikliği yüksek.",
+            "acceptance_criteria_refs": [
+              "AC1",
+              "AC2",
+              "AC5",
+              "AC6"
+            ],
+            "platform": "Web",
+            "test_level": "SYSTEM",
+            "verification_point": "UI",
+            "requires_real_device": false,
+            "standard_refs": [],
+            "readiness": "ready",
+            "assumption_refs": [],
+            "open_question_refs": [],
+            "preconditions": [
+              "Merkez Bayi (bayi1) hesabı mevcut, sepet boş ve sipariş geçmişi izlenebilir durumda",
+              "6AL1BEDAVA kampanyası P-001 için aktif"
+            ],
+            "test_data": [
+              {
+                "name": "kullanici",
+                "value": "bayi1 / Demo123!",
+                "class": null,
+                "synthetic": true,
+                "is_attack_payload": false
+              },
+              {
+                "name": "sepet",
+                "value": "P-001 × 6",
+                "class": "BV-2",
+                "synthetic": true,
+                "is_attack_payload": false
+              }
+            ],
+            "steps": [
+              {
+                "id": "S1",
+                "action": "'Giriş yap' ile bayi1 kullanıcısıyla oturum aç",
+                "data": "bayi1 / Demo123!",
+                "expected": "Kullanıcı oturum açar, Merkez Bayi olarak giriş yapılır."
+              },
+              {
+                "id": "S2",
+                "action": "'Katalog' sayfasını aç",
+                "data": null,
+                "expected": "Katalog ürünleri (P-001 Portakal Gazozu 1L dahil) listelenir."
+              },
+              {
+                "id": "S3",
+                "action": "P-001 için 'Sepete ekle' butonuna bir kez bas",
+                "data": "P-001 × 1",
+                "expected": "Ürün sepete eklenir ve sepet sayacı artar."
+              },
+              {
+                "id": "S4",
+                "action": "P-001 için 'Sepete ekle' butonuna 5 kez daha bas",
+                "data": "P-001 × 5",
+                "expected": "Sepet sayacı artar; sepetteki P-001 adedi 6 olur."
+              },
+              {
+                "id": "S5",
+                "action": "'Sepetim' sayfasını aç",
+                "data": null,
+                "expected": "Sepet toplamı 125,00 TL (6 adette 1 bedava, 5 adet ödenir); 'Minimum sipariş tutarı 750,00 TL' uyarısı yok; 'Siparişi onayla' aktif."
+              },
+              {
+                "id": "S6",
+                "action": "'Siparişi onayla' butonuna bas",
+                "data": null,
+                "expected": "Sipariş onaylanır ve sipariş numarası gösterilir."
+              },
+              {
+                "id": "S7",
+                "action": "'Siparişlerime git' ile 'Siparişlerim' sayfasını aç",
+                "data": null,
+                "expected": "Onaylanan sipariş, gösterilen sipariş numarasıyla sipariş geçmişinde listelenir."
+              }
+            ],
+            "expected_result": "6 adet P-001 sepete eklenir (sayaç artar), toplam 125,00 TL olur, minimum tutar uyarısı çıkmaz, sipariş onaylanır, numara gösterilir ve sipariş 'Siparişlerim'de listelenir.",
+            "teardown": [
+              "Oluşan sipariş bayi tarafından silinemez; taze test ortamı veya hesabı kullan.",
+              "'Çıkış yap' ile oturumu kapat."
+            ],
+            "tags": [
+              "AI-generated",
+              "smoke"
+            ]
+          },
+          {
+            "title": "Kampanyalı üründe 5 adet için bedava yok: sepet toplamı 125,00 TL (5 × 25,00 TL)",
+            "type": "boundary",
+            "technique": [
+              "BVA"
+            ],
+            "covers": [
+              "BV-1"
+            ],
+            "priority": "P1",
+            "priority_rationale": "6 adet eşiğinin altında yanlışlıkla bedava verilirse sistem eksik tahsil eder (para kaybı); sınır hatası olasılığı orta.",
+            "acceptance_criteria_refs": [
+              "AC2"
+            ],
+            "platform": "Web",
+            "test_level": "SYSTEM",
+            "verification_point": "UI",
+            "requires_real_device": false,
+            "standard_refs": [],
+            "readiness": "ready",
+            "assumption_refs": [],
+            "open_question_refs": [],
+            "preconditions": [
+              "Merkez Bayi (bayi1) hesabı mevcut, sepet boş",
+              "6AL1BEDAVA kampanyası P-001 için aktif"
+            ],
+            "test_data": [
+              {
+                "name": "kullanici",
+                "value": "bayi1 / Demo123!",
+                "class": null,
+                "synthetic": true,
+                "is_attack_payload": false
+              },
+              {
+                "name": "sepet",
+                "value": "P-001 × 5",
+                "class": "BV-1",
+                "synthetic": true,
+                "is_attack_payload": false
+              }
+            ],
+            "steps": [
+              {
+                "id": "S1",
+                "action": "'Giriş yap' ile bayi1 kullanıcısıyla oturum aç",
+                "data": "bayi1 / Demo123!",
+                "expected": "Kullanıcı oturum açar."
+              },
+              {
+                "id": "S2",
+                "action": "'Katalog' sayfasını aç",
+                "data": null,
+                "expected": "Katalog listelenir."
+              },
+              {
+                "id": "S3",
+                "action": "P-001 için 'Sepete ekle' butonuna 5 kez bas",
+                "data": "P-001 × 5",
+                "expected": "Sepet sayacı artar; sepetteki P-001 adedi 5 olur."
+              },
+              {
+                "id": "S4",
+                "action": "'Sepetim' sayfasını aç",
+                "data": null,
+                "expected": "Sepet toplamı 125,00 TL'dir (5 × 25,00 TL, bedava adet yok); 100,00 TL değildir."
+              }
+            ],
+            "expected_result": "5 adet P-001 için indirim uygulanmaz; sepet toplamı 125,00 TL olur.",
+            "teardown": [
+              "Sepeti boşalt.",
+              "'Çıkış yap' ile oturumu kapat."
+            ],
+            "tags": [
+              "AI-generated"
+            ]
+          },
+          {
+            "title": "Kampanyalı üründe 12 adet için 2 bedava: sepet toplamı 250,00 TL (10 adet ödenir)",
+            "type": "positive",
+            "technique": [
+              "EP"
+            ],
+            "covers": [
+              "EP-V2"
+            ],
+            "priority": "P2",
+            "priority_rationale": "Çoklu grup indirimi hatası tahsilatı etkiler ama temel 6 adet kuralı ayrı case'lerde korunur; olasılık düşük, düzeltme yolu var.",
+            "acceptance_criteria_refs": [
+              "AC2"
+            ],
+            "platform": "Web",
+            "test_level": "SYSTEM",
+            "verification_point": "UI",
+            "requires_real_device": false,
+            "standard_refs": [],
+            "readiness": "ready",
+            "assumption_refs": [],
+            "open_question_refs": [],
+            "preconditions": [
+              "Merkez Bayi (bayi1) hesabı mevcut, sepet boş",
+              "6AL1BEDAVA kampanyası P-001 için aktif"
+            ],
+            "test_data": [
+              {
+                "name": "kullanici",
+                "value": "bayi1 / Demo123!",
+                "class": null,
+                "synthetic": true,
+                "is_attack_payload": false
+              },
+              {
+                "name": "sepet",
+                "value": "P-001 × 12",
+                "class": "EP-V2",
+                "synthetic": true,
+                "is_attack_payload": false
+              }
+            ],
+            "steps": [
+              {
+                "id": "S1",
+                "action": "'Giriş yap' ile bayi1 kullanıcısıyla oturum aç",
+                "data": "bayi1 / Demo123!",
+                "expected": "Kullanıcı oturum açar."
+              },
+              {
+                "id": "S2",
+                "action": "'Katalog' sayfasını aç",
+                "data": null,
+                "expected": "Katalog listelenir."
+              },
+              {
+                "id": "S3",
+                "action": "P-001 için 'Sepete ekle' butonuna 12 kez bas",
+                "data": "P-001 × 12",
+                "expected": "Sepet sayacı artar; sepetteki P-001 adedi 12 olur."
+              },
+              {
+                "id": "S4",
+                "action": "'Sepetim' sayfasını aç",
+                "data": null,
+                "expected": "Sepet toplamı 250,00 TL'dir (12 adette 2 bedava, 10 adet ödenir)."
+              }
+            ],
+            "expected_result": "12 adet P-001 için 2 adet bedava verilir; sepet toplamı 250,00 TL olur.",
+            "teardown": [
+              "Sepeti boşalt.",
+              "'Çıkış yap' ile oturumu kapat."
+            ],
+            "tags": [
+              "AI-generated"
+            ]
+          },
+          {
+            "title": "Kampanyasız 749,99 TL sepette minimum tutar uyarısı çıkar ve 'Siparişi onayla' pasif olur",
+            "type": "boundary",
+            "technique": [
+              "BVA",
+              "EP"
+            ],
+            "covers": [
+              "BV-3",
+              "EP-I1"
+            ],
+            "priority": "P1",
+            "priority_rationale": "Minimum tutarın altında bir siparişin geçmesi, tutar limitinin delinmesi demektir (iş kaybı); sınır hatası olasılığı orta.",
+            "acceptance_criteria_refs": [
+              "AC3"
+            ],
+            "platform": "Web",
+            "test_level": "SYSTEM",
+            "verification_point": "UI",
+            "requires_real_device": false,
+            "standard_refs": [],
+            "readiness": "ready",
+            "assumption_refs": [],
+            "open_question_refs": [],
+            "preconditions": [
+              "Merkez Bayi (bayi1) hesabı mevcut, sepet boş",
+              "Test verisi hazırlığı: fiyatı 29,99 TL olan sentetik ürün SYN-001 hazırlanır (min_siparis_tutari ayarı değiştirilmez)",
+              "Sepette kampanyalı ürün (P-001) bulunmaz"
+            ],
+            "test_data": [
+              {
+                "name": "kullanici",
+                "value": "bayi1 / Demo123!",
+                "class": null,
+                "synthetic": true,
+                "is_attack_payload": false
+              },
+              {
+                "name": "sepet",
+                "value": "P-004 × 24; SYN-001 × 1 (24 × 30,00 + 29,99 = 749,99 TL)",
+                "class": "BV-3",
+                "synthetic": true,
+                "is_attack_payload": false
+              }
+            ],
+            "steps": [
+              {
+                "id": "S1",
+                "action": "'Giriş yap' ile bayi1 kullanıcısıyla oturum aç",
+                "data": "bayi1 / Demo123!",
+                "expected": "Kullanıcı oturum açar."
+              },
+              {
+                "id": "S2",
+                "action": "'Katalog' sayfasını aç",
+                "data": null,
+                "expected": "Katalog listelenir."
+              },
+              {
+                "id": "S3",
+                "action": "P-004 için 'Sepete ekle' butonuna 24 kez bas",
+                "data": "P-004 × 24",
+                "expected": "Sepet sayacı artar; sepetteki P-004 adedi 24 olur."
+              },
+              {
+                "id": "S4",
+                "action": "SYN-001 için 'Sepete ekle' butonuna bir kez bas",
+                "data": "SYN-001 × 1",
+                "expected": "Ürün sepete eklenir ve sepet sayacı artar."
+              },
+              {
+                "id": "S5",
+                "action": "'Sepetim' sayfasını aç",
+                "data": null,
+                "expected": "Sepet toplamı 749,99 TL; 'Minimum sipariş tutarı 750,00 TL' uyarısı gösterilir; 'Siparişi onayla' pasiftir."
+              }
+            ],
+            "expected_result": "749,99 TL'lik kampanyasız sepette 'Minimum sipariş tutarı 750,00 TL' uyarısı gösterilir ve 'Siparişi onayla' pasif olur; sipariş verilemez.",
+            "teardown": [
+              "Sepeti boşalt.",
+              "'Çıkış yap' ile oturumu kapat."
+            ],
+            "tags": [
+              "AI-generated"
+            ]
+          },
+          {
+            "title": "Kampanyasız tam 750,00 TL sepette uyarı çıkmaz, sipariş onaylanır ve numara gösterilir",
+            "type": "boundary",
+            "technique": [
+              "BVA",
+              "EP"
+            ],
+            "covers": [
+              "BV-4",
+              "EP-V3"
+            ],
+            "priority": "P2",
+            "priority_rationale": "Tam sınırdaki geçerli sipariş yanlışlıkla reddedilirse yalnızca tam o tutardaki bayiler etkilenir; diğerleri hedefe ulaşır.",
+            "acceptance_criteria_refs": [
+              "AC3",
+              "AC5"
+            ],
+            "platform": "Web",
+            "test_level": "SYSTEM",
+            "verification_point": "UI",
+            "requires_real_device": false,
+            "standard_refs": [],
+            "readiness": "ready",
+            "assumption_refs": [],
+            "open_question_refs": [],
+            "preconditions": [
+              "Merkez Bayi (bayi1) hesabı mevcut, sepet boş; kredi limiti 2.000,00 TL",
+              "Sepette kampanyalı ürün (P-001) bulunmaz"
+            ],
+            "test_data": [
+              {
+                "name": "kullanici",
+                "value": "bayi1 / Demo123!",
+                "class": null,
+                "synthetic": true,
+                "is_attack_payload": false
+              },
+              {
+                "name": "sepet",
+                "value": "P-004 × 25 (25 × 30,00 = 750,00 TL)",
+                "class": "BV-4",
+                "synthetic": true,
+                "is_attack_payload": false
+              }
+            ],
+            "steps": [
+              {
+                "id": "S1",
+                "action": "'Giriş yap' ile bayi1 kullanıcısıyla oturum aç",
+                "data": "bayi1 / Demo123!",
+                "expected": "Kullanıcı oturum açar."
+              },
+              {
+                "id": "S2",
+                "action": "'Katalog' sayfasını aç",
+                "data": null,
+                "expected": "Katalog listelenir."
+              },
+              {
+                "id": "S3",
+                "action": "P-004 için 'Sepete ekle' butonuna 25 kez bas",
+                "data": "P-004 × 25",
+                "expected": "Sepet sayacı artar; sepetteki P-004 adedi 25 olur."
+              },
+              {
+                "id": "S4",
+                "action": "'Sepetim' sayfasını aç",
+                "data": null,
+                "expected": "Sepet toplamı 750,00 TL; 'Minimum sipariş tutarı 750,00 TL' uyarısı yok; 'Siparişi onayla' aktif."
+              },
+              {
+                "id": "S5",
+                "action": "'Siparişi onayla' butonuna bas",
+                "data": null,
+                "expected": "Sipariş onaylanır ve sipariş numarası gösterilir."
+              }
+            ],
+            "expected_result": "750,00 TL'lik kampanyasız sipariş minimum tutar uyarısı olmadan onaylanır ve sipariş numarası gösterilir.",
+            "teardown": [
+              "Oluşan sipariş bayi tarafından silinemez; taze test ortamı veya hesabı kullan.",
+              "'Çıkış yap' ile oturumu kapat."
+            ],
+            "tags": [
+              "AI-generated"
+            ]
+          },
+          {
+            "title": "Sahil Bayi'de 500,01 TL sipariş: 'Kredi limiti aşıldı' uyarısı, sipariş onaylanamaz ve listelenmez",
+            "type": "boundary",
+            "technique": [
+              "BVA",
+              "EP"
+            ],
+            "covers": [
+              "BV-5",
+              "EP-I2"
+            ],
+            "priority": "P1",
+            "priority_rationale": "Kredi limitini 0,01 TL aşan siparişin geçmesi limitin delinmesi demektir (para kaybı); sınır hatası olasılığı orta.",
+            "acceptance_criteria_refs": [
+              "AC4"
+            ],
+            "platform": "Web",
+            "test_level": "SYSTEM",
+            "verification_point": "UI",
+            "requires_real_device": false,
+            "standard_refs": [],
+            "readiness": "ready",
+            "assumption_refs": [],
+            "open_question_refs": [],
+            "preconditions": [
+              "Sahil Bayi (bayi2) hesabı mevcut, kredi limiti 500,00 TL, sepet boş ve önceki siparişi yok",
+              "Test verisi hazırlığı: fiyatı 0,01 TL olan sentetik ürün SYN-002 hazırlanır (kredi limiti ayarı değiştirilmez)",
+              "6AL1BEDAVA kampanyası P-001 için aktif"
+            ],
+            "test_data": [
+              {
+                "name": "kullanici",
+                "value": "bayi2 / Demo123!",
+                "class": null,
+                "synthetic": true,
+                "is_attack_payload": false
+              },
+              {
+                "name": "sepet",
+                "value": "P-001 × 24; SYN-002 × 1 (24 adette 4 bedava, 20 × 25,00 + 0,01 = 500,01 TL)",
+                "class": "BV-5",
+                "synthetic": true,
+                "is_attack_payload": false
+              }
+            ],
+            "steps": [
+              {
+                "id": "S1",
+                "action": "'Giriş yap' ile bayi2 kullanıcısıyla oturum aç",
+                "data": "bayi2 / Demo123!",
+                "expected": "Kullanıcı Sahil Bayi olarak oturum açar."
+              },
+              {
+                "id": "S2",
+                "action": "'Katalog' sayfasını aç",
+                "data": null,
+                "expected": "Katalog listelenir."
+              },
+              {
+                "id": "S3",
+                "action": "P-001 için 'Sepete ekle' butonuna 24 kez bas",
+                "data": "P-001 × 24",
+                "expected": "Sepet sayacı artar; sepetteki P-001 adedi 24 olur."
+              },
+              {
+                "id": "S4",
+                "action": "SYN-002 için 'Sepete ekle' butonuna bir kez bas",
+                "data": "SYN-002 × 1",
+                "expected": "Ürün sepete eklenir ve sepet sayacı artar."
+              },
+              {
+                "id": "S5",
+                "action": "'Sepetim' sayfasını aç",
+                "data": null,
+                "expected": "Sepet toplamı 500,01 TL görünür."
+              },
+              {
+                "id": "S6",
+                "action": "'Siparişi onayla' butonuna bas",
+                "data": null,
+                "expected": "'Kredi limiti aşıldı' uyarısı gösterilir; sipariş onaylanmaz ve sipariş numarası gösterilmez."
+              },
+              {
+                "id": "S7",
+                "action": "'Siparişlerim' sayfasını aç",
+                "data": null,
+                "expected": "Reddedilen sipariş listede yer almaz."
+              }
+            ],
+            "expected_result": "500,01 TL'lik sipariş için 'Kredi limiti aşıldı' uyarısı gösterilir, sipariş onaylanamaz ve sipariş geçmişinde listelenmez.",
+            "teardown": [
+              "Sepeti boşalt.",
+              "'Çıkış yap' ile oturumu kapat."
+            ],
+            "tags": [
+              "AI-generated"
+            ]
+          },
+          {
+            "title": "Sahil Bayi'de tam 500,00 TL kampanyalı sipariş limiti aşmaz; onaylanır ve numara gösterilir",
+            "type": "boundary",
+            "technique": [
+              "BVA",
+              "EP"
+            ],
+            "covers": [
+              "BV-6",
+              "EP-V5"
+            ],
+            "priority": "P2",
+            "priority_rationale": "Limite tam eşit geçerli siparişin yanlışlıkla reddi yalnızca o tutardaki bayileri etkiler; kaybolan para yok.",
+            "acceptance_criteria_refs": [
+              "AC4",
+              "AC5"
+            ],
+            "platform": "Web",
+            "test_level": "SYSTEM",
+            "verification_point": "UI",
+            "requires_real_device": false,
+            "standard_refs": [],
+            "readiness": "ready",
+            "assumption_refs": [],
+            "open_question_refs": [],
+            "preconditions": [
+              "Sahil Bayi (bayi2) hesabı mevcut, kredi limiti 500,00 TL, sepet boş ve önceki siparişi yok",
+              "6AL1BEDAVA kampanyası P-001 için aktif"
+            ],
+            "test_data": [
+              {
+                "name": "kullanici",
+                "value": "bayi2 / Demo123!",
+                "class": null,
+                "synthetic": true,
+                "is_attack_payload": false
+              },
+              {
+                "name": "sepet",
+                "value": "P-001 × 24 (4 bedava, 20 × 25,00 = 500,00 TL)",
+                "class": "BV-6",
+                "synthetic": true,
+                "is_attack_payload": false
+              }
+            ],
+            "steps": [
+              {
+                "id": "S1",
+                "action": "'Giriş yap' ile bayi2 kullanıcısıyla oturum aç",
+                "data": "bayi2 / Demo123!",
+                "expected": "Kullanıcı Sahil Bayi olarak oturum açar."
+              },
+              {
+                "id": "S2",
+                "action": "'Katalog' sayfasını aç",
+                "data": null,
+                "expected": "Katalog listelenir."
+              },
+              {
+                "id": "S3",
+                "action": "P-001 için 'Sepete ekle' butonuna 24 kez bas",
+                "data": "P-001 × 24",
+                "expected": "Sepet sayacı artar; sepetteki P-001 adedi 24 olur."
+              },
+              {
+                "id": "S4",
+                "action": "'Sepetim' sayfasını aç",
+                "data": null,
+                "expected": "Sepet toplamı 500,00 TL görünür; 'Kredi limiti aşıldı' uyarısı yoktur."
+              },
+              {
+                "id": "S5",
+                "action": "'Siparişi onayla' butonuna bas",
+                "data": null,
+                "expected": "Sipariş onaylanır ve sipariş numarası gösterilir."
+              }
+            ],
+            "expected_result": "Tutarı kredi limitine eşit (500,00 TL) sipariş limit aşılmadığı için onaylanır ve sipariş numarası gösterilir.",
+            "teardown": [
+              "Oluşan sipariş bayi tarafından silinemez; taze test ortamı veya hesabı kullan.",
+              "'Çıkış yap' ile oturumu kapat."
+            ],
+            "tags": [
+              "AI-generated"
+            ]
+          },
+          {
+            "title": "Merkez Bayi'de 2.010,00 TL kampanyasız sipariş: 'Kredi limiti aşıldı' uyarısı, sipariş onaylanamaz",
+            "type": "negative",
+            "technique": [
+              "EP"
+            ],
+            "covers": [
+              "EP-I2"
+            ],
+            "priority": "P2",
+            "priority_rationale": "Limit aşımı sınırdaki case'te P1 olarak korunur; limitin çok üstündeki aynı bölüm değeri daha düşük olasılıklı ve aynı kuralın ikinci doğrulamasıdır.",
+            "acceptance_criteria_refs": [
+              "AC4"
+            ],
+            "platform": "Web",
+            "test_level": "SYSTEM",
+            "verification_point": "UI",
+            "requires_real_device": false,
+            "standard_refs": [],
+            "readiness": "ready",
+            "assumption_refs": [],
+            "open_question_refs": [],
+            "preconditions": [
+              "Merkez Bayi (bayi1) hesabı mevcut, kredi limiti 2.000,00 TL, sepet boş ve önceki siparişi yok",
+              "Sepette kampanyalı ürün (P-001) bulunmaz"
+            ],
+            "test_data": [
+              {
+                "name": "kullanici",
+                "value": "bayi1 / Demo123!",
+                "class": null,
+                "synthetic": true,
+                "is_attack_payload": false
+              },
+              {
+                "name": "sepet",
+                "value": "P-004 × 67 (67 × 30,00 = 2.010,00 TL)",
+                "class": "EP-I2",
+                "synthetic": true,
+                "is_attack_payload": false
+              }
+            ],
+            "steps": [
+              {
+                "id": "S1",
+                "action": "'Giriş yap' ile bayi1 kullanıcısıyla oturum aç",
+                "data": "bayi1 / Demo123!",
+                "expected": "Kullanıcı oturum açar."
+              },
+              {
+                "id": "S2",
+                "action": "'Katalog' sayfasını aç",
+                "data": null,
+                "expected": "Katalog listelenir."
+              },
+              {
+                "id": "S3",
+                "action": "P-004 için 'Sepete ekle' butonuna 67 kez bas",
+                "data": "P-004 × 67",
+                "expected": "Sepet sayacı artar; sepetteki P-004 adedi 67 olur."
+              },
+              {
+                "id": "S4",
+                "action": "'Sepetim' sayfasını aç",
+                "data": null,
+                "expected": "Sepet toplamı 2.010,00 TL görünür."
+              },
+              {
+                "id": "S5",
+                "action": "'Siparişi onayla' butonuna bas",
+                "data": null,
+                "expected": "'Kredi limiti aşıldı' uyarısı gösterilir; sipariş onaylanmaz ve sipariş numarası gösterilmez."
+              }
+            ],
+            "expected_result": "2.010,00 TL'lik sipariş Merkez Bayi'nin 2.000,00 TL limitini aştığı için 'Kredi limiti aşıldı' uyarısı gösterilir ve sipariş onaylanamaz.",
+            "teardown": [
+              "Sepeti boşalt.",
+              "'Çıkış yap' ile oturumu kapat."
+            ],
+            "tags": [
+              "AI-generated"
+            ]
+          }
+        ]
+      },
+      "mode": "live",
+      "error": null,
+      "cost_usd": 0.205165,
+      "sure_ms": 122394
+    }
+  ],
+  "tamamlandi": true,
+  "set_vaka_sayisi": 2,
+  "kosu_sayisi": 2,
+  "maliyet_usd": 0.268922,
+  "butce_usd": 9.0,
+  "calisma_alani_basligi": true,
+  "guardrails_version": 1,
+  "kayit_adaylari": null,
+  "cagri_kaydi": "platform-common-v1-2026-12-27.calls.jsonl",
+  "cagri_sayisi": 2,
+  "cagri_defteri": "exports/eval-live/ai_call.jsonl",
+  "amac": "case_generation",
+  "via_flow": false,
+  "output_check": true,
+  "icerik_hash": "sha256:6bedc1aa3e2d6ca497feca190335678c341753b217b1a99106e7d5b5f1590100",
+  "olcumler": {
+    "amac": "case_generation",
+    "output_check": true,
+    "vaka": 2,
+    "ilk_deneme_gecis": 2,
+    "ilk_deneme_gecis_orani": 1.0,
+    "kural_yeniden_isteme_orani": 0.0,
+    "sema_yeniden_isteme_orani": 0.0,
+    "duzelme_orani": null,
+    "kalan_kural_ihlali": 0,
+    "ek_maliyet_usd": 0.0,
+    "ek_maliyet_orani": 0.0,
+    "ek_sure_ms": {
+      "p50": null,
+      "p95": null
+    },
+    "kural_turu_histogrami": {},
+    "ilk_deneme_maskeli_puanlama": 0,
+    "esikler": [
+      {
+        "ad": "ham_gecis_alt_siniri (bilgi)",
+        "deger": 1.0,
+        "esik": 0.7,
+        "gecti": true,
+        "bagliyici": false
+      }
+    ]
+  },
+  "dagilim": {
+    "toplam": {
+      "kosu": 2,
+      "readiness": {
+        "ready": 13
+      },
+      "technique": {
+        "BVA": 6,
+        "CL": 1,
+        "EG": 2,
+        "EP": 9,
+        "UC": 2
+      },
+      "priority": {
+        "P1": 6,
+        "P2": 7
+      },
+      "case": 13,
+      "coverage_items": 22,
+      "covered_items": 20,
+      "not_covered": 15,
+      "open_questions": 6,
+      "yetim_soru": 0,
+      "tekrar": 0,
+      "tekrar_orani": 0.0,
+      "p1_orani": 0.4615,
+      "sepet_okunamadi": 0
+    },
+    "kosular": {
+      "tpd-4-web": {
+        "case": 5,
+        "tekrar": 0,
+        "tekrar_ciftleri": [],
+        "readiness": {
+          "ready": 5
+        },
+        "technique": {
+          "CL": 1,
+          "EG": 2,
+          "EP": 2,
+          "UC": 1
+        },
+        "priority": {
+          "P1": 2,
+          "P2": 3
+        },
+        "p1_orani": 0.4,
+        "coverage_items": 8,
+        "covered_items": 6,
+        "invalid_items": 4,
+        "not_covered": 7,
+        "open_questions": 3,
+        "yetim_soru": 0,
+        "assumptions": 0,
+        "observations": 0
+      },
+      "tpd-1-web-api": {
+        "case": 8,
+        "tekrar": 0,
+        "tekrar_ciftleri": [],
+        "readiness": {
+          "ready": 8
+        },
+        "technique": {
+          "BVA": 6,
+          "EP": 7,
+          "UC": 1
+        },
+        "priority": {
+          "P1": 4,
+          "P2": 4
+        },
+        "p1_orani": 0.5,
+        "coverage_items": 14,
+        "covered_items": 14,
+        "invalid_items": 4,
+        "not_covered": 8,
+        "open_questions": 3,
+        "yetim_soru": 0,
+        "assumptions": 0,
+        "observations": 0
+      }
+    },
+    "uydurma": [],
+    "readiness_ihlali": [],
+    "sepet_okunamadi": []
+  }
+}

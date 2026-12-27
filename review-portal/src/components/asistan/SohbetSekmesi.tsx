@@ -29,7 +29,7 @@ import { hataKaydi, SON_HATA_GECERLILIK_MS, sonHata, sonHataAbone, sonHataBaglam
 import { Ikon } from "../Ikon";
 import { BosDurum, Yukleniyor } from "../ui";
 import type { SeciliEleman } from "./buNe";
-import { CevapKarti } from "./CevapKarti";
+import { CevapKarti, onCevapBasligi } from "./CevapKarti";
 import { ekranAnahtariUret, ilkGorulmeler, istekGecerli, oneriSohbetiUnut, oneriSohbetiYaz, sohbetTaslagi, type AcmaIstegi, type SohbetTaslagi } from "./kontrol";
 import { ekOneriDurdur, ekOneriKontrol, sohbetBekleyeniYaz, useBekleyenEkOneri } from "./OneriEkOneriler";
 import { oneriAnahtari, oneriGetir, oneriSorgusu } from "./OneriVerisi";
@@ -723,7 +723,8 @@ export function SohbetSekmesi({
     const cocuk = mesajlar.find((x) => x.ust_mesaj_id === m.id);
     if (!cocuk) return <CevapKarti mesaj={m} {...kartOzellikleri(m, false)} />;
     const otomatik = cocuk.tetik === "otomatik";
-    const onCevap = otomatik ? "Ön cevap (kaynakla doğrulanamadı)" : undefined;
+    // B25: başlık ön cevabın kendi güven durumundan (aynı karttaki rozetle çelişmesin).
+    const onCevap = otomatik ? onCevapBasligi(m.cevap) : undefined;
     if (bekliyor(cocuk)) {
       return (
         <>

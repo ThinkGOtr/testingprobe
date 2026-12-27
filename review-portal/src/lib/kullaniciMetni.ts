@@ -146,6 +146,9 @@ const OLAY_ETIKETI: Record<string, string> = {
   "publish.completed": "Case'ler yayınlandı",
   "publish.failed": "Case yayını başarısız",
   "publish.anchored": "Yayın kaydı sabitlendi",
+  "publish.blocked": "Yayın durdu: Xray kimlik doğrulaması başarısız",
+  "publish.xray_check_requested": "Xray bağlantı kontrolü istendi",
+  "publish.xray_check_failed": "Xray bağlantı kontrolü başarısız",
   // Karar tablosu ve metamorfik ilişki
   "karar_tablosu.ai_draft": "Karar tablosu AI taslağı hazırlandı",
   "karar_tablosu.draft_requested": "Karar tablosu taslağı istendi",
@@ -248,6 +251,7 @@ const OLAY_ETIKETI: Record<string, string> = {
   "ci.started": "Koşu başladı",
   "ci.completed": "Koşu bitti",
   "ci.pr_comment": "PR'a koşu yorumu yazıldı",
+  "ci.nightly_skipped": "Gece koşusu atlandı",
   "ci.diller_dagitildi": "Koşu dillere dağıtıldı",
   "ci.aria_snapshots_backfilled": "Ekran anlık görüntüleri sonradan eklendi",
   "ci.failure_context_backfilled": "Hata bağlamı sonradan eklendi",
@@ -290,6 +294,7 @@ const OLAY_ETIKETI: Record<string, string> = {
   "repair.merge_refused": "Onarım birleştirmesi reddedildi",
   "repair.merged": "Onarım birleştirildi",
   "repair.merged_foreign_head": "Onarım farklı bir son commit ile birleştirildi",
+  "repair.branch_update_failed": "Onarım sonrası açık PR dalları güncellenemedi",
   // Test verisi
   "testveri.olustur": "Test verisi eklendi",
   "testveri.guncelle": "Test verisi güncellendi",
@@ -416,6 +421,7 @@ const NESNE_ETIKETI: Record<string, string> = {
   test_case: "Case",
   script: "Script",
   run: "Koşu",
+  nightly: "Gece koşusu",
   failure: "Hata",
   bug_draft: "Bug taslağı",
   tasarim_modeli: "Tasarım modeli",

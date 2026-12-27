@@ -5,7 +5,7 @@ import type { Script } from "../api/types";
 import { ENGEL_TURU } from "./kapi";
 import { tekrarsizAyrinti } from "./etiketler";
 
-export type ScriptGrubu = "dikkat" | "suren" | "birlesen";
+export type ScriptGrubu = "dikkat" | "suren" | "eski" | "birlesen";
 
 export interface DikkatNedeni {
   /** Kısa başlık: "İnsana düştü: Page object'te eksik metot". */
@@ -14,6 +14,8 @@ export interface DikkatNedeni {
   ayrinti: string | null;
   /** Önerilen eylem: bağlantı (rota) ya da satırdaki "Yeniden üret" düğmesi. */
   eylem: { tur: "baglanti"; etiket: string; yol: string } | { tur: "yeniden_uret"; etiket: string } | null;
+  /** B14: eksik metotta TP'nin önerdiği page object metot imzaları (bağlantının yanında; yoksa boş). */
+  onerilenImzalar: string[];
 }
 
 const defectMi = (s: Pick<Script, "yerel_sinif" | "engel">) => s.yerel_sinif === "defect_adayi" || s.engel?.tur === "defect_candidate";
@@ -39,6 +41,7 @@ export function dikkatNedeni(s: Script, veriDegisti = false): DikkatNedeni | nul
       eylem: s.failure_id
         ? { tur: "baglanti", etiket: "Triage sonucunu aç", yol: `/hatalar/${encodeURIComponent(s.failure_id)}` }
         : { tur: "baglanti", etiket: "Script'i aç", yol: scriptYolu },
+      onerilenImzalar: [],
     };
   }
   if (s.durum === "blocked" || s.durum === "failed") {
@@ -56,22 +59,55 @@ export function dikkatNedeni(s: Script, veriDegisti = false): DikkatNedeni | nul
         : tur === "missing_method" || tur === "unknown_method"
           ? { tur: "baglanti", etiket: "Page object'e metot ekle (script'i aç)", yol: scriptYolu }
           : { tur: "baglanti", etiket: "Nedeni incele (script'i aç)", yol: scriptYolu },
+      onerilenImzalar: tur === "missing_method" ? (s.engel?.onerilen_imzalar ?? []) : [],
     };
   }
   if (s.mode === "replay_miss" && s.durum !== "merged" && s.durum !== "closed") {
-    return { metin: "Kayıtlı model çıktısı yok: canlı model gerekir", ayrinti: null, eylem: { tur: "yeniden_uret", etiket: "Yeniden üret" } };
+    return { metin: "Kayıtlı model çıktısı yok: canlı model gerekir", ayrinti: null, eylem: { tur: "yeniden_uret", etiket: "Yeniden üret" }, onerilenImzalar: [] };
   }
   if (s.durum === "unverified") {
-    return { metin: "Doğrulanmamış dil: kod derlenmedi ve koşulmadı, PR açılmaz", ayrinti: null, eylem: { tur: "baglanti", etiket: "Kodu indir (script'i aç)", yol: scriptYolu } };
+    return { metin: "Doğrulanmamış dil: kod derlenmedi ve koşulmadı, PR açılmaz", ayrinti: null, eylem: { tur: "baglanti", etiket: "Kodu indir (script'i aç)", yol: scriptYolu }, onerilenImzalar: [] };
   }
   if (veriDegisti) {
-    return { metin: "Test verisi değişti: kod eski değerle üretildi", ayrinti: null, eylem: { tur: "yeniden_uret", etiket: "Yeniden üret" } };
+    return { metin: "Test verisi değişti: kod eski değerle üretildi", ayrinti: null, eylem: { tur: "yeniden_uret", etiket: "Yeniden üret" }, onerilenImzalar: [] };
   }
   return null;
 }
 
-/** Listedeki grup: dikkat gerekenler önce, süren/PR açık sonra, birleşen ve kapatılanlar en sonda. */
-export function scriptGrubu(s: Script, veriDegisti = false): ScriptGrubu {
+/** B6: geçici (ortam/bağlantı/ajan) üretim hatası bu kadar gün sonra "Dikkat gerekenler"den düşer. */
+export const ESKI_HATA_GUN = 3;
+/**
+ * Ortam/bağlantı kaynaklı, kod tarafında düzeltilecek bir şey olmayan engel türleri (yeniden üretim doğru
+ * eylemdir). `flaky` bilerek yok: test kodunda düzeltme isteyebilir, dikkatte kalır.
+ */
+const GECICI_ENGEL = new Set(["environment", "agent_error", "replay_miss"]);
+const GUN_MS = 86_400_000;
+
+/**
+ * B6: başarısız/insana düşmüş script eski mi: (a) aynı platformda case'lerinin hepsi için daha yeni, kapatılmamış
+ * üretim var (yerine yenisi geçti), ya da (b) hata ortam/bağlantı türünde (ör. "app-mcp'ye bağlanılamadı") ve
+ * {@link ESKI_HATA_GUN} günden eski. Eski kayıt silinmez, kapatılmaz: listede ayrı, katlı "Eski üretim hataları"
+ * grubunda durur ve oradan yeniden üretilebilir. Defect adayı ve page object eksikliği gibi kod tarafında
+ * eylem isteyen nedenler yaşlanmaz (dikkatte kalır).
+ */
+export function eskiHataMi(s: Script, tumu: readonly Script[], simdi: number = Date.now()): boolean {
+  if ((s.durum !== "blocked" && s.durum !== "failed") || defectMi(s)) return false;
+  const olusturma = Date.parse(s.olusturma);
+  if (Number.isNaN(olusturma)) return false;
+  const platform = s.platform ?? "web";
+  // Yerine yenisi geçti: eski kaydın her case'i aynı platformda daha yeni ve kapatılmamış bir kayıtla kapsanıyor.
+  const yeniler = tumu.filter((d) => d.id !== s.id && d.durum !== "closed" && (d.platform ?? "web") === platform && Date.parse(d.olusturma) > olusturma);
+  if (s.case_ids.length > 0 && s.case_ids.every((c) => yeniler.some((d) => d.case_ids.includes(c)))) return true;
+  const tur = s.engel?.tur ?? (s.mode === "replay_miss" ? "replay_miss" : null);
+  return tur !== null && GECICI_ENGEL.has(tur) && simdi - olusturma > ESKI_HATA_GUN * GUN_MS;
+}
+
+/**
+ * Listedeki grup: dikkat gerekenler önce, süren/PR açık sonra, eski üretim hataları (B6) ve birleşen/kapatılanlar
+ * en sonda.
+ */
+export function scriptGrubu(s: Script, veriDegisti = false, eski = false): ScriptGrubu {
+  if (eski) return "eski";
   if (dikkatNedeni(s, veriDegisti)) return "dikkat";
   if (s.durum === "merged" || s.durum === "closed") return "birlesen";
   return "suren";
@@ -80,5 +116,6 @@ export function scriptGrubu(s: Script, veriDegisti = false): ScriptGrubu {
 export const GRUP_BASLIGI: Record<ScriptGrubu, string> = {
   dikkat: "Dikkat gerekenler",
   suren: "Süren üretim ve açık PR'lar",
+  eski: "Eski üretim hataları",
   birlesen: "Birleşenler",
 };

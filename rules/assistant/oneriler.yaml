@@ -106,7 +106,7 @@ olgular:
     tur: enum
     varliklar: [script]
     kaynak: script kırarak doğrulama durumu (models/codegen_feature.BREAK_DURUM; lib/kapi.ts ile aynı alan)
-    degerler: [not_started, running, passed, weak, failed]
+    degerler: [not_started, running, passed, weak, failed, not_applicable]
     yer_tutucu: false
   defect_adayi:
     tur: bool

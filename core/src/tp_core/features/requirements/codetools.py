@@ -24,6 +24,33 @@ MAX_SEARCH_RESULTS = 50
 MAX_LINES = 400
 MAX_LIST = 300
 
+# B10: istemci katmanları (web / desktop / mobile / api). Yalnız ilk iki yol bölümünün (klasör)
+# adından türetilir (`web/…`, `apps/web/…`); derindeki paket adları (Java `com/acme/web/…`)
+# katman sayılmaz. Eşleşmeyen yol hiçbir katmana atanmaz (bilinmeyen = kural dışı).
+_KATMAN_ADLARI: tuple[tuple[str, frozenset[str]], ...] = (
+    ("web", frozenset({"web", "frontend", "webapp", "web-app", "ui", "spa", "portal"})),
+    ("desktop", frozenset({"desktop", "wpf", "winforms", "electron", "masaustu"})),
+    ("mobile", frozenset({"mobile", "android", "ios", "mobil"})),
+    ("api", frozenset({"api", "backend", "server", "service", "services", "sunucu"})),
+)
+# Test / araç klasörleri istemci kodu değildir (e2e sayfa nesneleri, birim testler).
+_KATMAN_DISI = frozenset({"test", "tests", "e2e", "spec", "specs", "__tests__", "docs", "ci"})
+
+
+def istemci_katmani(path: str) -> str | None:
+    """Yolun ait olduğu istemci katmanı (`web`, `desktop`, `mobile`, `api`) ya da None.
+
+    Yalnız ilk iki klasör adı okunur (küçük harf); test/araç klasöründeki dosya katman dışıdır.
+    """
+    bolumler = [b.lower() for b in path.strip().lstrip("/").split("/")[:-1]]
+    if any(b in _KATMAN_DISI or b.startswith("e2e") for b in bolumler):
+        return None
+    for b in bolumler[:2]:
+        for ad, adlar in _KATMAN_ADLARI:
+            if b in adlar:
+                return ad
+    return None
+
 
 class CodeToolError(RuntimeError):
     pass
@@ -49,6 +76,11 @@ class CodeTools:
         self.forge = forge
         self.sha = sha
         self.repo = repo
+        # B10: denetim izi — arama sonuçlarında görülen dosya yolları (sorguyla ilgili kod; dizin
+        # listesi ilgi göstermez, sayılmaz) ve içeriği okunan dosyalar. Öneri kapsam kuralı
+        # (`flow.withhold_unchecked_suggestion`) bunlara bakar.
+        self.gorulen: set[str] = set()
+        self.okunan: set[str] = set()
 
     def _wrap(self, text: str, tool: str, ref: str) -> str:
         return wrap_tool_result(tool, text, ref=f"{self.repo}@{self.sha[:12]}:{ref}")
@@ -60,6 +92,7 @@ class CodeTools:
         sonuclar = self.forge.search_code(query, ref=self.sha)
         if not sonuclar:
             return self._wrap("eşleşme yok", "search_code", query[:60])
+        self.gorulen.update(yol for yol, _no, _metin in sonuclar[:MAX_SEARCH_RESULTS])
         satirlar = [f"{yol}:{no}: {metin}" for yol, no, metin in sonuclar[:MAX_SEARCH_RESULTS]]
         if len(sonuclar) > MAX_SEARCH_RESULTS:
             satirlar.append(f"… {len(sonuclar) - MAX_SEARCH_RESULTS} sonuç daha (sorguyu daraltın)")
@@ -92,6 +125,7 @@ class CodeTools:
         son = min(son or len(satirlar), len(satirlar), bas + MAX_LINES - 1)
         if satirlar and bas > len(satirlar):
             raise CodeToolError(f"{path} {len(satirlar)} satır; start_line={bas} dışında")
+        self.okunan.add(path.lstrip("/"))
         govde = [f"{i}| {satirlar[i - 1]}" for i in range(bas, son + 1)]
         ust = f"{path} (satır {bas}-{son} / {len(satirlar)})"
         return self._wrap("\n".join([ust, *govde]), "get_file_contents", path)

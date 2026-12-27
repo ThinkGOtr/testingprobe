@@ -350,6 +350,76 @@ def gizle_obje(obj: Any, eslem: Mapping[str, str], gizliler: Iterable[str]) -> A
     return _m(obj)
 
 
+# ------------------------------------------------------------- B15: eşleme kaydı / ai_call
+
+# Eşleme kaydında (verify_and_map çıktısı, doğrulama bulguları) serbest metin taşıyan alanlar:
+# gizli değer yalnız bunlarda aranır; `po`, `method`, `tur`, `step_id` gibi adlar bozulmaz.
+ESLEME_METIN_ALANLARI = frozenset(
+    {"args", "evidence_ref", "reason", "mesaj", "suggested_signature", "onerilen_imza"}
+)
+
+
+def _gizle_metin(eslem: Mapping[str, str], gizliler: Iterable[str]) -> Callable[[str], str] | None:
+    """Gizli değer → `{veri:<anahtar>}` (kelime sınırında, tekil), kalan geçiş `•••`
+    (`_tarama_deseni`: kısa sır kelime sınırlı, uzun sır alt dize)."""
+    desen = _tarama_deseni(gizliler)
+    if not eslem and desen is None:
+        return None
+
+    def _s(x: str) -> str:
+        x = _esle_tekil(x, eslem) if eslem else x
+        return _maskele_desenle(x, desen) if desen is not None else x
+
+    return _s
+
+
+def _tum_metinler(obj: Any, f: Callable[[str], str]) -> Any:
+    if isinstance(obj, str):
+        return f(obj)
+    if isinstance(obj, Mapping):
+        return {k: _tum_metinler(v, f) for k, v in obj.items()}
+    if isinstance(obj, list | tuple):
+        return [_tum_metinler(v, f) for v in obj]
+    return obj
+
+
+def gizle_alanlarda(
+    obj: Any,
+    eslem: Mapping[str, str],
+    gizliler: Iterable[str],
+    alanlar: frozenset[str] = ESLEME_METIN_ALANLARI,
+) -> Any:
+    """B15: gizli değeri yalnız `alanlar` anahtarlarının değerlerinde (iç içe tüm metinler)
+    atfa/maskeye çevirir; diğer alanlar (ad, tür, kimlik) aynen kalır."""
+    f = _gizle_metin(eslem, gizliler)
+    if f is None:
+        return obj
+
+    def _m(x: Any) -> Any:
+        if isinstance(x, Mapping):
+            return {k: (_tum_metinler(v, f) if k in alanlar else _m(v)) for k, v in x.items()}
+        if isinstance(x, list | tuple):
+            return [_m(v) for v in x]
+        return x
+
+    return _m(obj)
+
+
+def gizle_tum(obj: Any, eslem: Mapping[str, str], gizliler: Iterable[str]) -> Any:
+    """B15 (ai_call kaydı): tüm metinlerde gizli değer atfa, kalan geçiş `•••` (anahtarlar
+    değişmez). Model girdisi/çıktısı serbest yapıdır; alan süzgeci uygulanmaz."""
+    f = _gizle_metin(eslem, gizliler)
+    return obj if f is None else _tum_metinler(obj, f)
+
+
+def gizli_atiflari_coz(obj: Any, degerler: Mapping[str, str]) -> Any:
+    """`gizle_tum`'ün tersi (idempotent yeniden kullanım): yalnız `degerler`'deki (gizli)
+    anahtarların atıfları değere döner; diğer atıflar ve `•••` aynen kalır."""
+    if not degerler:
+        return obj
+    return _tum_metinler(obj, lambda m: coz(m, degerler, bilinmeyen="birak"))
+
+
 # ------------------------------------------------------------------ K22: case görünümü / düzeltme
 
 # Case içeriğinde gizli eşlemenin / maskenin dokunmadığı yapısal alanlar (enum, AC ref, adım no).

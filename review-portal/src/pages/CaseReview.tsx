@@ -9,7 +9,7 @@ import { bazKaynagiUyarla, manuelBazUyarla } from "../api/uyumFaz5";
 import { useCaseKisitli, useIzin, useKisiAdi, useOturum } from "../auth";
 import { AcikSorularPaneli } from "../components/AcikSorular";
 import { BAZ_KAYNAGI } from "../components/BazDegerKarti";
-import { ACIK_SORULAR_ID, CASE_KARARLARI_ID, CaseDurumSeridi, DENETIM_ID, useCaseListesineGit, yayinAcikMi } from "../components/CaseDurumSeridi";
+import { ACIK_SORULAR_ID, CASE_KARARLARI_ID, CaseDurumSeridi, DENETIM_ID, kararBekleyenMetni, useCaseListesineGit, yayinAcikMi } from "../components/CaseDurumSeridi";
 import { AcMetinleri, caseCapasi, GORULDU_KURALI, goruntulemeAnahtari, goruntulenenKumesi, goruntulemeyiUnut, otomatikKodMetni } from "../components/CaseKarti";
 import { CaseListesi } from "../components/CaseListesi";
 import { DerinlestirmePaneli } from "../components/DerinlestirmePaneli";
@@ -34,6 +34,8 @@ import { siradakiAdim, siradakiMetni, surumDurumCumlesi, surumKumeleri, varsayil
 import { ONIZLEME_YETKISI_YOK } from "./Yayin";
 
 const ONAYLI = new Set(["approved", "published"]);
+/** Serbest metin gereksinimde onaylı case'lerden sonraki adım (B3): Jira yayını yok, kod üretimi. */
+export const KOD_URETIMI_YOLU = "/kod";
 
 /** Düzeltme küçük mü: core bayrağı (`kucuk_duzeltme`) varsa o, yoksa §12 eşiği (ölçü ≤ 0,15). */
 const kucukMu = (c: TestCase) => c.kucuk_duzeltme ?? (c.duzeltme_olcusu ?? 1) <= 0.15;
@@ -775,7 +777,8 @@ export function CaseReview({ yeniRotasi = false }: { yeniRotasi?: boolean } = {}
   // Sayfada tek birincil eylem (UX-7): "Agent Probe'a gönder" birincilse yayın düğmesi ikincildir;
   // yayın düğmesi yalnız yayın kapısı açıkken birincil olur.
   const gonderBirincil = gonderBirincilMi(denetim.veri, kararBekleyen);
-  const yayinBirincil = !gonderBirincil && yayinAcikMi(denetim.veri) && kararBekleyen === 0;
+  // B3: serbest metinde yayın yok (Jira story'si yok); "Yayın önizleme" birincil eylem olmaz.
+  const yayinBirincil = !gonderBirincil && yayinAcikMi(denetim.veri) && kararBekleyen === 0 && g?.kaynak !== "free_text";
   const listeyeGit = useCaseListesineGit();
   // Açık soru paneli core listesini buraya bildirir (şerit + toplu karar uyarısı; UX4 Bulgu 2).
   const [acikSorular, setAcikSorular] = useState<AcikSorularYaniti | null>(null);
@@ -854,6 +857,7 @@ export function CaseReview({ yeniRotasi = false }: { yeniRotasi?: boolean } = {}
   const acikSoruSayisi = acikSorular?.sorular?.length ?? null;
   const caseVar = !!caseler.veri && liste.length > 0;
   const gYolu = `/gereksinimler/${encodeURIComponent(id)}`;
+  const serbestMetin = g?.kaynak === "free_text";
   // Tek "Sıradaki adım" (IA-08/IA-10): önce karar, sonra denetim, sonra yayın; ilgili sekmeye götürür.
   const siradaki: { metin: string; sekme: string; git: string } | null = kisitli || !caseler.veri
     ? null
@@ -871,9 +875,20 @@ export function CaseReview({ yeniRotasi = false }: { yeniRotasi?: boolean } = {}
         : gonderBirincil
           ? { metin: "Kararlar tamam: seti Agent Probe denetimine gönderin.", sekme: "denetim", git: "Denetim" }
           : yayinAcikMi(denetim.veri)
-            ? { metin: "Kararlar tamam: onaylı case'leri yayına hazırlayın.", sekme: "", git: "Yayın önizleme" }
+            ? serbestMetin
+              ? // B3: serbest metinde Jira story'si yok, yayın imkânsız; sıradaki adım kod üretimi.
+                { metin: "Kararlar tamam: onaylı case'lerden kod üretin (serbest metin gereksinimde Jira yayını yoktur).", sekme: "", git: "Kod üretimi" }
+              : { metin: "Kararlar tamam: onaylı case'leri yayına hazırlayın.", sekme: "", git: "Yayın önizleme" }
             : { metin: "Yayın kapısı kapalı: Agent Probe denetim kararını inceleyin.", sekme: "denetim", git: "Denetim" };
-  const siradakiYol = siradaki ? (siradaki.git === "Yayın önizleme" ? yayinYolu : siradaki.git === "Gereksinime git" ? gYolu : `?sekme=${siradaki.sekme}`) : "";
+  const siradakiYol = siradaki
+    ? siradaki.git === "Yayın önizleme"
+      ? yayinYolu
+      : siradaki.git === "Kod üretimi"
+        ? KOD_URETIMI_YOLU
+        : siradaki.git === "Gereksinime git"
+          ? gYolu
+          : `?sekme=${siradaki.sekme}`
+    : "";
 
   const kararlarPaneli = (
     <>
@@ -1224,7 +1239,7 @@ export function CaseReview({ yeniRotasi = false }: { yeniRotasi?: boolean } = {}
           rozetler={
             caseler.veri && !kisitli ? (
               <>
-                <Cip ton={kararBekleyen > 0 ? "uyari" : "basari"}>{kararBekleyen > 0 ? `${kararBekleyen} karar bekliyor` : "Karar bekleyen yok"}</Cip>
+                <Cip ton={kararBekleyen > 0 ? "uyari" : "basari"}>{kararBekleyenMetni(ozet.bekleyen, ozet.hazir)}</Cip>
                 {aiOlculmedi && <ReplayRozeti mode={mod} />}
               </>
             ) : undefined
@@ -1252,7 +1267,8 @@ export function CaseReview({ yeniRotasi = false }: { yeniRotasi?: boolean } = {}
           eylemler={
             <>
               <GherkinIndir requirementId={id} anahtar={g?.jira_key ?? id} caseler={liste} />
-              {kisitli ? null : yayinYetkili ? (
+              {/* B3: serbest metinde Jira story'si yok, yayın çıkmaz sokak: düğme gösterilmez. */}
+              {kisitli || g?.kaynak === "free_text" ? null : yayinYetkili ? (
                 <Link className={`dugme ${yayinBirincil ? "dugme-birincil" : "dugme-ikincil"}`} to={yayinYolu}>
                   Yayın önizleme
                 </Link>

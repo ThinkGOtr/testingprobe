@@ -229,6 +229,45 @@ describe("ekranlar", () => {
     expect(g.durum).toBe("po_approved");
   });
 
+  it("B2: serbest metinde PO soruları teyitle birlikte portalda cevaplar; cevap soruda görünür", async () => {
+    const { mockVerisi } = await import("../api/mock/handlers");
+    const g = mockVerisi().gereksinimler.find((x) => x.id === "req-ft-1")!;
+    g.durum = "pending_po";
+    g.po = { durum: "pending", onaylayan: null, zaman: null, kanal: "portal" };
+    const ilk = g.on_inceleme!.questions.find((q) => !q.kararla_cozuldu && !q.cevap)!;
+    await oturumAc("po");
+    const u = userEvent.setup();
+    uygulama("/gereksinimler/req-ft-1");
+    await sekmeAc("PO teyidi");
+    const alan = await screen.findByTestId(`po-cevap-${ilk.id}`);
+    await u.type(alan, "Altı öde bir bedava.");
+    await u.click(screen.getByRole("button", { name: "PO olarak onayla" }));
+    expect(await screen.findByText("Onaylı")).toBeInTheDocument();
+    expect(g.po_cevaplari?.map((c) => c.metin)).toEqual([`${ilk.id}: Altı öde bir bedava.`]);
+    expect(await screen.findByText("↳ Altı öde bir bedava.")).toBeInTheDocument();
+    // Serbest metinde cevap soruyla gösterilir; Jira'ya özgü "PO cevapları" bölümü çıkmaz.
+    expect(screen.queryByTestId("po-cevaplari")).toBeNull();
+    expect(screen.queryByTestId("po-cevap-alanlari")).toBeNull();
+    // Review Ö4: cevaplanmayan soruda Jira ipucu yok (serbest metin).
+    expect(screen.queryByText("PO Jira'da yanıtladı (aşağıda)")).toBeNull();
+    expect(screen.getAllByText("Ayrı cevap yazılmadı; PO içeriği onayladı.").length).toBeGreaterThan(0);
+  });
+
+  it("B2 (mock): PO cevabı sınırları core ile aynı; satır sonu korunur", async () => {
+    const { mockVerisi } = await import("../api/mock/handlers");
+    const { api } = await import("../api/client");
+    const g = mockVerisi().gereksinimler.find((x) => x.id === "req-ft-1")!;
+    g.durum = "pending_po";
+    g.po = { durum: "pending", onaylayan: null, zaman: null, kanal: "portal" };
+    const qid = g.on_inceleme!.questions[0].id;
+    await oturumAc("po");
+    await expect(api.poOnayla(g, { [qid]: "a\u0007b" })).rejects.toMatchObject({ status: 422 });
+    await expect(api.poOnayla(g, { QQQQQQQQQQQ: "a" })).rejects.toMatchObject({ status: 422 });
+    await expect(api.poOnayla(g, { [qid]: "x".repeat(4001) })).rejects.toMatchObject({ status: 422 });
+    const d = await api.poOnayla(g, { [qid]: "- bir\r\n-  iki" });
+    expect(d.on_inceleme?.questions.find((q) => q.id === qid)?.cevap).toBe("- bir\n- iki");
+  });
+
   it("Jira story'sinde PO onay düğmesi yok, Jira etiketi ipucu var (ANALIZ 012 K6)", async () => {
     const { mockVerisi } = await import("../api/mock/handlers");
     const g = mockVerisi().gereksinimler.find((x) => x.id === "req-tpd-1")!;
@@ -263,7 +302,7 @@ describe("ekranlar", () => {
     expect(within(zayif).getByText("PR açık")).toBeInTheDocument();
     // Kampanya kırılması sepet sayacını etkilemez: liste olguyu söyler, "AI zayıf test yazdı" demez.
     const isaret = within(zayif).getByText("Kırma etkilemedi");
-    expect(isaret).toHaveAttribute("title", expect.stringMatching(/Kampanya dışı davranışı .* beklenir/));
+    expect(isaret).toHaveAttribute("title", expect.stringMatching(/alana uygun kasıtlı kırma .* zayıf test/));
     expect(within(zayif).getByText("Kırma etkilemedi · kabul gerekli")).toBeInTheDocument();
     expect(within(zayif).queryByText(/zayıf test/i)).toBeNull();
   });

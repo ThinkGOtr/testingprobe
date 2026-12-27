@@ -15,3 +15,7 @@ tests
 cs-araclar/**/bin
 cs-araclar/**/obj
 cs-araclar/**/TestResults
+# e2e-csharp-deps altındaki yerel derleme çıktıları (015 eval: eski bin/obj imaja girip derlemeyi bozdu)
+e2e-csharp-deps/**/bin
+e2e-csharp-deps/**/obj
+e2e-csharp-deps/**/TestResults

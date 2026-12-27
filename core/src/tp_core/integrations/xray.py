@@ -17,6 +17,7 @@ import httpx
 
 from tp_core.integrations.jira import (
     JiraSettings,
+    JiraUnavailable,
     Sleep,
     get_jira_settings,
     send_with_retry,
@@ -38,6 +39,48 @@ TERMINAL = {"successful", "failed", "partially_successful", "unsuccessful"}
 
 class XrayError(TestManagementError):
     pass
+
+
+# B16: kimlik doğrulama hatası sınıfları → kullanıcıya tek, anlaşılır mesaj (yayın önizlemesi,
+# yayın sonucu, Ayarlar bağlantı testi aynı metni gösterir).
+KIMLIK_HATA_MESAJLARI: dict[str, str] = {
+    "lisans": (
+        'Xray lisansı geçersiz ya da süresi dolmuş (Xray: "Invalid app license"). Yayın '
+        "yapılamaz — Jira yöneticinize başvurun (Xray uygulama lisansı yenilenmeli)."
+    ),
+    "kimlik": (
+        "Xray kimlik doğrulaması başarısız: API anahtarı (client id/secret) reddedildi. Jira "
+        "yöneticinize başvurun; Xray API anahtarı yenilenmeli."
+    ),
+    "erisim": "Xray'e ulaşılamadı (ağ ya da Xray sunucu hatası). Biraz sonra yeniden deneyin.",
+    "yapilandirma": (
+        "Xray API anahtarı tanımlı değil (XRAY_CLIENT_ID / XRAY_CLIENT_SECRET). Yöneticinize "
+        "başvurun."
+    ),
+}
+
+
+class XrayAuthError(XrayError):
+    """Xray kimlik doğrulaması başarısız. `sinif`: `lisans` | `kimlik` | `erisim` |
+    `yapilandirma` (``KIMLIK_HATA_MESAJLARI``). Bütün yayın işini etkiler: case başına ayrı
+    denenmez (B16)."""
+
+    def __init__(self, message: str, sinif: str) -> None:
+        super().__init__(message)
+        self.sinif = sinif if sinif in KIMLIK_HATA_MESAJLARI else "kimlik"
+
+    @property
+    def kullanici_mesaji(self) -> str:
+        return KIMLIK_HATA_MESAJLARI[self.sinif]
+
+
+def kimlik_hatasi_sinifi(status: int, metin: str) -> str:
+    """`/authenticate` HTTP yanıtı → hata sınıfı (lisans | kimlik | erisim)."""
+    if status >= 500 or status == 429:
+        return "erisim"
+    if "license" in metin.lower() or "lisans" in metin.lower():
+        return "lisans"
+    return "kimlik"
 
 
 class XrayClient:
@@ -97,7 +140,11 @@ class XrayClient:
             if resp.status_code == 401 and auth and attempt == 0:
                 continue
             if resp.status_code >= 400:
-                raise XrayError(f"{what} → HTTP {resp.status_code}: {_error_text(resp)}")
+                metin = _error_text(resp)
+                mesaj = f"{what} → HTTP {resp.status_code}: {metin}"
+                if not auth and path == "/authenticate":
+                    raise XrayAuthError(mesaj, kimlik_hatasi_sinifi(resp.status_code, metin))
+                raise XrayError(mesaj)
             try:
                 return resp.json()
             except ValueError as exc:
@@ -107,15 +154,18 @@ class XrayClient:
     def authenticate(self, force: bool = False) -> str:
         if self._token and not force:
             return self._token
-        token = self._send(
-            "POST",
-            "/authenticate",
-            auth=False,
-            json={"client_id": self._client_id, "client_secret": self._client_secret},
-            idempotent=True,  # token almak yan etkisizdir; 5xx'te güvenle tekrarlanır
-        )
+        try:
+            token = self._send(
+                "POST",
+                "/authenticate",
+                auth=False,
+                json={"client_id": self._client_id, "client_secret": self._client_secret},
+                idempotent=True,  # token almak yan etkisizdir; 5xx'te güvenle tekrarlanır
+            )
+        except JiraUnavailable as exc:
+            raise XrayAuthError(f"Xray POST /authenticate: {exc}", "erisim") from exc
         if not isinstance(token, str) or not token:
-            raise XrayError("Xray kimlik doğrulaması token döndürmedi")
+            raise XrayAuthError("Xray kimlik doğrulaması token döndürmedi", "kimlik")
         self._token = token
         return token
 
@@ -173,6 +223,11 @@ class XrayTestManagement:
         self.jira = jira
         self.project = project
 
+    def check_connection(self) -> None:
+        """Bağlantı ön kontrolü (B16): yeni token ister; başarısızsa ``XrayAuthError``. Yazma
+        yapmaz; token önbelleğe alınır (ardından gelen yayın aynı token'ı kullanır)."""
+        self.xray.authenticate(force=True)
+
     def find_existing(self, case_id: UUID) -> str | None:
         return find_by_label(self.jira, self.project, case_id)
 
@@ -219,6 +274,6 @@ def get_xray_client(
     secret = s.xray_client_secret.get_secret_value() if s.xray_client_secret else ""
     if not (cid and secret):
         if not s.is_simulator:
-            raise XrayError("XRAY_CLIENT_ID/XRAY_CLIENT_SECRET tanımlı değil")
+            raise XrayAuthError("XRAY_CLIENT_ID/XRAY_CLIENT_SECRET tanımlı değil", "yapilandirma")
         cid, secret = "sim", "sim"
     return XrayClient(s.xray_base_url, cid, secret, http=http)

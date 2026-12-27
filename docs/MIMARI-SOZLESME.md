@@ -200,8 +200,11 @@ satırın başka projeye taşınması (tetikleyici kapatılarak) iki zinciri bir
 `prev_hash` boşluğu, hedef zincirde kopuk `prev_hash` bağı `verify_chain` ile görülür.
 
 **Faz 3 tablolar:** 0009 `script_codegen` (script başına üretim kaydı: case/onaylı hash,
-`story_key`, `sira_no`, eşleme `eslesme`, `uretim_modu`, `ai_call_ids`, `bundle_hash`,
-`engel_turu`/`engel_nedeni`, `kirma_dogrulama`, PR alanları), `script_adim` (ajan adımları:
+`story_key`, `sira_no`, eşleme `eslesme` (B15: gizli test verisi değeri `{veri:<anahtar>}` atfıyla;
+`ilk_eslesme`, `dogrulama` ve `step_mapping.argumanlar`/`kanit_ref` de aynı; eski kayıtlar
+`python -m tp_core.features.codegen.gizli_temizlik --pid <pid> [--apply] [--ai-call]`; varsayılan kuru koşu, `--apply` değersiz özetli `codegen.gizli_temizlik` audit olayı yazar; `ai_call` append-only ve çapalı olduğundan yalnız sayılır — yeni satırlarda gateway yazmadan önce maskeler, replay kayıtları maskelenmez), `uretim_modu`,
+`ai_call_ids`, `bundle_hash`, `engel_turu`/`engel_nedeni` (liste yanıtında `engel.onerilen_imzalar`:
+eksik metot bulgularının önerilen imzaları, B14), `kirma_dogrulama`, PR alanları), `script_adim` (ajan adımları:
 `sira`, `tur`, `arac`, `arguman` (parola maskeli), `ozet` (sarmalsız kısa özet), `izinli`,
 `ekran_goruntusu`), `script_kontrol` (yerel kontrol / kırma koşuları ve sınıfı). Durum makinesinde
 `defect_candidate` durumu yoktur: defect adayı = `script.durum='blocked'` +
@@ -212,7 +215,7 @@ entegrasyonu): her üretim yeni dal + yeni PR'dır.** Dal sembol tablosunun alı
 kesilir; önceki script `closed` olur, açık PR'ı her iki kipte yorumlanıp kapatılır (LocalForge
 `close_pr`; GitHub `PATCH pulls/{n} state=closed`). Kapatma başarısızsa yorum kalır, `sync_prs`
 izlemeye devam eder; sonradan merge edilirse `codegen.superseded_pr_merged`.
-Merge sonrası diğer açık bot PR'ları `script_codegen.dal.geride` işaretlenir ve `codegen.update_branch`
+Merge sonrası (test PR'ı ya da B23: onarım PR'ı) aynı depodaki diğer açık test PR'ları `script_codegen.dal.geride` işaretlenir ve `codegen.update_branch`
 işi (LocalForge ve GitHub: `PUT pulls/{n}/update-branch`) dalı main'e taşır: yeni head + yeni
 `icerik_hash`, kırma `not_started`, PR CI yeni head'de yeniden. Güncelleme yalnızca onaylı head
 üzerinde yapılır: forge'a `expected_head_sha` verilir (PR kilidi altında karşılaştırılır); dalda
@@ -386,7 +389,7 @@ gönderilir ve akış kapanır. Portal bunu alınca yeniden bağlanmaz, giriş e
 | GET | `/requirements/{id}/findings` | `requirement.read` | Tutarlılık bulguları (kanıtlı) |
 | POST | `/findings/{id}/decision` `{karar, metin?, gerekce?}` | `requirement.review` | fix_doc / code_defect / accept_difference |
 | POST | `/requirements/{id}/apply-doc-fixes` `{cakismayi_onayla?}` | `requirement.review` | Onaylı düzeltmeleri Jira'ya yaz + yeniden kontrol; yazılacak düzeltme ve açık engelleyici yoksa belgeyi açıkça son hal yapar (portal: "Son hal olarak onayla"). Düzeltme güncel döngüdeki bir `accept_difference` kararının maddesini yeniden yazıyorsa 409 (Türkçe, `F1 (tur 1)` etiketli); `cakismayi_onayla:true` ile uygulanır (`requirement.decision_conflict_confirmed`) |
-| POST | `/requirements/{id}/po-approve` `{icerik_hash}` | `requirement.po_approve_free_text` | Yalnız serbest metin gereksinimde (`kaynak == free_text`) PO teyidi; içerik hash'i kontrolü. Jira kaynaklı gereksinimde **410 `po_onayi_jira`** (012 K6): PO teyidi Jira etiketiyle (etiketi koyan aktör PO listesinde, içerik hash'i eşleşir; simülatör kipinde simüle Jira'ya etiket) |
+| POST | `/requirements/{id}/po-approve` `{icerik_hash, cevaplar?}` | `requirement.po_approve_free_text` | Yalnız serbest metin gereksinimde (`kaynak == free_text`) PO teyidi; içerik hash'i kontrolü. `cevaplar` (B2, isteğe bağlı): ön inceleme soru kimliği → PO cevabı; Jira yorum cevabıyla aynı modelde `po_cevaplari`'na (`{id, yazar, metin: "Qn: …", zaman, kanal: portal}`) yazılır, soruya eşlenir ve case üretim girdisine akar; bilinmeyen soru kimliği 422. Jira kaynaklı gereksinimde **410 `po_onayi_jira`** (012 K6): PO teyidi Jira etiketiyle (etiketi koyan aktör PO listesinde, içerik hash'i eşleşir; simülatör kipinde simüle Jira'ya etiket) |
 | POST | `/requirements/{id}/generate-cases` | `case.generate` | Case üretimi (gereksinim PO onaylı) |
 | POST | `/requirements/{id}/cases` `{icerik, yardim_call_id?, yeni_kapsam_ogeleri?}` | `case.create` | 015 elle case (yalnız Test Uzmanı): gereksinim `cases_ready\|done`, PO onayı güncel. 409 `kod`: durum/PO `cakisma`, süren üretim ya da derinleştirme `uretim_suruyor`, Jira PO etiketi `kapi_kapali`, ajan ürünü `ajan_urunu`, aynı içerik `ayni_icerik`. `content_errors` (en az bir AC atfı; tutarlılık özeti `case-summary` `kayit_ozeti` ile aynı) ve test verisi kuralları → 422 `{detail, kod: case_gecersiz, hatalar[]}`. `yeni_kapsam_ogeleri` (K8): `coverage_items` öğesi biçimi, en çok 5; kimlik deseni/teknik ailesi, AC ve mevcut özetle çakışma denetlenir (422 `yeni_kapsam_ogeleri[i].alan: mesaj`); kayıtla aynı işlemde güncel üretimin özetine `kaynak: "manuel"` ile eklenir (özeti olmayan üretimde 422); case `covers` ile anabilir. 201: case nesnesi (`kanal: "manuel"`, `ai_generated: false`, `yardim_ile`, `draft`); güncel üretimin sıradaki numarası. `yardim_call_id` yalnız bu kullanıcının bu gereksinimdeki `case_manual_assist` çağrısıysa `ai_call_id` olur (`yardim_ile: true`), değilse yok sayılır (denetimde `yardim_reddi`). Düz gizli değerin atfa çevrilmesi kayıtla aynı işlemde denetlenir. Yayında `tp-mod-manuel` |
 | GET | `/requirements/{id}/case-metrics` | `case.read` | Kabul oranı (ilk karara göre, hedef 0.70), ret nedenleri, AI/review süresi, maliyet, `ai_cagri_modlari`, `kapsanmayan_ac` (hiçbir güncel case'in atıf yapmadığı AC'ler), `manuel_baz_ms` (**yalnızca** story'nin kendi ölçümü; varsayılanda ve ölçülmediğinde null — env değeri yalnız `manuel_baz.varsayilan_s/varsayilan_ms` + `aciklama`'da), `manuel_baz_kaynagi` (`olcum\|varsayilan\|null`), `manuel_baz` (baseline nesnesi), `review_tabani_ms` |
@@ -411,12 +414,14 @@ gönderilir ve akış kapanır. Portal bunu alınca yeniden bağlanmaz, giriş e
 | GET | `/fault-runs?limit=` · `/fault-runs/{id}` · `/fault-runs/catalog` | `run.read` | 012: koşular, adımlar, katalog |
 | POST | `/fault-runs/{id}/cancel` | `fault_run.manage` | 012: iptal |
 | GET | `/publish/preview?requirement_id=` | `case.publish` | Dry-run; `hedef`, `proje`, `jira_browse_url`, kalem başına `islem` (`create\|skip_existing\|blocked_not_approved\|blocked_hash_mismatch\|blocked_no_story\|blocked_requirement_changed`), `payload` (`mod_etiketi`, `mod_yorumu` dahil), `uretim_modu`, `icerik_hash`, `onaylayan` |
-| POST | `/publish` `{case_ids[]}` | `case.publish` | Yayın: worker işi (`publish.cases`; yazma kimliği yalnızca worker'da), 45 sn beklenir → 200 `YayinSonucu`; bitmezse 202 `{job_id, durum, sonuclar: []}`; iş başarısızsa 502 |
+| POST | `/publish` `{case_ids[]}` | `case.publish` | Yayın: worker işi (`publish.cases`; yazma kimliği yalnızca worker'da), 45 sn beklenir → 200 `YayinSonucu`; bitmezse 202 `{job_id, durum, sonuclar: []}`; iş başarısızsa 502. B16: hedefin bağlantı ön kontrolü (Xray kimlik doğrulama) başarısızsa ya da iş sırasında kimlik doğrulama düşerse hiçbir (kalan) case denenmez: `sonuclar` yalnız denenenler (kimlik hatasını alan case dahil; mesaj "Kalan case'ler yayınlanmadı (n)"), `toplu_hata: {tur: "xray_kimlik", sinif: lisans\|kimlik\|erisim\|yapilandirma, mesaj}`; denetim `publish.blocked`. Sınıflanamayan ön kontrol hatası yayını durdurmaz |
+| GET | `/publish/xray-baglanti` | `publish.preview` | B16: son Xray bağlantı kontrolü (`publish.xray_baglanti` işi, 5 dk önbellek) `{hedef, baglanti: {ok, sinif, mesaj, zaman}\|null}`; önizleme de `baglanti` taşır |
+| POST | `/publish/xray-baglanti?yenile=` | `publish.preview` | B16: kimlik doğrulama denemesi (worker; yazma yok). `yenile` yoksa son 60 sn'lik, varsa son 30 sn'lik sonuç döner; kuyrukta/süren kontrol yeniden kullanılır; 20 sn beklenir, bitmezse 202. `sinif` ayrıca `bilinmeyen` (beklenmeyen hata; yayını engellemez). Ham hata yalnız denetimde (`publish.xray_check_failed`) |
 | POST | `/code/generate` `{case_ids[], platform?, dil?}` | `code.generate` | Kod üretimi (CasesToCode); `dil` yoksa algılanan (011) |
 | GET | `/code/languages?platform=` | `code.generate` | Algılanan dil + dil seçenekleri (011 §2.3, K-T3, K-T8); her çağrı forge'u okur, yalnız üretimi başlatan role açık |
 | POST | `/code/ci-setup` `{platform: android\|ios, dil: kotlin\|swift, onizle?, parametreler{varsayilan_dal, uygulama_koku, hazirlik_betigi, node_surumu, izlenen_kok, gradle_modulu, test_paketi, emulator_api, xcode_proje, sema, ui_test_hedefi, runs_on, simulator, yapilandirma}}` | `code.ci_setup` | 014 müşteri CI kurulum PR'ı: iş `codegen.kurulum_pr` (worker, GitHub App kurulumu), taban dal forge `base_branch` (`TP_FORGE_CHECK_REF`). 200 `durum` acildi \| mevcut (kurulum dalında açık PR; yenisi açılmaz) \| gereksiz \| onizleme; 202 sürüyor; 409 `kurulum_pr_basarisiz`; 422 `kurulum_parametre` + `hatalar[]`. Denetim `musteri_ci.kurulum_pr_{acildi,mevcut,basarisiz}` |
 | GET | `/scripts` · `/scripts/{id}` · `/scripts/{id}/screenshots/{n}` | `code.read` | Üretilen test + PR + adım görüntüleri |
-| POST | `/scripts/{id}/break-verify` | `code.break_verify` | Kırarak doğrula (BREAK_CAMPAIGN) |
+| POST | `/scripts/{id}/break-verify` | `code.break_verify` | Kırarak doğrula (alana uygun mutasyon: BREAK_CAMPAIGN ya da TP_FAULT; yoksa `not_applicable`) |
 | POST | `/prs/{number}/merge` | `code.merge` | İnsan onaylı merge; yeşil CI + korumalı dal (merge kapısı). PR yazarı kuralı yok (K3) |
 | POST | `/prs/{number}/review` `{karar: degisiklik_iste\|reddet, ret_nedeni, icerik_hash, head_sha, not?}` | `code.review` | Script review reddi; `ret_nedeni` sabit taksonomiden (422) |
 | POST | `/prs/{number}/update-branch` | `code.review` | Geride kalan bot PR dalını main'e taşır (202) |
@@ -542,7 +547,17 @@ yeni turda aynı fark tekrar raporlanırsa yeni kopya `stale` ("aynı bulgu önc
 Tam inceleme ve gerçek içerik değişikliği bulguları yine `stale` yapar. Detayda
 `on_inceleme.questions[].kararla_cozuldu: string|null`: soru güncel döngüde `fix_doc` /
 `accept_difference` kararıyla kapandıysa açıklama (ör. "doküman düzeltmesiyle cevaplandı: F1 (tur
-1)"); bu sorular PO yorumunda sorulmaz, "Çözüldü" başlığında bilgi için listelenir. `failed`
+1)"); bu sorular PO yorumunda sorulmaz, "Çözüldü" başlığında bilgi için listelenir.
+`on_inceleme.ozet_sonra_degisen: string[]` (B11): ön inceleme özeti özgün metne göredir; sonradan
+doküman düzeltmesiyle değişen maddeler (`"AC3"`, `"Açıklama"`). PO yorumu bu maddelerin son hal
+metnini özetten önce deterministik olarak yazar (yeniden model çağrısı yok). Portal PO cevabı
+kaydı (B2) `soru` ve `inceleme` (etkin ön inceleme kimliği) taşır; yalnız o incelemenin sorusuna
+eşlenir, inceleme geçersizlenince (`supersede`) portal kanallı cevaplar silinir. Bulgu
+`oneri_geri_tutuldu: string|null` (B10): kullanıcının gördüğü davranışı anlatan
+(`missing_in_doc` / `doc_vs_code` / `missing_in_code`) öneri, denetimde aramada çıkan bir arayüz
+istemcisinin (ilk iki yol bölümü web/desktop/mobile) hiçbir dosyası okunmadıysa geri tutulur:
+`suggested_doc_text` null, neden `observed`'a ve `dogrulama` izine (`kind: istemci_kapsami`) yazılır;
+analist düzeltme metnini kendisi yazar (replay'de araç izi olmadığından etkisiz). `failed`
 gereksinimde (case üretimi hatası) PO onayı `onaylanan_hash` güncel içerikle eşleşiyorsa `po.durum`
 `approved` döner; eşleşmiyorsa `not_requested`. `case-metrics` yanıtında `uyarilar: string[]`
 (Faz 5: ölçüm de varsayılan da yoksa "Manuel baz değer girilmedi (bu story için ölçüm yok,
@@ -627,8 +642,17 @@ eski kısıt `NOT VALID` olarak yalnızca yeni satırlara uygulanır.
   MCP `--isolated` olduğundan ayrı oturum ajanın sayfasını göremez); çağrı ve görüntü modele/
   `tool_call`'a girmez.
 - `POST /scripts/{id}/break-verify` (`code.break_verify`) → 202; sonuç `passed` (yeşil → kırmızı → yeşil),
-  `weak` (kırılmada yeşil kaldı: `zayif_test`; kampanyayla ilgisiz testlerde beklenir) ya da `failed`
-  (koşu tamamlanamadı). Zayıf test kapı değil işarettir (TEKNIK-TASARIM §2 adım 6): `passed`
+  `weak` (alana uygun mutasyonların hepsinde yeşil kaldı: `zayif_test`), `failed` (koşu tamamlanamadı)
+  ya da `not_applicable` (B22, migrasyon 0064). Mutasyon testin doğruladığı page object metotlarından
+  seçilir (`codegen/kirma.py`: `step_mapping.po_metodu`, yoksa kaynak): kampanya `BREAK_CAMPAIGN`,
+  fiyat / minimum sipariş / giriş demo uygulamanın bayi kapsamlı `TP_FAULT` kodları (giriş kodları
+  `faults.KIRMA_KATALOGU`'ndadır, ekilmiş hata koşusunda yoktur); en çok 3 kırık koşu, biri assertion
+  ile kırınca durulur. Uygun mutasyon yoksa iş açılmaz, yanıt `durum: "not_applicable"`; zayıf sayılmaz
+  ama kanıt da yoktur (merge `onay_notu` ister). Ürüne bağlı mutasyonlar (kampanya P-001, fiyat P-004)
+  testin verisindeki ürünlere (kaynak + `step_mapping.argumanlar`) göre süzülür; ürün belirlenemezse
+  denenir ve yeşil kalırsa `not_applicable` ("mutasyon etkisiz", sonuç `etkisiz`; aşamalar görünür) —
+  yalnız uygulanabilirliği kesin bir mutasyonda yeşil kalan test `weak`'tir.
+  `break_verify.mutasyonlar[{kod, ad, sonuc: pending|yakalandi|yesil|etkisiz|hata}]`. Zayıf test kapı değil işarettir (TEKNIK-TASARIM §2 adım 6): `passed`
   değilse merge isteği `onay_notu` (açık insan kabulü; `review.gerekce` + `codegen.merge_acknowledged`)
   ister; kırma sürerken merge reddedilir. Üç aşama ayrı koşulardır (`run.tetik='break_verify'`).
 - `POST /prs/{number}/merge {icerik_hash, head_sha}` (`code.merge`): insan onayı (review `merge`)
@@ -649,8 +673,12 @@ eski kısıt `NOT VALID` olarak yalnızca yeni satırlara uygulanır.
   `/api` önekli). `GET /control-tower`: her KPI `kaynaklar`'da tablo/süzgeç/pencere; geçme oranı
   **koşu bazlı** (son `TP_CT_SON_KOSU` CI koşusu) + `test` alt nesnesi; `gecme_hedefi=null`;
   manuel baz story başınadır (Faz 5; aşağıda). Karne satırı `alan`/`alanlar` (page object
-  sınıfından uygulama alanı; eşleme yoksa null = ölçülmedi), `acik_defect_adayi`; üst düzey
-  `alan_karnesi[]`. İlk review başarısı birim bazlıdır: birimdeki herhangi bir script'te
+  sınıfından uygulama alanı; eşleme yoksa null = ölçülmedi), `acik_defect_adayi` (case'in
+  platform başına en son script'i `blocked` + `defect_candidate`; adayın en son kırma dışı triage
+  kaydının — `failure_ek.script_id` ya da `script.failure_id` — bug taslağı yayınlandıysa
+  (Jira'dan silinmiş yayın hariç) ya da `dismissed` ise açık sayılmaz); üst düzey
+  `alan_karnesi[]` ve `model_kipi` (`gateway.kip.uretim_kipi`: `live`|`replay`|`record`, bilinmiyorsa
+  `null`; portal geçmiş REPLAY kayıtlarına dayanan metni canlı kipte "eski REPLAY kaydı" yazar). İlk review başarısı birim bazlıdır: birimdeki herhangi bir script'te
   `degisiklik_istendi`/`reddedildi`/`kabul_yabanci_head` varsa birim kabul sayılmaz.
 - **Faz 3 SSE olayları (core yayınlar):** `agent.step {script_id, n, tur, tool, summary, izinli,
   screenshot_url}`, `codegen.check {script_id, tur, sinif, sonuc, run_id}`, `codegen.break_verify
@@ -997,7 +1025,11 @@ aşımının tek worker'da uygulanmadığını ve `make up`'ın idempotent olmad
 - **Yeni ortam değişkenleri:** `TP_TRUSTED_PROXIES` (core-api; X-Forwarded-For'a yalnızca bu
   eşten gelen bağlantıda ve yalnızca en sağdaki girdiye güvenilir; varsayılan `review-portal`; portal
   nginx'i `X-Forwarded-For $remote_addr` gönderir), `TP_WORKER_LIVENESS_FILE` (core-worker canlılık
-  dosyası; healthcheck 120 sn'den eskiyse sağlıksız). Worker zaman aşımından sonra **70** koduyla
+  dosyası; healthcheck 120 sn'den eskiyse sağlıksız; bir şerit 120 sn'den uzun sessizse dosya
+  tazelenmez), `TP_WORKER_BEKCI_S` (şerit bekçisi, varsayılan 600; 0 kapalı: bir şerit bu süre nabız
+  vermezse süreç **70** ile çıkar — B19), `TP_WORKER_LOCK_TIMEOUT_MS` (yalnız kuyruk yazımları — complete/fail/
+  ertele/nabız/fail_workflows — `SET LOCAL lock_timeout`, varsayılan 30000, 0 kapalı; işleyici
+  kilitleri etkilenmez; core-worker bağlantılarında libpq TCP keepalive; `statement_timeout` yok). Worker zaman aşımından sonra **70** koduyla
   çıkar; compose `restart: unless-stopped` yeni süreç başlatır. Giriş denemesi kısıtlaması
   `tp_cihaz` imzalı cihaz çerezine göre ayrılır.
 - **Compose:** çekirdek imajını yalnızca `migrate`, toolchain imajını yalnızca `toolchain-worker`

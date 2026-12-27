@@ -50,7 +50,7 @@ describe("KPI şeridi: Beklenti doğruluğu ve Hata yakalama oranı", () => {
       /^3\/3 uyumlu · tablosu olan story'lerde kapsam %33 · tablosu olan story: 1 \/ \d+ · 0 istisnayla onaylanan · 0 kontrolsüz onay$/,
     );
     // n = oranın paydası; tekrar ayrı (koordinatör 2).
-    expect(within(serit).getByTestId("beklenti-n")).toHaveTextContent(/^n = 3 case · 1 tekrar \(aynı denetim, tek sayıldı\) · 1 story · REPLAY \/ elle golden gösterge$/);
+    expect(within(serit).getByTestId("beklenti-n")).toHaveTextContent(/^n = 3 case · 1 tekrar \(aynı denetim, tek sayıldı\) · 1 story · \d+ REPLAY kaydı \(elle golden\) gösterge$/);
     // K12 + u2 N4: ana oran üretilmiş testlerle (C2 üç kampanya hatasını yakalar; C3 temelde kırmızı, hariç).
     expect(within(serit).getByTestId("hata-yakalama")).toHaveTextContent(/^%35$/);
     expect(within(serit).getByTestId("hata-yakalama-ayrinti")).toHaveTextContent(
@@ -85,6 +85,19 @@ describe("KPI şeridi: Beklenti doğruluğu ve Hata yakalama oranı", () => {
     expect(screen.queryByTestId("beklenti-n")).toBeNull();
     expect(screen.getAllByRole("img", { name: "Kaynak: core bu ölçünün kaynağını bildirmedi" })).toHaveLength(1);
     expect(screen.getByRole("img", { name: /^Kaynak: Bağımsızlık insan onayına dayanır/ })).toBeInTheDocument();
+  });
+
+  it("Kule gözlemi: model canlıyken golden kaynaklı kayıtlar 'eski REPLAY kaydı' yazılır; REPLAY kipinde ya da eski core'da değil", () => {
+    const b = { oran: 1, uyumlu: 3, uyumsuz: 0, kapsam_disi: 0, kontrol_edilemedi: 0, istisna: 0, kapsam_orani: null, n_case: 3, golden_kaynakli: 2 };
+    const { unmount } = render(<BeklentiDogruluguKarosu k={kule({ beklenti_dogrulugu: b, model_kipi: "live" })} />);
+    expect(screen.getByTestId("beklenti-n")).toHaveTextContent("2 eski REPLAY kaydı (elle golden; model şu an canlı)");
+    unmount();
+    const { unmount: u2 } = render(<BeklentiDogruluguKarosu k={kule({ beklenti_dogrulugu: b, model_kipi: "replay" })} />);
+    expect(screen.getByTestId("beklenti-n")).toHaveTextContent("2 REPLAY kaydı (elle golden)");
+    expect(screen.getByTestId("beklenti-n")).not.toHaveTextContent("eski");
+    u2();
+    render(<BeklentiDogruluguKarosu k={kule({ beklenti_dogrulugu: b })} />);
+    expect(screen.getByTestId("beklenti-n")).not.toHaveTextContent("eski");
   });
 
   it("beklenti doğruluğu: payda 0 (oran null) → ölçülmedi, sayılar yine görünür; anahtar null → ölçülmedi", () => {

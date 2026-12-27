@@ -22,7 +22,8 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -206,7 +207,38 @@ def build_gateway(
         # Kriter 7: `auto` kipinde canlı çağrı düşerse REPLAY golden'ıyla (etiketli) devam.
         replay_fallback=_replay_fallback(settings, mode_override, replay_fallback),
         guard=_guard_kancasi() if guard is VARSAYILAN_GUARD else guard,
+        # B15: DB'li geçitte (üretim) ai_call kaydı projenin gizli test verisinden arındırılır.
+        gizli_veri=testveri_gizli_saglayici() if engine is not None else None,
     )
+
+
+GIZLI_ONBELLEK_S = 60.0
+
+
+def testveri_gizli_saglayici(
+    onbellek_s: float = GIZLI_ONBELLEK_S,
+) -> Callable[[], tuple[dict[str, str], list[str]]]:
+    """B15: bağlamdaki projenin gizli test verisi (`testveri.gizli_eslemi`, `gizli_degerler`).
+    Proje başına `onbellek_s` saniye önbelleklenir (ajan turu başına DB/sır çözümü olmasın). Geç
+    içe aktarma: geçit özellik katmanına yalnız bu sağlayıcıyla bağlanır."""
+    onbellek: dict[str, tuple[float, tuple[dict[str, str], list[str]]]] = {}
+
+    def _oku() -> tuple[dict[str, str], list[str]]:
+        from tp_core.features.testveri import service as testveri
+        from tp_core.models import session_scope
+        from tp_core.proje import mevcut_pid
+
+        pid = mevcut_pid()
+        simdi = time.monotonic()
+        kayit = onbellek.get(pid)
+        if kayit is not None and simdi - kayit[0] < onbellek_s:
+            return kayit[1]
+        with session_scope() as s:
+            deger = (testveri.gizli_eslemi(s), testveri.gizli_degerler(s))
+        onbellek[pid] = (simdi, deger)
+        return deger
+
+    return _oku
 
 
 def _guard_kancasi() -> Any:

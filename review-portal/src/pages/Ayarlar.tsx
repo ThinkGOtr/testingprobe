@@ -7,6 +7,7 @@ import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
 import { alanHatalari, ayarlarApi, type AyarAlani, type AyarGrubu, type AyarlarYaniti, type OrtakAyarKarti } from "../api/ayarlar";
 import { ApiError } from "../api/http";
 import { useBildirim } from "../components/Bildirim";
+import { XrayBaglantiTesti } from "../components/XrayBaglanti";
 import { EylemCubugu } from "../components/tasarim";
 import { AlanHatasi, BosDurum, Cip, HataKutusu, IslemDugmesi, Kart, SayfaBasligi, Uyari, Yukleniyor } from "../components/ui";
 import { useIslem, useVeri } from "../hooks";
@@ -350,6 +351,8 @@ export function Ayarlar() {
               <OrtakKart kartlar={v.ortak} />
             </>
           )}
+          {/* B16: yayın hedefi Xray ise bağlantı testi (kimlik doğrulama denemesi; yazma yok). */}
+          <XrayBaglantiTesti />
         </>
       )}
     </div>

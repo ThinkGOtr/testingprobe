@@ -2244,9 +2244,29 @@ def github_ingest(session: Session, run: Run, wr: Mapping[str, Any]) -> str:
     return sonuc
 
 
+REPO_YOK_HATA = "GitHub deposu bağlı değil (projede GITHUB_REPO yok); koşu yapılamaz"
+
+
+def _repo_yoksa_kapat(engine: Engine, run_id: uuid.UUID) -> bool:
+    """B8/B21: koşunun deposu bağlı değilse (GitHub kipi, `GITHUB_REPO` yok) yeniden denemek hep
+    aynı hatayı verir (yoklama işi 5 denemede `failed` oluyordu): koşu bir kez, açık nedenle
+    kapanır ve iş başarıyla biter. Kapattıysa True."""
+    with Session(engine, expire_on_commit=False) as session, session.begin():
+        run = _kilitle(session, run_id)
+        if run is None or run.sonuc in BITMIS:
+            return False
+        if services.repo_bagli((run.ortam or {}).get("depo") or ""):
+            return False
+        _bitir(session, run, "error", hata=REPO_YOK_HATA)
+    log.warning("koşu %s kapatıldı: %s", run_id, REPO_YOK_HATA)
+    return True
+
+
 def github_poll(engine: Engine, run_id: uuid.UUID, tur: int) -> dict[str, Any]:
     """`ci.github_poll`: koşuyu bul → bitene kadar bekle → artefaktları al → PR yorumu."""
     aralik = _int_env("TP_CI_GITHUB_POLL_S", 30)
+    if _repo_yoksa_kapat(engine, run_id):
+        return {"durum": "atlandi", "neden": "repo_yok"}
     _dispatch(engine, run_id)  # kendi işlemlerinde: aşağıdaki arama hatası dispatch'i geri almaz
     pr_no: int | None = None
     with Session(engine, expire_on_commit=False) as session, session.begin():
@@ -2505,12 +2525,41 @@ def nightly_job(engine: Engine, tarih: str) -> dict[str, Any]:
     # günün işi kalıcıdır (idempotent anahtar `ci.nightly:<tarih>`; tekrar planlama çift açmaz).
     with engine.begin() as conn:
         plan_nightly(conn, services.now() + timedelta(minutes=1))
+    # B21: GitHub kipinde varsayılan deposu bağlı olmayan projede koşu açılmaz (her gece
+    # "GITHUB_REPO gerekli" ile `error` koşu üretiyordu). Zincir yukarıda planlandı: depo
+    # bağlanınca ertesi gece koşar. Ayrı depolu platform koşuları kendi depolarıyla sürer.
+    # Gecikme denetiminden önce: deposuz projede her gece `ci.nightly_skipped` gürültüsü olmasın.
+    if not services.repo_bagli():
+        log.info("gece koşusu atlandı: %s — projede GitHub deposu bağlı değil", tarih)
+        platformlar_ = _platform_gece_kosulari(
+            engine, isteyen="system:gece", anahtar_koku=f"nightly:{tarih}"
+        )
+        return {
+            "run_id": None,
+            "yeni": False,
+            "atlandi": "repo_yok",
+            **({"platform_kosulari": platformlar_} if platformlar_ else {}),
+        }
     # Worker uzun süre kapalı kaldıysa kaçırılmış günün işi saatler sonra koşar (canlı: 13 Kas işi
     # 22:54'te). Gecenin koşusu gündüz başlamasın: geç kalan gün atlanır (ertesi gün planlı).
     plan = _gece_plan_zamani(tarih)
-    if plan is not None and services.now() - plan > nightly_gecikme_siniri():
-        log.warning("gece koşusu atlandı: %s işi planlanan saatten çok geç koştu", tarih)
-        return {"run_id": None, "yeni": False, "atlandi": "gec_kaldi"}
+    gecikme = services.now() - plan if plan is not None else None
+    if gecikme is not None and gecikme > nightly_gecikme_siniri():
+        # B19: atlama sessiz kalmasın — uyarı logu + denetim kaydı (Denetim ekranında görünür).
+        log.warning(
+            "gece koşusu atlandı: %s işi planlanan saatten %d dk geç koştu (sınır %d dk; "
+            "worker o saatte işi almadı — worker logunu inceleyin)",
+            tarih,
+            int(gecikme.total_seconds() // 60),
+            int(nightly_gecikme_siniri().total_seconds() // 60),
+        )
+        _gece_atlandi_kaydi(engine, tarih, "gec_kaldi", gecikme_s=int(gecikme.total_seconds()))
+        return {
+            "run_id": None,
+            "yeni": False,
+            "atlandi": "gec_kaldi",
+            "gecikme_s": int(gecikme.total_seconds()),
+        }
     with Session(engine, expire_on_commit=False) as session, session.begin():
         # GitHub kipinde koşu `workflow_dispatch` (`tetik=nightly`, `istek_id=<run_id>`) ile
         # başlatılır (`_dispatch`, ilk yoklama turunda); local kipte `dispatch` yok sayılır.
@@ -2533,6 +2582,21 @@ def nightly_job(engine: Engine, tarih: str) -> dict[str, Any]:
         "yeni": sonuc["yeni"],
         **({"platform_kosulari": platformlar_} if platformlar_ else {}),
     }
+
+
+def _gece_atlandi_kaydi(engine: Engine, tarih: str, neden: str, **ozet: Any) -> None:
+    """Atlanan gece koşusunun denetim kaydı (`ci.nightly_skipped`); yazılamazsa iş düşmez."""
+    try:
+        with Session(engine) as session, session.begin():
+            audit_on_commit(
+                session,
+                "system:gece",
+                "ci.nightly_skipped",
+                f"nightly:{tarih}",
+                {"tarih": tarih, "neden": neden, **ozet},
+            )
+    except Exception:
+        log.exception("gece koşusu atlama kaydı yazılamadı (%s)", tarih)
 
 
 def _platform_gece_kosulari(

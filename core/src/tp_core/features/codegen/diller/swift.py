@@ -327,16 +327,7 @@ def build_context(
             "args": [(etiketler_[i], r._gizli_arg(a, gizli)) for i, a in enumerate(args)],
         }
 
-    steps: list[dict[str, Any]] = []
-    for m in inp.mapping.get("step_mapping") or []:
-        sid = str(m.get("step_id"))
-        if steps and steps[-1]["sid"] == sid:
-            steps[-1]["calls"].append(cagri(m))
-            continue
-        eylem = (adimlar.get(sid) or {}).get("action") or ""
-        steps.append(
-            {"sid": sid, "label": r._maskeli(f"{sid} — {eylem}", maske), "calls": [cagri(m)]}
-        )
+    steps = r.adim_gruplari(inp.mapping.get("step_mapping") or [], adimlar, maske, cagri)
     expects = [cagri(e) for e in inp.mapping.get("expects") or []]
     story = inp.story_key if inp.story_key and r._STORY_RE.fullmatch(inp.story_key) else None
     dealer = r._pinned_dealer(inp.mapping, inp.dealers, LOGIN_METOTLARI)
@@ -351,7 +342,7 @@ def build_context(
         "case_hash": inp.case_hash,
         "mode": inp.mode or "-",
         "bundle_hash": inp.bundle_hash or "-",
-        "mapping_hash": r.mapping_hash(inp.mapping),
+        "mapping_hash": r.girdi_mapping_hash(inp),
         "template_hash": template_hash,
         "check": IS_AKISI,
         "dealer": dealer,

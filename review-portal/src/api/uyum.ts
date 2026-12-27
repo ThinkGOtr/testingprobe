@@ -52,6 +52,8 @@ import type {
   YayinOnizlemeKalemi,
   YayinSonucKalemi,
   YayinSonucu,
+  YayinTopluHata,
+  XrayBaglanti,
   ZincirDogrulama,
   OncekiTur,
   Rol,
@@ -232,6 +234,7 @@ export function onIncelemeUyarla(x: unknown): OnInceleme | null {
     mode: modUyarla(ilk(x, "mode", "uretim_modu")),
     zaman: metin(ilk(x, "zaman", "olusturma")),
     ...("ozet" in x ? { ozet: metinYaDaNull(x.ozet) } : {}),
+    ...(Array.isArray(x.ozet_sonra_degisen) ? { ozet_sonra_degisen: x.ozet_sonra_degisen.map((h) => metin(h)).filter(Boolean) } : {}),
   };
 }
 
@@ -433,6 +436,7 @@ export function bulguUyarla(b: Ham): Bulgu {
     severity: b.severity === "blocking" ? "blocking" : "warning",
     mevcut_doc_text: metinYaDaNull(ilk(b, "mevcut_doc_text", "mevcut_metin")),
     suggested_doc_text: onerilen,
+    ...("oneri_geri_tutuldu" in b ? { oneri_geri_tutuldu: metinYaDaNull(b.oneri_geri_tutuldu) } : {}),
     karar: kararGecerli,
     // core fix_doc düzenlemesini `onerilen_metin`'e yazar (DECISION_EDITS); ayrı alan yoksa odur.
     karar_metni: metinYaDaNull(b.karar_metni) ?? (kararGecerli === "fix_doc" && !("suggested_doc_text" in b) ? onerilen : null),
@@ -822,7 +826,20 @@ export function yayinOnizlemeUyarla(govde: unknown): YayinOnizleme {
     uyarilar: dizgeler(uyarilar),
     jira_browse_url: metinYaDaNull(govde.jira_browse_url),
     son_yayin: sonYayinUyarla(govde.son_yayin),
+    baglanti: xrayBaglantiUyarla(govde.baglanti),
   };
+}
+
+/** B16: core `baglanti` (`{ok, sinif, mesaj, zaman}`); yoksa / eski core: null. */
+export function xrayBaglantiUyarla(ham: unknown): XrayBaglanti | null {
+  if (!nesneMi(ham) || typeof ham.ok !== "boolean") return null;
+  return { ok: ham.ok, sinif: metinYaDaNull(ham.sinif), mesaj: metin(ham.mesaj), zaman: metinYaDaNull(ham.zaman) };
+}
+
+/** B16: core `toplu_hata` (`{tur, sinif, mesaj}`); yoksa null. */
+export function topluHataUyarla(ham: unknown): YayinTopluHata | null {
+  if (!nesneMi(ham) || !metin(ham.mesaj)) return null;
+  return { tur: metin(ham.tur), sinif: metinYaDaNull(ham.sinif), mesaj: metin(ham.mesaj) };
 }
 
 const SON_YAYIN_DURUMLARI = new Set(["queued", "retry", "running", "done", "failed", "cancelled"]);
@@ -839,6 +856,7 @@ export function sonYayinUyarla(ham: unknown): SonYayin | null {
     sonuclar: Array.isArray(sonuclar) ? sonuclar.filter(nesneMi).map(sonucKalemiUyarla) : [],
     hata: metinYaDaNull(ham.hata),
     bitis: metinYaDaNull(ham.bitis),
+    ...(topluHataUyarla(ham.toplu_hata) ? { toplu_hata: topluHataUyarla(ham.toplu_hata) } : {}),
   };
 }
 
@@ -863,6 +881,7 @@ export function yayinSonucuUyarla(govde: unknown): YayinSonucu & { job_id?: stri
   return {
     hedef: ilk(govde, "hedef", "target") === "xray" ? "xray" : "jira",
     sonuclar: Array.isArray(sonuclar) ? sonuclar.filter(nesneMi).map(sonucKalemiUyarla) : [],
+    ...(topluHataUyarla(govde.toplu_hata) ? { toplu_hata: topluHataUyarla(govde.toplu_hata) } : {}),
     ...(govde.job_id !== undefined ? { job_id: metinYaDaNull(kimlik(govde.job_id)) } : {}),
   };
 }

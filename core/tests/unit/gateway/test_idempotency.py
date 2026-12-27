@@ -232,3 +232,29 @@ def test_golden_name_convention() -> None:
         golden_name("TPD-1", case_no=0)
     with pytest.raises(ValueError):
         golden_name("TPD-1", case_no=1, check_round=2)
+
+
+def test_gizli_test_verisi_ai_call_kaydinda_atifla_saklanir(make_gateway, rules_dir, recorder):
+    """B15 (review Ö2): gateway `ai_call` satırını yazmadan önce projenin gizli test verisini
+    `{veri:…}` atfına çevirir; aynı `call_id` ile yeniden kullanımda değer geri çözülür."""
+    cikti = {"questions": [], "verdict": "ready", "summary": "Parola Gzl9x!kq ile giriş."}
+    gw, provider = make_gateway(
+        [text_response(cikti)],
+        gizli_veri=lambda: ({"Gzl9x!kq": "ortak.demo_parola"}, ["Gzl9x!kq"]),
+    )
+    msgs = [ModelMessage(role="user", content="TPD-4 parola Gzl9x!kq")]
+    schema = load_schema(rules_dir, "requirement_review")
+    cid = uuid4()
+
+    def _cagir():
+        return gw.call(
+            "requirement_review", "requirement-review", msgs, schema, replay_key=KEY, call_id=cid
+        )
+
+    first = _cagir()
+    second = _cagir()
+    assert first.output == second.output == cikti
+    assert len(provider.requests) == 1
+    satir = repr(recorder.ai_calls)
+    assert "Gzl9x!kq" not in satir
+    assert "{veri:ortak.demo_parola}" in satir

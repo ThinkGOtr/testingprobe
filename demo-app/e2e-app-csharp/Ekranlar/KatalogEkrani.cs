@@ -64,6 +64,9 @@ public class KatalogEkrani : Ekran
     /// <summary>Ürün kartının katalogda göründüğünü doğrular.</summary>
     public void DogrulaUrunGorunur(string urunKodu) => GorunurOlmali(Kart(urunKodu));
 
+    /// <summary>Katalog ekranının açık olduğunu doğrular (ürün listesi görünür).</summary>
+    public void DogrulaAcik() => GorunurOlmali(Kimlikler.Katalog.URUN_LISTESI);
+
     /// <summary>Ürün kartındaki fiyatın verilen tutar olduğunu doğrular (ör. "25,00 TL").</summary>
     public void DogrulaUrunFiyati(string urunKodu, string fiyat) =>
         MetinOlmali(Kimlik.Ekli(Kimlikler.Katalog.URUN_FIYATI_ONEK, urunKodu), fiyat);

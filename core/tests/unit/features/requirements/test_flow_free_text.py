@@ -710,3 +710,255 @@ def test_po_cevaplari_account_id_listesiyle_eslesir() -> None:
     out = flow._po_cevaplari(_Jira(), "TPD-1", frozenset({"acc-po"}), None)
     assert [c["id"] for c in out] == ["1", "2"]
     assert flow._po_cevaplari(_Jira(), "TPD-1", frozenset({"po kişi"}), None) == []
+
+
+def _serbest_pending_po(api: TestClient, engine: Engine) -> dict[str, Any]:
+    """Serbest metin gereksinimini (SERBEST golden'ı) PO teyidi beklemeye getirir."""
+    rid = api.post("/requirements/free-text", json=SERBEST).json()["id"]
+    assert api.post(f"/requirements/{rid}/review").status_code == 202
+    run_jobs(engine)
+    for f in _findings(api, rid):
+        r = api.post(
+            f"/findings/{f['id']}/decision",
+            json={"karar": "fix_doc", "icerik_hash": f["icerik_hash"]},
+        )
+        assert r.status_code == 200, r.text
+    assert api.post(f"/requirements/{rid}/apply-doc-fixes").status_code == 202
+    run_jobs(engine)
+    d = api.get(f"/requirements/{rid}").json()
+    assert d["durum"] == "pending_po", d
+    return d
+
+
+def test_b2_serbest_metinde_po_soru_cevaplari_portalda_yazilir_ve_uretime_akar(
+    api: TestClient, analist: Any, engine: Engine, make_user
+) -> None:
+    """B2: Jira'sız akışta PO ön inceleme sorularını teyitle birlikte portalda cevaplar; cevap
+    Jira yorum cevabıyla aynı modelde (`po_cevaplari`, ``Qn: …``) saklanır, soruya eşlenir ve
+    case üretim girdisine girer."""
+    from tp_core.features.cases.service import generation_messages
+    from tp_core.models import Requirement
+
+    d = _serbest_pending_po(api, engine)
+    rid = d["id"]
+    assert {q["id"] for q in d["on_inceleme"]["questions"]} >= {"Q1", "Q3"}
+    login(api, make_user("po"))
+    yol = f"/requirements/{rid}/po-approve"
+    # Ön incelemede olmayan soru kimliği reddedilir (yanlış soruya cevap yazılmaz).
+    r = api.post(yol, json={"icerik_hash": d["icerik_hash"], "cevaplar": {"Q9": "x"}})
+    assert r.status_code == 422, r.text
+    assert api.get(f"/requirements/{rid}").json()["durum"] == "pending_po"
+    r = api.post(
+        yol,
+        json={
+            "icerik_hash": d["icerik_hash"],
+            "cevaplar": {
+                "q3": "Boş sepet mesajı gösterilir,\n sayaç 0 olur.",
+                "Q1": "6 öde 1 bedava.",
+                "Q2": "   ",
+            },
+        },
+    )
+    assert r.status_code == 200, r.text
+    g = r.json()
+    assert g["durum"] == "po_approved"
+    sorular = {q["id"]: q for q in g["on_inceleme"]["questions"]}
+    assert sorular["Q1"]["cevap"] == "6 öde 1 bedava."
+    # Satır sonu korunur (liste biçimli cevap düzleşmez); satır içi boşluk sadeleşir.
+    assert sorular["Q3"]["cevap"] == "Boş sepet mesajı gösterilir,\nsayaç 0 olur."
+    assert sorular["Q2"]["cevap"] is None  # boş cevap yazılmaz
+    assert [c["metin"] for c in g["po_cevaplari"]] == [
+        "Q1: 6 öde 1 bedava.",
+        "Q3: Boş sepet mesajı gösterilir,\nsayaç 0 olur.",
+    ]
+    assert all(c["kanal"] == "portal" for c in g["po_cevaplari"])
+    with new_session() as s:
+        req = s.get(Requirement, g["id"])
+        assert req is not None
+        girdi = "\n".join(
+            m.content for m in generation_messages(req, d["on_inceleme"]["questions"])
+        )
+    assert "PO cevapları:" in girdi and "6 öde 1 bedava." in girdi
+    with engine.connect() as c:
+        olay = c.execute(
+            text("SELECT ozet FROM audit_event WHERE eylem = 'requirement.po_answers'")
+        ).scalar_one()
+    assert olay["sorular"] == ["Q1", "Q3"]
+
+
+def test_b10_arayuz_istemcisi_okunmadan_arayuz_davranisi_onerisi_yazilmaz(
+    api: TestClient, analist: Any, engine: Engine, wired: dict[str, Any]
+) -> None:
+    """B10: arama web istemcisini de gösterdi ama ajan yalnız API'yi okudu; kullanıcının göreceği
+    davranışı (uyarı gösterilir) anlatan öneri "yazılabilir" sayılmaz. Bulgu kalır, öneri
+    boşalır, neden gözleme ve doğrulama izine yazılır."""
+    ONERI = "AC1: Tutar altındaysa 'Minimum sipariş tutarı' uyarısı gösterilir."
+    bulgu = {
+        "id": "F1",
+        "type": "missing_in_doc",
+        "doc_ref": "AC1",
+        "claim": "Belge minimum tutar mesajını söylemiyor",
+        "observed": "API mesaj döndürüyor",
+        "evidence": [
+            {
+                "kind": "code",
+                "repo": "demo-app",
+                "path": "api/src/demoapp_api/pricing.py",
+                "line": 59,
+                "snippet": 'return f"Minimum sipariş tutarı {format_tl(min_tutar)}"',
+            }
+        ],
+        "severity": "warning",
+        "suggested_doc_text": ONERI,
+    }
+    make, provider = fake_gateway(
+        [
+            text_response({"questions": [], "verdict": "ready", "summary": "Soru yok."}),
+            tool_response(("search_code", {"query": "min_siparis_tutari"})),
+            tool_response(("get_file_contents", {"path": "api/src/demoapp_api/pricing.py"})),
+            tool_response((FINAL_TOOL, {"findings": [bulgu], "notes": "test"})),
+        ]
+    )
+    wired["gateway"] = make
+    r = api.post(
+        "/requirements/free-text",
+        json={"baslik": "Minimum tutar", "aciklama": "", "ac": ["Minimum sipariş 500,00 TL."]},
+    )
+    rid = r.json()["id"]
+    api.post(f"/requirements/{rid}/review")
+    run_jobs(engine)
+    assert not provider.script
+    [f] = _findings(api, rid)
+    assert f["kanit_dogrulandi"] and f["suggested_doc_text"] is None
+    assert "Öneri geri tutuldu" in f["observed"] and "web (web/src/api.ts)" in f["observed"]
+    with new_session() as s:
+        ek = s.get(ConsistencyFindingEk, s.scalars(select(ConsistencyFinding.id)).one())
+        assert ek is not None and ek.ai_onerisi is None
+        iz = [c for c in ek.dogrulama if c.get("kind") == "istemci_kapsami"]
+        assert iz and iz[0]["geri_tutulan_oneri"] == ONERI
+    # Analist metni kendisi yazmadan "dokümanı düzelt" diyemez.
+    r = api.post(
+        f"/findings/{f['id']}/decision", json={"karar": "fix_doc", "icerik_hash": f["icerik_hash"]}
+    )
+    assert r.status_code == 422, r.text
+
+
+def test_b10_oneri_kapsam_kurali_birim() -> None:
+    from tp_core.features.requirements.codetools import istemci_katmani
+    from tp_core.features.requirements.flow import withhold_unchecked_suggestion
+    from tp_core.features.requirements.verifier import Verification
+
+    assert istemci_katmani("web/src/pages/LoginPage.tsx") == "web"
+    assert istemci_katmani("desktop/src/Bayi/LoginWindow.xaml") == "desktop"
+    assert istemci_katmani("api/src/demoapp_api/auth.py") == "api"
+    assert istemci_katmani("e2e/pages/LoginPage.ts") is None
+    assert istemci_katmani("web/tests/login.test.tsx") is None
+    assert istemci_katmani("README.md") is None
+    # Review Ö5: yalnız ilk iki klasör; derindeki paket adı ve `client` katman değildir.
+    assert istemci_katmani("apps/web/src/LoginPage.tsx") == "web"
+    assert istemci_katmani("src/main/java/com/acme/web/LoginController.java") is None
+    assert istemci_katmani("src/main/java/com/acme/client/Http.java") is None
+    assert istemci_katmani("client/src/App.tsx") is None
+
+    def bulgu(oneri: str | None, tur: str = "missing_in_doc") -> dict[str, Any]:
+        return {
+            "type": tur,
+            "observed": "",
+            "suggested_doc_text": oneri,
+            "evidence": [{"kind": "code", "path": "api/src/demoapp_api/auth.py", "line": 1}],
+        }
+
+    gorulen = {"api/src/demoapp_api/auth.py", "web/src/pages/LoginPage.tsx", "e2e/x.ts"}
+    oneri = "AC3: Boş alanda doğrulama hatası gösterilir."
+    # Web aramada çıktı, okunmadı → geri tutulur.
+    f = bulgu(oneri)
+    assert withhold_unchecked_suggestion(f, Verification(True), gorulen, set())
+    assert f["suggested_doc_text"] is None
+    # İngilizce doküman da kapsanır.
+    f = bulgu("AC3: A validation error message is shown when the field is empty.")
+    assert withhold_unchecked_suggestion(f, Verification(True), gorulen, set())
+    # Web okunduysa öneri kalır.
+    f = bulgu(oneri)
+    assert not withhold_unchecked_suggestion(
+        f, Verification(True), gorulen, {"web/src/pages/LoginPage.tsx"}
+    )
+    assert f["suggested_doc_text"] == oneri
+    # Arayüz davranışı anlatmayan öneri, veri bulgusu, elenmiş bulgu ve boş iz (replay) etkilenmez.
+    assert not withhold_unchecked_suggestion(
+        bulgu("AC2: Her 6 adette 1 adet bedava verilir."), Verification(True), gorulen, set()
+    )
+    assert not withhold_unchecked_suggestion(
+        bulgu(oneri, "doc_vs_data"), Verification(True), gorulen, set()
+    )
+    assert not withhold_unchecked_suggestion(bulgu(oneri), Verification(False), gorulen, set())
+    assert not withhold_unchecked_suggestion(bulgu(oneri), Verification(True), set(), set())
+
+
+def test_b2_eski_inceleme_cevabi_yeni_incelemenin_ayni_kimlikli_sorusuna_baglanmaz(
+    api: TestClient, analist: Any, engine: Engine, make_user
+) -> None:
+    """Review Ö1: cevaplı PO onayı → içerik değişir (gereksinim `new`) → yeni inceleme aynı
+    kimlikli soruları (Q1…) üretir; eski portal cevabı yeni soruya bağlanmaz, alan açık kalır."""
+    from tp_core.features.requirements import flow
+    from tp_core.models import Requirement
+
+    d = _serbest_pending_po(api, engine)
+    rid = d["id"]
+    po = make_user("po")
+    login(api, po)
+    r = api.post(
+        f"/requirements/{rid}/po-approve",
+        json={"icerik_hash": d["icerik_hash"], "cevaplar": {"Q1": "Eski cevap"}},
+    )
+    assert r.status_code == 200, r.text
+    with new_session() as s:
+        req = s.get(Requirement, r.json()["id"])
+        assert req is not None
+        flow.apply_content_change(
+            s, req, SERBEST["baslik"], SERBEST["aciklama"], SERBEST["ac"], "test", sebep="test"
+        )
+        assert req.durum == "new" and req.po_cevaplari == []
+        s.commit()
+    login(api, make_user("analyst"))
+    assert api.post(f"/requirements/{rid}/review").status_code == 202
+    run_jobs(engine)
+    d2 = api.get(f"/requirements/{rid}").json()
+    assert d2["on_inceleme"]["id"] != r.json()["on_inceleme"]["id"]
+    sorular = {q["id"]: q for q in d2["on_inceleme"]["questions"]}
+    assert "Q1" in sorular and sorular["Q1"]["cevap"] is None
+    assert d2["po_cevaplari"] == []
+
+
+def test_b2_po_cevabi_girdi_sinirlari_ve_satir_sonlari(
+    api: TestClient, analist: Any, engine: Engine, make_user
+) -> None:
+    """Review Ö2/Ö3: kontrol karakteri ve uzun soru kimliği 422; satır sonları korunur; cevap
+    içinde başka soru etiketi ("Q3:") geçse de cevap yazıldığı soruda kalır."""
+    d = _serbest_pending_po(api, engine)
+    rid = d["id"]
+    login(api, make_user("po"))
+    yol = f"/requirements/{rid}/po-approve"
+    h = d["icerik_hash"]
+    assert api.post(yol, json={"icerik_hash": h, "cevaplar": {"Q1": "a\x07b"}}).status_code == 422
+    assert api.post(yol, json={"icerik_hash": h, "cevaplar": {"Q" * 11: "a"}}).status_code == 422
+    assert api.post(yol, json={"icerik_hash": h, "cevaplar": {"Q1": "x" * 4001}}).status_code == 422
+    r = api.post(
+        yol, json={"icerik_hash": h, "cevaplar": {"Q1": "Evet, Q3: ile aynı.\r\n- madde  1\n- 2"}}
+    )
+    assert r.status_code == 200, r.text
+    sorular = {q["id"]: q for q in r.json()["on_inceleme"]["questions"]}
+    assert sorular["Q1"]["cevap"] == "Evet, Q3: ile aynı.\n- madde 1\n- 2"
+    assert sorular["Q3"]["cevap"] is None
+    [kayit] = r.json()["po_cevaplari"]
+    assert kayit["soru"] == "Q1" and kayit["inceleme"] == r.json()["on_inceleme"]["id"]
+
+
+def test_b2_map_po_answers_portal_kaydini_bolmez_ve_incelemeye_baglar() -> None:
+    from tp_core.features.requirements.serialize import map_po_answers
+
+    sorular = [{"id": "Q1"}, {"id": "Q3"}]
+    portal = {"kanal": "portal", "soru": "Q1", "cevap": "Q3: ile aynı", "inceleme": "r1"}
+    jira = {"metin": "Q1: jira bir Q3: jira üç"}
+    assert map_po_answers(sorular, [portal], "r1") == {"Q1": "Q3: ile aynı"}
+    assert map_po_answers(sorular, [portal], "r2") == {}
+    assert map_po_answers(sorular, [jira], "r2") == {"Q1": "jira bir", "Q3": "jira üç"}

@@ -398,3 +398,32 @@ def test_po_yorumu_degisen_maddelerde_ozeti_ozgun_metne_gore_etiketler() -> None
     assert "bu yorumdan önce konmuş etiket onay sayılmaz" in govde
     sade = flow.review_comment("TPD-1", "needs_po", sorular, "replay", "tip", "tp-x", ozet="Özet")
     assert "AI özeti (model çıktısı, karar dayanağı değildir): Özet" in sade
+    assert "Son hal özeti" not in sade
+
+
+def test_b11_po_yorumu_degisen_maddelerin_son_halini_ozetten_once_yazar() -> None:
+    """B11: özet özgün metne göre; PO'nun onaylayacağı son hal (değişen maddelerin güncel metni)
+    deterministik olarak özetten önce yazılır (yeniden model çağrısı yok)."""
+    govde = flow.review_comment(
+        "TPD-1",
+        "needs_po",
+        [],
+        "replay",
+        "tip",
+        "tp-x",
+        degisen={"AC3", "AC10", "DESC"},
+        ozet="Eski özet",
+        son_hal={"AC3": "Boş alanda Giriş butonu pasiftir.\nAPI 422 döner.", "DESC": "Amaç"},
+    )
+    son_hal = govde.index("Son hal özeti")
+    assert son_hal < govde.index("AI özeti (özgün metne göre")
+    assert (
+        "- Açıklama: Amaç\n- AC3: Boş alanda Giriş butonu pasiftir. / API 422 döner.\n"
+        "- AC10: (madde kaldırıldı)"
+    ) in govde
+
+
+def test_b11_son_hal_metinleri_guncel_belgeden_okunur() -> None:
+    acs = ["AC1: Bir", "AC3: Üç güncel"]
+    assert flow.final_texts({"AC3", "AC7"}, "Açıklama", acs) == {"AC3": "Üç güncel"}
+    assert flow.final_texts({"DESC"}, "Düz açıklama", acs) == {"DESC": "Düz açıklama"}

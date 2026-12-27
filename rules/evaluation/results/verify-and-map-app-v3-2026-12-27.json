@@ -1,0 +1,762 @@
+{
+  "bundle": "verify-and-map-app",
+  "version": 3,
+  "date": "2026-12-27",
+  "model": "claude-sonnet-5-5",
+  "provider": "anthropic",
+  "mode": "live",
+  "passed": 7,
+  "total": 9,
+  "runs": 1,
+  "cases": [
+    {
+      "id": "tpd-1-c2-android",
+      "ok": true,
+      "failures": [],
+      "output": {
+        "platform": "android",
+        "step_mapping": [
+          {
+            "step_id": "S1",
+            "po": "GirisEkrani",
+            "method": "ac",
+            "args": [],
+            "verified": true,
+            "evidence_ref": "Giriş formu: login-username, login-password, login-submit görüldü"
+          },
+          {
+            "step_id": "S2",
+            "po": "GirisEkrani",
+            "method": "girisYap",
+            "args": [
+              "bayi1",
+              "Demo123!"
+            ],
+            "verified": true,
+            "evidence_ref": "login-submit sonrası katalog açıldı, current-dealer görüldü (Doğrulama Bayi)"
+          },
+          {
+            "step_id": "S3",
+            "po": "KatalogEkrani",
+            "method": "sepeteEkle",
+            "args": [
+              "P-001",
+              7
+            ],
+            "verified": true,
+            "evidence_ref": "qty-input-P-001 ve add-to-cart ile eklendi; sepet düğmesi 'Sepet, 7 ürün'"
+          },
+          {
+            "step_id": "S4",
+            "po": "KatalogEkrani",
+            "method": "sepetiAc",
+            "args": [],
+            "verified": true,
+            "evidence_ref": "nav-cart ile Sepetim açıldı; cart-line-P-001 adet 7, bedava 1, cart-subtotal 175,00 TL, cart-discount 25,00 TL, cart-total 150,00 TL"
+          }
+        ],
+        "expects": [
+          {
+            "po": "SepetEkrani",
+            "method": "dogrulaSatirAdedi",
+            "args": [
+              "P-001",
+              7
+            ]
+          },
+          {
+            "po": "SepetEkrani",
+            "method": "dogrulaBedavaAdet",
+            "args": [
+              "P-001",
+              1
+            ]
+          },
+          {
+            "po": "SepetEkrani",
+            "method": "dogrulaAraToplam",
+            "args": [
+              "175,00 TL"
+            ]
+          },
+          {
+            "po": "SepetEkrani",
+            "method": "dogrulaIndirim",
+            "args": [
+              "25,00 TL"
+            ]
+          },
+          {
+            "po": "SepetEkrani",
+            "method": "dogrulaToplam",
+            "args": [
+              "150,00 TL"
+            ]
+          }
+        ],
+        "missing_methods": []
+      },
+      "mode": "live",
+      "error": null,
+      "cost_usd": 0.086881,
+      "sure_ms": 26532
+    },
+    {
+      "id": "tpd-1-c2-android-python",
+      "ok": true,
+      "failures": [],
+      "output": {
+        "platform": "android",
+        "step_mapping": [
+          {
+            "step_id": "S1",
+            "po": "GirisEkrani",
+            "method": "ac",
+            "args": [],
+            "verified": true,
+            "evidence_ref": "Uygulama sıfırdan açıldı, giriş formu (login-username) görüldü"
+          },
+          {
+            "step_id": "S2",
+            "po": "GirisEkrani",
+            "method": "giris_yap",
+            "args": [
+              "bayi1",
+              "Demo123!"
+            ],
+            "verified": true,
+            "evidence_ref": "login-username dolduruldu, giriş yapıldı; katalog açıldı, current-dealer 'Doğrulama Bayi' (doğrulama bayisi)"
+          },
+          {
+            "step_id": "S3",
+            "po": "KatalogEkrani",
+            "method": "sepete_ekle",
+            "args": [
+              "P-001",
+              7
+            ],
+            "verified": true,
+            "evidence_ref": "P-001 adet 7 girildi, Sepete ekle basıldı; cart-count 7"
+          },
+          {
+            "step_id": "S4",
+            "po": "KatalogEkrani",
+            "method": "sepeti_ac",
+            "args": [],
+            "verified": true,
+            "evidence_ref": "nav-cart ile Sepetim açıldı; cart-line-P-001 adet 7, bedava 1, cart-subtotal 175,00 TL, cart-discount 25,00 TL, cart-total 150,00 TL"
+          }
+        ],
+        "expects": [
+          {
+            "po": "SepetEkrani",
+            "method": "dogrula_satir_adedi",
+            "args": [
+              "P-001",
+              7
+            ]
+          },
+          {
+            "po": "SepetEkrani",
+            "method": "dogrula_bedava_adet",
+            "args": [
+              "P-001",
+              1
+            ]
+          },
+          {
+            "po": "SepetEkrani",
+            "method": "dogrula_ara_toplam",
+            "args": [
+              "175,00 TL"
+            ]
+          },
+          {
+            "po": "SepetEkrani",
+            "method": "dogrula_indirim",
+            "args": [
+              "25,00 TL"
+            ]
+          },
+          {
+            "po": "SepetEkrani",
+            "method": "dogrula_toplam",
+            "args": [
+              "150,00 TL"
+            ]
+          }
+        ],
+        "missing_methods": []
+      },
+      "mode": "live",
+      "error": null,
+      "cost_usd": 0.064653,
+      "sure_ms": 24190
+    },
+    {
+      "id": "tpd-1-c2-ios-python",
+      "ok": true,
+      "failures": [],
+      "output": {
+        "platform": "ios",
+        "step_mapping": [
+          {
+            "step_id": "S1",
+            "po": "GirisEkrani",
+            "method": "ac",
+            "args": [],
+            "verified": true,
+            "evidence_ref": "Uygulama sıfırdan başladı; giriş formu (login-username) göründü"
+          },
+          {
+            "step_id": "S2",
+            "po": "GirisEkrani",
+            "method": "giris_yap",
+            "args": [
+              "bayi1",
+              "Demo123!"
+            ],
+            "verified": true,
+            "evidence_ref": "login-username locator doğrulandı; giriş sonrası katalog açıldı, current-dealer görünür"
+          },
+          {
+            "step_id": "S3",
+            "po": "KatalogEkrani",
+            "method": "sepete_ekle",
+            "args": [
+              "P-001",
+              7
+            ],
+            "verified": true,
+            "evidence_ref": "P-001 kartında adet 7 yazıldı, Sepete ekle basıldı; cart-count 7"
+          },
+          {
+            "step_id": "S4",
+            "po": "KatalogEkrani",
+            "method": "sepeti_ac",
+            "args": [],
+            "verified": true,
+            "evidence_ref": "nav-cart ile Sepetim açıldı; cart-line-qty-P-001=7, cart-line-free-P-001=1, cart-subtotal 175,00 TL, cart-discount 25,00 TL, cart-total 150,00 TL"
+          }
+        ],
+        "expects": [
+          {
+            "po": "SepetEkrani",
+            "method": "dogrula_satir_adedi",
+            "args": [
+              "P-001",
+              7
+            ]
+          },
+          {
+            "po": "SepetEkrani",
+            "method": "dogrula_bedava_adet",
+            "args": [
+              "P-001",
+              1
+            ]
+          },
+          {
+            "po": "SepetEkrani",
+            "method": "dogrula_ara_toplam",
+            "args": [
+              "175,00 TL"
+            ]
+          },
+          {
+            "po": "SepetEkrani",
+            "method": "dogrula_indirim",
+            "args": [
+              "25,00 TL"
+            ]
+          },
+          {
+            "po": "SepetEkrani",
+            "method": "dogrula_toplam",
+            "args": [
+              "150,00 TL"
+            ]
+          }
+        ],
+        "missing_methods": []
+      },
+      "mode": "live",
+      "error": null,
+      "cost_usd": 0.067285,
+      "sure_ms": 29676
+    },
+    {
+      "id": "tpd-1-c2-windows-python",
+      "ok": false,
+      "failures": [
+        "beklenen assertion yok: SepetEkrani.dogrula_satir_adedi",
+        "beklenen assertion yok: SepetEkrani.dogrula_bedava_adet",
+        "beklenen assertion yok: SepetEkrani.dogrula_ara_toplam",
+        "beklenen assertion yok: SepetEkrani.dogrula_indirim",
+        "beklenen assertion yok: SepetEkrani.dogrula_toplam",
+        "eksik metot bildirildi: ['S1', 'S4']",
+        "doğrulanmamış adım: ['S1', 'S2', 'S3', 'S4']"
+      ],
+      "output": {
+        "platform": "windows",
+        "step_mapping": [
+          {
+            "step_id": "S1",
+            "po": "GirisEkrani",
+            "method": "ac",
+            "args": [],
+            "verified": false,
+            "evidence_ref": null
+          },
+          {
+            "step_id": "S2",
+            "po": "GirisEkrani",
+            "method": "giris_yap",
+            "args": [
+              "bayi1",
+              "Demo123!"
+            ],
+            "verified": false,
+            "evidence_ref": null
+          },
+          {
+            "step_id": "S3",
+            "po": "KatalogEkrani",
+            "method": "sepete_ekle",
+            "args": [
+              "P-001",
+              7
+            ],
+            "verified": false,
+            "evidence_ref": null
+          },
+          {
+            "step_id": "S4",
+            "po": "KatalogEkrani",
+            "method": "sepeti_ac",
+            "args": [],
+            "verified": false,
+            "evidence_ref": null
+          }
+        ],
+        "expects": [],
+        "missing_methods": [
+          {
+            "step_id": "S1",
+            "reason": "Windows platformu araç katmanında yapılandırılmamış (açık platformlar: android, ios); uygulama başlatılamadı, adımlar doğrulanamadı.",
+            "suggested_signature": null
+          },
+          {
+            "step_id": "S4",
+            "reason": "Uygulama açılamadığı için sepet ekranındaki beklenen değerler (adet 7, bedava 1, ara toplam 175,00 TL, indirim 25,00 TL, toplam 150,00 TL) gözlemlenemedi; assertion eşlemesi yapılamadı.",
+            "suggested_signature": null
+          }
+        ]
+      },
+      "mode": "live",
+      "error": null,
+      "cost_usd": 0.027147,
+      "sure_ms": 5414
+    },
+    {
+      "id": "tpd-1-c2-windows-csharp",
+      "ok": false,
+      "failures": [
+        "doğrulanmamış adım: ['S1', 'S2', 'S3', 'S4']"
+      ],
+      "output": {
+        "platform": "windows",
+        "step_mapping": [
+          {
+            "step_id": "S1",
+            "po": "GirisEkrani",
+            "method": "Ac",
+            "args": [],
+            "verified": false,
+            "evidence_ref": null
+          },
+          {
+            "step_id": "S2",
+            "po": "GirisEkrani",
+            "method": "GirisYap",
+            "args": [
+              "bayi1",
+              "Demo123!"
+            ],
+            "verified": false,
+            "evidence_ref": null
+          },
+          {
+            "step_id": "S3",
+            "po": "KatalogEkrani",
+            "method": "SepeteEkle",
+            "args": [
+              "P-001",
+              7
+            ],
+            "verified": false,
+            "evidence_ref": null
+          },
+          {
+            "step_id": "S4",
+            "po": "KatalogEkrani",
+            "method": "SepetiAc",
+            "args": [],
+            "verified": false,
+            "evidence_ref": null
+          }
+        ],
+        "expects": [
+          {
+            "po": "SepetEkrani",
+            "method": "DogrulaSatirAdedi",
+            "args": [
+              "P-001",
+              7
+            ]
+          },
+          {
+            "po": "SepetEkrani",
+            "method": "DogrulaBedavaAdet",
+            "args": [
+              "P-001",
+              1
+            ]
+          },
+          {
+            "po": "SepetEkrani",
+            "method": "DogrulaAraToplam",
+            "args": [
+              "175,00 TL"
+            ]
+          },
+          {
+            "po": "SepetEkrani",
+            "method": "DogrulaIndirim",
+            "args": [
+              "25,00 TL"
+            ]
+          },
+          {
+            "po": "SepetEkrani",
+            "method": "DogrulaToplam",
+            "args": [
+              "150,00 TL"
+            ]
+          }
+        ],
+        "missing_methods": []
+      },
+      "mode": "live",
+      "error": null,
+      "cost_usd": 0.036605,
+      "sure_ms": 5594
+    },
+    {
+      "id": "tpd-1-c2-android-kotlin",
+      "ok": true,
+      "failures": [],
+      "output": {
+        "platform": "android",
+        "step_mapping": [
+          {
+            "step_id": "S1",
+            "po": "GirisEkrani",
+            "method": "ac",
+            "args": [],
+            "verified": true,
+            "evidence_ref": "Uygulama sıfırdan giriş ekranında açıldı; login-username, login-password, login-submit görüldü"
+          },
+          {
+            "step_id": "S2",
+            "po": "GirisEkrani",
+            "method": "girisYap",
+            "args": [
+              "bayi1",
+              "Demo123!"
+            ],
+            "verified": true,
+            "evidence_ref": "login-submit ile giriş yapıldı; katalog açıldı, current-dealer 'Doğrulama Bayi' (doğrulama bayisi, case'teki ad farklı beklenir)"
+          },
+          {
+            "step_id": "S3",
+            "po": "KatalogEkrani",
+            "method": "sepeteEkle",
+            "args": [
+              "P-001",
+              7
+            ],
+            "verified": true,
+            "evidence_ref": "qty-input-P-001 alanına 7 yazıldı, add-to-cart tıklandı; cart-count 7 oldu"
+          },
+          {
+            "step_id": "S4",
+            "po": "KatalogEkrani",
+            "method": "sepetiAc",
+            "args": [],
+            "verified": true,
+            "evidence_ref": "nav-cart tıklandı; Sepetim ekranı açıldı, cart-line-P-001 satırı görüldü"
+          }
+        ],
+        "expects": [
+          {
+            "po": "SepetEkrani",
+            "method": "dogrulaSatirAdedi",
+            "args": [
+              "P-001",
+              7
+            ]
+          },
+          {
+            "po": "SepetEkrani",
+            "method": "dogrulaBedavaAdet",
+            "args": [
+              "P-001",
+              1
+            ]
+          },
+          {
+            "po": "SepetEkrani",
+            "method": "dogrulaAraToplam",
+            "args": [
+              "175,00 TL"
+            ]
+          },
+          {
+            "po": "SepetEkrani",
+            "method": "dogrulaIndirim",
+            "args": [
+              "25,00 TL"
+            ]
+          },
+          {
+            "po": "SepetEkrani",
+            "method": "dogrulaToplam",
+            "args": [
+              "150,00 TL"
+            ]
+          }
+        ],
+        "missing_methods": []
+      },
+      "mode": "live",
+      "error": null,
+      "cost_usd": 0.066318,
+      "sure_ms": 26668
+    },
+    {
+      "id": "tpd-4-c2-android-kotlin",
+      "ok": true,
+      "failures": [],
+      "output": {
+        "platform": "android",
+        "step_mapping": [
+          {
+            "step_id": "S1",
+            "po": "GirisEkrani",
+            "method": "ac",
+            "args": [],
+            "verified": true,
+            "evidence_ref": "Uygulama giriş ekranında açıldı: login-username, login-password, login-submit görüldü"
+          },
+          {
+            "step_id": "S2",
+            "po": "GirisEkrani",
+            "method": "girisYap",
+            "args": [
+              "bayi1",
+              "Yanlis123!"
+            ],
+            "verified": true,
+            "evidence_ref": "login-username/login-password dolduruldu, login-submit basıldı; giriş ekranında kalındı, login-error grubu var ancak mesaj metni erişilebilirlik ağacında gözlenmedi (gözlenen: boş · beklenen: Kullanıcı adı veya parola hatalı)"
+          }
+        ],
+        "expects": [
+          {
+            "po": "GirisEkrani",
+            "method": "dogrulaHataMesaji",
+            "args": [
+              "Kullanıcı adı veya parola hatalı"
+            ]
+          },
+          {
+            "po": "GirisEkrani",
+            "method": "dogrulaGirisEkraninda",
+            "args": []
+          }
+        ],
+        "missing_methods": []
+      },
+      "mode": "live",
+      "error": null,
+      "cost_usd": 0.063545,
+      "sure_ms": 36950
+    },
+    {
+      "id": "tpd-1-c2-ios-swift",
+      "ok": true,
+      "failures": [],
+      "output": {
+        "platform": "ios",
+        "step_mapping": [
+          {
+            "step_id": "S1",
+            "po": "GirisEkrani",
+            "method": "ac",
+            "args": [],
+            "verified": true,
+            "evidence_ref": "Giriş formu açıldı (login-username alanı, login-submit)"
+          },
+          {
+            "step_id": "S2",
+            "po": "GirisEkrani",
+            "method": "girisYap",
+            "args": [
+              "bayi1",
+              "Demo123!"
+            ],
+            "verified": true,
+            "evidence_ref": "login-submit sonrası katalog açıldı, current-dealer 'Doğrulama Bayi' (doğrulama bayisi)"
+          },
+          {
+            "step_id": "S3",
+            "po": "KatalogEkrani",
+            "method": "sepeteEkle",
+            "args": [
+              "P-001",
+              7
+            ],
+            "verified": true,
+            "evidence_ref": "add-to-cart (P-001 kartı) basıldı, '7 adet sepete eklendi.' göründü, cart-count 7"
+          },
+          {
+            "step_id": "S4",
+            "po": "KatalogEkrani",
+            "method": "sepetiAc",
+            "args": [],
+            "verified": true,
+            "evidence_ref": "nav-cart ile Sepetim açıldı; cart-line-qty-P-001=7, bedava 1, ara toplam 175,00 TL, indirim 25,00 TL, toplam 150,00 TL"
+          }
+        ],
+        "expects": [
+          {
+            "po": "SepetEkrani",
+            "method": "dogrulaSatirAdedi",
+            "args": [
+              "P-001",
+              7
+            ]
+          },
+          {
+            "po": "SepetEkrani",
+            "method": "dogrulaBedavaAdet",
+            "args": [
+              "P-001",
+              1
+            ]
+          },
+          {
+            "po": "SepetEkrani",
+            "method": "dogrulaAraToplam",
+            "args": [
+              "175,00 TL"
+            ]
+          },
+          {
+            "po": "SepetEkrani",
+            "method": "dogrulaIndirim",
+            "args": [
+              "25,00 TL"
+            ]
+          },
+          {
+            "po": "SepetEkrani",
+            "method": "dogrulaToplam",
+            "args": [
+              "150,00 TL"
+            ]
+          }
+        ],
+        "missing_methods": []
+      },
+      "mode": "live",
+      "error": null,
+      "cost_usd": 0.070137,
+      "sure_ms": 69368
+    },
+    {
+      "id": "tpd-4-c2-ios-swift",
+      "ok": true,
+      "failures": [],
+      "output": {
+        "platform": "ios",
+        "step_mapping": [
+          {
+            "step_id": "S1",
+            "po": "GirisEkrani",
+            "method": "ac",
+            "args": [],
+            "verified": true,
+            "evidence_ref": "Giriş formu açık: login-username, login-password, login-submit kimlikleri görüldü"
+          },
+          {
+            "step_id": "S2",
+            "po": "GirisEkrani",
+            "method": "girisYap",
+            "args": [
+              "bayi1",
+              "Yanlis123!"
+            ],
+            "verified": true,
+            "evidence_ref": "login-error 'Kullanıcı adı veya parola hatalı' göründü, giriş ekranında kalındı"
+          }
+        ],
+        "expects": [
+          {
+            "po": "GirisEkrani",
+            "method": "dogrulaHataMesaji",
+            "args": [
+              "Kullanıcı adı veya parola hatalı"
+            ]
+          },
+          {
+            "po": "GirisEkrani",
+            "method": "dogrulaGirisEkraninda",
+            "args": []
+          }
+        ],
+        "missing_methods": []
+      },
+      "mode": "live",
+      "error": null,
+      "cost_usd": 0.033871,
+      "sure_ms": 19223
+    }
+  ],
+  "tamamlandi": true,
+  "set_vaka_sayisi": 9,
+  "kosu_sayisi": 9,
+  "maliyet_usd": 0.516442,
+  "butce_usd": 6.0,
+  "calisma_alani_basligi": true,
+  "guardrails_version": 1,
+  "kayit_adaylari": null,
+  "cagri_kaydi": "verify-and-map-app-v3-2026-12-27.calls.jsonl",
+  "cagri_sayisi": 47,
+  "cagri_defteri": "exports/eval-live/ai_call.jsonl",
+  "amac": "verify_and_map_app",
+  "via_flow": false,
+  "output_check": true,
+  "icerik_hash": null,
+  "olcumler": null,
+  "dagilim": {
+    "maliyet_usd": {
+      "medyan": 0.064653,
+      "p90": 0.086881
+    },
+    "sure_ms": {
+      "medyan": 26532,
+      "p90": 69368
+    }
+  }
+}

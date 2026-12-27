@@ -53,6 +53,11 @@ final class KatalogEkrani: Ekran {
         gorunurOlmali(KatalogEkrani.kart(urunKodu))
     }
 
+    /// Katalog ekranının açık olduğunu doğrular (ürün listesi görünür).
+    func dogrulaAcik() {
+        gorunurOlmali(Kimlikler.Katalog.urunListesi)
+    }
+
     /// Ürün kartındaki fiyatın verilen tutar olduğunu doğrular (ör. "25,00 TL").
     func dogrulaUrunFiyati(urunKodu: String, fiyat: String) {
         metinOlmali(Ekran.ekli(Kimlikler.Katalog.urunFiyatiOnek, urunKodu), fiyat)

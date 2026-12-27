@@ -107,6 +107,18 @@ function BolumBaglantisi({ hedef, children, testId }: { hedef: string; children:
 }
 
 /**
+ * Karar bekleyen metni (B5): taslak case Test Uzmanı kararını, `ready` case Analist son onayını bekler.
+ * Sayfa rozeti ve durum şeridi aynı metni kullanır; "karar bekliyor" kimi beklediğini söyler, böylece Test
+ * Uzmanı kabul ettikten sonra rozet "4 karar bekliyor" derken şerit "Karar bekleyen yok" demez.
+ */
+export function kararBekleyenMetni(testUzmani: number, analist: number): string {
+  if (testUzmani > 0 && analist > 0) return `${testUzmani} Test Uzmanı kararı, ${analist} Analist onayı bekliyor`;
+  if (testUzmani > 0) return `${testUzmani} Test Uzmanı kararı bekliyor`;
+  if (analist > 0) return `${analist} Analist onayı bekliyor`;
+  return "Karar bekleyen yok";
+}
+
+/**
  * Case review sayfa başı durum şeridi (UX-3): karar bekleyen ve hazır olmayan case sayısı, Agent
  * Probe denetimi ve yayın durumu; her öğe ilgili bölüme bağlantıdır. Renk tek başına anlam taşımaz:
  * her öğenin durumu metindedir.
@@ -125,7 +137,11 @@ export function CaseDurumSeridi({
 }) {
   const location = useLocation();
   const listeyeGit = useCaseListesineGit();
-  const bekleyen = caseler.filter((c) => c.durum === "draft").length;
+  // B5: karar bekleyen = Test Uzmanı kararı bekleyen taslaklar + Analist son onayı bekleyen (`ready`) case'ler
+  // (sayfa rozetiyle aynı sayım).
+  const testUzmaniBekleyen = caseler.filter((c) => c.durum === "draft").length;
+  const analistBekleyen = caseler.filter((c) => c.durum === "ready").length;
+  const bekleyen = testUzmaniBekleyen + analistBekleyen;
   const hazirDegil = caseler.filter(hazirDegilMi).length;
   const dn = denetimSeritDurumu(denetim);
   const acik = acikSoruSeritDurumu(acikSoruSayimi(caseler, acikSorular));
@@ -137,7 +153,7 @@ export function CaseDurumSeridi({
       <ul>
         <li className={bekleyen > 0 ? "durum-seridi-uyari" : "durum-seridi-basari"}>
           <BolumBaglantisi hedef={CASE_KARARLARI_ID} testId="serit-bekleyen">
-            {bekleyen > 0 ? `${bekleyen} karar bekliyor` : "Karar bekleyen yok"}
+            {kararBekleyenMetni(testUzmaniBekleyen, analistBekleyen)}
           </BolumBaglantisi>
         </li>
         <li className={hazirDegil > 0 ? "durum-seridi-uyari" : "durum-seridi-notr"}>

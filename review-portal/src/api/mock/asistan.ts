@@ -468,6 +468,12 @@ function aracAdimi(soru: string): string {
   return "urun_kodu";
 }
 
+/** core `flow._BELIRSIZLIK` ile aynı birinci tekil belirsizlik kalıpları (cevap bloklarının metninde). */
+const BELIRSIZLIK = /(em[iı]n de[gğ][iı]l[iı]m|em[iı]n olamad[ıi]m|do[gğ]rulayamad[ıi]m|tey[iı]t edemed[iı]m|b[iı]lm[iı]yorum)/i;
+function belirsizlikVar(c: AsistanCevabi): boolean {
+  return BELIRSIZLIK.test(c.cevap_bloklari.map((b) => [b.metin ?? "", ...(b.maddeler ?? [])].join(" ")).join(" "));
+}
+
 function adimBitir(id: string): boolean {
   const m = mesajlar.find((x) => x.id === id);
   if (!m || m.durum !== "running") return false;
@@ -488,7 +494,10 @@ function adimBitir(id: string): boolean {
     amac === "assistant" &&
     m.kip === "soru" &&
     !cevap.eylem_reddi &&
-    cevap.guven_gosterimi === "Emin değil" &&
+    // core `flow.otomatik_tetik`: "Emin değil", ürüne özgü "Kısmen" ya da ürüne özgü soruda modelin metinde
+    // yazdığı belirsizlik ("emin değilim") — sonuncusunda rozet "Kaynakla doğrulandı" kalabilir (B25).
+    (cevap.guven_gosterimi === "Emin değil" ||
+      (cevap.urune_ozgu === true && (cevap.guven_gosterimi === "Kısmen" || belirsizlikVar(cevap)))) &&
     !mesajlar.some((x) => x.ust_mesaj_id === m.id);
   // Ön koşul tutmadı (bütçe düşük): çocuk açılmaz, kart "Daha ayrıntılı incele"yi önerir (core flow).
   const onKosulYok = asistanMockAyar.butceDusuk || /bütçe düşük/i.test(m.icerik ?? "");
@@ -721,6 +730,22 @@ function cevapUret(m: MockMesaj): { cevap: AsistanCevabi; kaynak: AsistanMesaji[
         eylem_reddi: true,
         yonlendirmeler: [{ etiket: "Gereksinimler", rota: "/gereksinimler" }],
         kaynaklar: [{ tur: "urun_kodu", ref: "review-portal/src/pages/CaseReview.tsx:42-44", alinti: "Onayla", dogrulandi: true }],
+      }),
+    };
+  }
+
+  // B25: ürüne özgü soruda kaynak doğrulandı ama model metinde belirsizlik yazdı → rozet "Kaynakla doğrulandı",
+  // core yine otomatik yükseltir (canlı: "Ön inceleme bekleyen kaç gereksinim var?").
+  if (!derin && /kaç gereksinim/i.test(soru)) {
+    return {
+      kaynak: "model",
+      amac,
+      cevap: bos({
+        cevap_bloklari: [{ tur: "paragraf", metin: `${ORNEK} Listede 2 gereksinim ön inceleme bekliyor; tam sayıdan emin değilim.` }],
+        guven: "orta",
+        guven_gosterimi: "Kaynakla doğrulandı",
+        urune_ozgu: true,
+        kaynaklar: [{ tur: "probe_verisi", ref: "k1", alinti: "on_inceleme: 2", dogrulandi: true }],
       }),
     };
   }

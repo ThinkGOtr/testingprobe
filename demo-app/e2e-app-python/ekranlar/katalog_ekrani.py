@@ -59,6 +59,10 @@ class KatalogEkrani(Ekran):
         """Ürün kartının katalogda göründüğünü doğrular."""
         self._gorunur_olmali(self._kart(urun_kodu))
 
+    def dogrula_acik(self) -> None:
+        """Katalog ekranının açık olduğunu doğrular (ürün listesi görünür)."""
+        self._gorunur_olmali(_id(KATALOG["URUN_LISTESI"]))
+
     def dogrula_urun_fiyati(self, urun_kodu: str, fiyat: str) -> None:
         """Ürün kartındaki fiyatın verilen tutar olduğunu doğrular (ör. "25,00 TL")."""
         self._metin_olmali(ekli(_id(KATALOG["URUN_FIYATI_ONEK"]), urun_kodu), fiyat)

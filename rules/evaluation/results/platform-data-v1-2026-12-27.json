@@ -1,0 +1,1102 @@
+{
+  "bundle": "platform-data",
+  "version": 1,
+  "date": "2026-12-27",
+  "model": "claude-sonnet-5-5",
+  "provider": "anthropic",
+  "mode": "live",
+  "passed": 1,
+  "total": 1,
+  "runs": 1,
+  "cases": [
+    {
+      "id": "tpd-1-data",
+      "ok": true,
+      "failures": [],
+      "output": {
+        "open_questions": [
+          {
+            "id": "Q1",
+            "question": "Kampanyalı ürün (P-001) içeren ama kampanya indirimi oluşmayan (5 adet gibi) veya kampanyasız ürünle karışık sepet 'kampanyalı sipariş' sayılır mı; bu sepetlerde minimum sipariş tutarı (AC3) şartı aranır mı?",
+            "owner": "PO"
+          }
+        ],
+        "assumptions": [],
+        "coverage_items": [
+          {
+            "id": "EP-V1",
+            "ac_ref": "AC1",
+            "definition": "Katalogda 'Sepete ekle' ile boş sepete tek ürün eklenir; ürün sepette görünür, sayaç artar",
+            "valid": true
+          },
+          {
+            "id": "BV-1",
+            "ac_ref": "AC2",
+            "definition": "Kampanyalı ürün P-001, 6 adet: sınır değer, 1 adet bedava (5 adet öde)",
+            "valid": true
+          },
+          {
+            "id": "BV-2",
+            "ac_ref": "AC2",
+            "definition": "Kampanyalı ürün P-001, 5 adet: sınırın komşu değeri, bedava ürün yok",
+            "valid": true
+          },
+          {
+            "id": "EP-V2",
+            "ac_ref": "AC2",
+            "definition": "Kampanyalı ürün P-001, 12 adet: 6'nın katı, 2 adet bedava",
+            "valid": true
+          },
+          {
+            "id": "BV-3",
+            "ac_ref": "AC3",
+            "definition": "Kampanyasız sepet 749,99 TL (750,00 TL sınırının hemen altı): reddedilir; test verisi hazırlığıyla tam değer kurulur",
+            "valid": false
+          },
+          {
+            "id": "BV-4",
+            "ac_ref": "AC3",
+            "definition": "Kampanyasız sepet 750,00 TL: sınırın kendisi; 'altında' uyarı verildiği için kabul edilir",
+            "valid": true
+          },
+          {
+            "id": "EP-V3",
+            "ac_ref": "AC6",
+            "definition": "Kampanyalı sipariş (P-001 × 6 = 125,00 TL, 750,00 TL altı): minimum tutar şartı aranmaz. Karışık/indirimsiz sepet yorumu Q1",
+            "valid": true
+          },
+          {
+            "id": "BV-5",
+            "ac_ref": "AC4",
+            "definition": "Sipariş tutarı kredi limitine eşit (bayi1: 2.000,00 TL): 'aşarsa' ifadesi gereği limit aşılmış sayılmaz",
+            "valid": true
+          },
+          {
+            "id": "BV-6",
+            "ac_ref": "AC4",
+            "definition": "Sipariş tutarı kredi limitinin 0,01 TL üstü (2.000,01 TL): 'Kredi limiti aşıldı', onaylanamaz",
+            "valid": false
+          },
+          {
+            "id": "UC-MF",
+            "ac_ref": "AC5",
+            "definition": "Ana akış: giriş, sepete ekleme, sipariş onayı, sipariş numarası, sipariş geçmişinde listelenme",
+            "valid": true
+          },
+          {
+            "id": "CL-1",
+            "ac_ref": "AC5",
+            "definition": "Data:Veri tutarlılığı — onaylanan sipariş, sipariş servisi tarafından sipariş veritabanına kaydedilir",
+            "valid": true
+          },
+          {
+            "id": "EG-1",
+            "ac_ref": "AC4",
+            "definition": "Hata tahmini: kredi limiti nedeniyle onaylanamayan siparişin yine de sipariş veritabanına kaydedilmesi",
+            "valid": false
+          }
+        ],
+        "negative_coverage": [
+          {
+            "item": "BV-3",
+            "decision": "tested",
+            "rationale": "Para limiti sınırı; 749,99 TL ile 'Minimum sipariş tutarı 750,00 TL' uyarısı ve pasif onay butonu sınanır."
+          },
+          {
+            "item": "BV-6",
+            "decision": "tested",
+            "rationale": "Kredi limitini aşan siparişin geçmesi para riski taşır; 2.000,01 TL ile sınanır."
+          },
+          {
+            "item": "EG-1",
+            "decision": "tested",
+            "rationale": "Reddedilen siparişin veritabanında kayıt bırakmaması veri tutarlılığı için DB doğrulamasıyla sınanır."
+          }
+        ],
+        "not_covered": [
+          {
+            "item": "AC6",
+            "reason": "Kampanya ürünü içeren ama indirimi oluşmayan veya karışık sepetlerde minimum tutar şartının uygulanıp uygulanmadığı kaynakta yok; yalnız kesin kampanyalı sepet sınandı.",
+            "question_ref": "Q1"
+          },
+          {
+            "item": "Data:Mesaj senaryoları",
+            "reason": "Story'de kuyruk/mesaj akışı tanımlı değil.",
+            "question_ref": null
+          },
+          {
+            "item": "Data:Batch sınırları",
+            "reason": "Story'de toplu iş veya zamanlanmış çalışma yok.",
+            "question_ref": null
+          },
+          {
+            "item": "Data:Dönüşüm kuralları",
+            "reason": "Story'de kaynak-hedef alan dönüşümü tanımlı değil.",
+            "question_ref": null
+          },
+          {
+            "item": "Data:Tekrar çalıştırma",
+            "reason": "Çift onay/idempotency davranışı kaynakta belirtilmemiş.",
+            "question_ref": null
+          }
+        ],
+        "observations": [],
+        "automation_open_points": [
+          "Otomasyon aracı ve kararlı seçici bilinmiyor.",
+          "Sepete adet girme kontrolü (ör. 50 adet) girdide yok.",
+          "Sepet toplamının, bedava ürünün, uyarıların ve sipariş numarasının ekranda nerede gösterildiği girdide yok.",
+          "Sipariş geçmişine ulaşma yolu ('Siparişlerim' / 'Siparişlerime git') ve sipariş numarası biçimi belirtilmemiş.",
+          "Sipariş veritabanına erişim yöntemi, tablo/alan adları ve sorgu aracı belirtilmemiş.",
+          "Sentetik ürünlerin (SYN-01 14,99 TL, SYN-02 0,01 TL) oluşturulma yöntemi belirtilmemiş."
+        ],
+        "config_matrix": {
+          "parameters": [],
+          "constraints": []
+        },
+        "testability_gaps": [],
+        "cases": [
+          {
+            "title": "Katalogda 'Sepete ekle' ile ürün sepete eklenir ve sayaç artar",
+            "type": "positive",
+            "technique": [
+              "EP"
+            ],
+            "covers": [
+              "EP-V1"
+            ],
+            "priority": "P2",
+            "priority_rationale": "Destekleyici adım; hata ana akışı kırar ama ana akış case'i de bunu yakalar, para riski yok.",
+            "acceptance_criteria_refs": [
+              "AC1"
+            ],
+            "platform": null,
+            "test_level": "SYSTEM",
+            "verification_point": "UI",
+            "requires_real_device": false,
+            "standard_refs": [],
+            "readiness": "ready",
+            "assumption_refs": [],
+            "open_question_refs": [],
+            "preconditions": [
+              "bayi1 sepeti boş"
+            ],
+            "test_data": [
+              {
+                "name": "kullanici",
+                "value": "bayi1 / Demo123!",
+                "class": null,
+                "synthetic": true,
+                "is_attack_payload": false
+              },
+              {
+                "name": "urun",
+                "value": "P-002 × 1",
+                "class": "EP-V1",
+                "synthetic": true,
+                "is_attack_payload": false
+              }
+            ],
+            "steps": [
+              {
+                "id": "S1",
+                "action": "bayi1 ile 'Giriş yap' yapılır",
+                "data": "bayi1 / Demo123!",
+                "expected": "Kullanıcı oturum açar"
+              },
+              {
+                "id": "S2",
+                "action": "'Katalog' açılır ve P-002 (Limonata 330ml) için 'Sepete ekle' butonuna basılır",
+                "data": "P-002 × 1",
+                "expected": "Ürün sepete eklenir ve sepet sayacı 0'dan 1'e çıkar"
+              },
+              {
+                "id": "S3",
+                "action": "'Sepetim' açılır",
+                "data": null,
+                "expected": "P-002 sepette listelenir"
+              }
+            ],
+            "expected_result": "P-002 sepete eklenir ve sepet sayacı artar.",
+            "teardown": [
+              "Sepet boşaltılır",
+              "'Çıkış yap' ile oturum kapatılır"
+            ],
+            "tags": [
+              "AI-generated"
+            ]
+          },
+          {
+            "title": "Kampanyalı ürün 5 adette bedava yok: P-001 × 5 için tutar 125,00 TL",
+            "type": "boundary",
+            "technique": [
+              "BVA"
+            ],
+            "covers": [
+              "BV-2"
+            ],
+            "priority": "P1",
+            "priority_rationale": "Eşik altında yanlışlıkla bedava ürün verilirse işletme para kaybeder; yanlış verme riski sınırda yüksektir.",
+            "acceptance_criteria_refs": [
+              "AC2"
+            ],
+            "platform": null,
+            "test_level": "SYSTEM",
+            "verification_point": "UI",
+            "requires_real_device": false,
+            "standard_refs": [],
+            "readiness": "ready",
+            "assumption_refs": [],
+            "open_question_refs": [],
+            "preconditions": [
+              "bayi1 sepeti boş",
+              "Kampanya 6AL1BEDAVA aktif"
+            ],
+            "test_data": [
+              {
+                "name": "sepet",
+                "value": "P-001 × 5",
+                "class": "BV-2",
+                "synthetic": true,
+                "is_attack_payload": false
+              }
+            ],
+            "steps": [
+              {
+                "id": "S1",
+                "action": "bayi1 ile 'Giriş yap' yapılır",
+                "data": "bayi1 / Demo123!",
+                "expected": "Kullanıcı oturum açar"
+              },
+              {
+                "id": "S2",
+                "action": "'Katalog'dan P-001 (Portakal Gazozu 1L) 5 adet sepete eklenir",
+                "data": "P-001 × 5",
+                "expected": "Ürün 5 adet sepete eklenir"
+              },
+              {
+                "id": "S3",
+                "action": "'Sepetim' açılır ve tutar incelenir",
+                "data": null,
+                "expected": "Sepet tutarı 125,00 TL (5 × 25,00 TL); bedava ürün yok"
+              }
+            ],
+            "expected_result": "5 adette bedava ürün verilmez; tutar 125,00 TL.",
+            "teardown": [
+              "Sepet boşaltılır",
+              "'Çıkış yap' ile oturum kapatılır"
+            ],
+            "tags": [
+              "AI-generated"
+            ]
+          },
+          {
+            "title": "Kampanyalı ürün 6 adette 1 bedava: P-001 × 6 için tutar 125,00 TL",
+            "type": "boundary",
+            "technique": [
+              "BVA"
+            ],
+            "covers": [
+              "BV-1"
+            ],
+            "priority": "P2",
+            "priority_rationale": "Hak edilen bedava ürün verilmezse müşteriye fazla tutar yansır; düzeltme yolu var, etki sınır değerle sınırlı.",
+            "acceptance_criteria_refs": [
+              "AC2"
+            ],
+            "platform": null,
+            "test_level": "SYSTEM",
+            "verification_point": "UI",
+            "requires_real_device": false,
+            "standard_refs": [],
+            "readiness": "ready",
+            "assumption_refs": [],
+            "open_question_refs": [],
+            "preconditions": [
+              "bayi1 sepeti boş",
+              "Kampanya 6AL1BEDAVA aktif"
+            ],
+            "test_data": [
+              {
+                "name": "sepet",
+                "value": "P-001 × 6",
+                "class": "BV-1",
+                "synthetic": true,
+                "is_attack_payload": false
+              }
+            ],
+            "steps": [
+              {
+                "id": "S1",
+                "action": "bayi1 ile 'Giriş yap' yapılır",
+                "data": "bayi1 / Demo123!",
+                "expected": "Kullanıcı oturum açar"
+              },
+              {
+                "id": "S2",
+                "action": "'Katalog'dan P-001 6 adet sepete eklenir",
+                "data": "P-001 × 6",
+                "expected": "Ürün 6 adet sepete eklenir"
+              },
+              {
+                "id": "S3",
+                "action": "'Sepetim' açılır ve tutar incelenir",
+                "data": null,
+                "expected": "1 adet bedava verilir; sepet tutarı 125,00 TL (5 adet ödenir)"
+              }
+            ],
+            "expected_result": "6 adette 1 adet bedava; tutar 125,00 TL.",
+            "teardown": [
+              "Sepet boşaltılır",
+              "'Çıkış yap' ile oturum kapatılır"
+            ],
+            "tags": [
+              "AI-generated"
+            ]
+          },
+          {
+            "title": "Kampanyalı ürün 12 adette 2 bedava: P-001 × 12 için tutar 250,00 TL",
+            "type": "positive",
+            "technique": [
+              "EP"
+            ],
+            "covers": [
+              "EP-V2"
+            ],
+            "priority": "P2",
+            "priority_rationale": "Katların yanlış hesaplanması fiyat hatası doğurur; olasılığı düşük, düzeltilebilir.",
+            "acceptance_criteria_refs": [
+              "AC2"
+            ],
+            "platform": null,
+            "test_level": "SYSTEM",
+            "verification_point": "UI",
+            "requires_real_device": false,
+            "standard_refs": [],
+            "readiness": "ready",
+            "assumption_refs": [],
+            "open_question_refs": [],
+            "preconditions": [
+              "bayi1 sepeti boş",
+              "Kampanya 6AL1BEDAVA aktif"
+            ],
+            "test_data": [
+              {
+                "name": "sepet",
+                "value": "P-001 × 12",
+                "class": "EP-V2",
+                "synthetic": true,
+                "is_attack_payload": false
+              }
+            ],
+            "steps": [
+              {
+                "id": "S1",
+                "action": "bayi1 ile 'Giriş yap' yapılır",
+                "data": "bayi1 / Demo123!",
+                "expected": "Kullanıcı oturum açar"
+              },
+              {
+                "id": "S2",
+                "action": "'Katalog'dan P-001 12 adet sepete eklenir",
+                "data": "P-001 × 12",
+                "expected": "Ürün 12 adet sepete eklenir"
+              },
+              {
+                "id": "S3",
+                "action": "'Sepetim' açılır ve tutar incelenir",
+                "data": null,
+                "expected": "2 adet bedava verilir; sepet tutarı 250,00 TL (10 adet ödenir)"
+              }
+            ],
+            "expected_result": "12 adette 2 adet bedava; tutar 250,00 TL.",
+            "teardown": [
+              "Sepet boşaltılır",
+              "'Çıkış yap' ile oturum kapatılır"
+            ],
+            "tags": [
+              "AI-generated"
+            ]
+          },
+          {
+            "title": "Kampanyasız 749,99 TL sepette minimum tutar uyarısı gösterilir, onay butonu pasif olur",
+            "type": "boundary",
+            "technique": [
+              "BVA"
+            ],
+            "covers": [
+              "BV-3"
+            ],
+            "priority": "P1",
+            "priority_rationale": "Minimum tutarın altındaki siparişin geçmesi tutar limitini delerek zarar doğurur; sınır değer en olası hata noktasıdır.",
+            "acceptance_criteria_refs": [
+              "AC3"
+            ],
+            "platform": null,
+            "test_level": "SYSTEM",
+            "verification_point": "UI",
+            "requires_real_device": false,
+            "standard_refs": [],
+            "readiness": "ready",
+            "assumption_refs": [],
+            "open_question_refs": [],
+            "preconditions": [
+              "bayi1 sepeti boş",
+              "Test verisi hazırlığı: fiyatı 14,99 TL olan sentetik ürün SYN-01 hazırlanır",
+              "Sepette kampanyalı ürün (P-001) bulunmaz"
+            ],
+            "test_data": [
+              {
+                "name": "sepet",
+                "value": "P-002 × 49; SYN-01 × 1",
+                "class": "BV-3",
+                "synthetic": true,
+                "is_attack_payload": false
+              }
+            ],
+            "steps": [
+              {
+                "id": "S1",
+                "action": "bayi1 ile 'Giriş yap' yapılır",
+                "data": "bayi1 / Demo123!",
+                "expected": "Kullanıcı oturum açar"
+              },
+              {
+                "id": "S2",
+                "action": "Sepete P-002 (Limonata 330ml) 49 adet ve SYN-01 1 adet eklenir (49 × 15,00 + 14,99 = 749,99 TL)",
+                "data": "P-002 × 49; SYN-01 × 1",
+                "expected": "Ürünler sepete eklenir"
+              },
+              {
+                "id": "S3",
+                "action": "'Sepetim' açılır",
+                "data": null,
+                "expected": "Sepet tutarı 749,99 TL; 'Minimum sipariş tutarı 750,00 TL' uyarısı gösterilir"
+              },
+              {
+                "id": "S4",
+                "action": "'Siparişi onayla' butonunun durumu incelenir",
+                "data": null,
+                "expected": "'Siparişi onayla' butonu pasiftir; sipariş onaylanamaz"
+              }
+            ],
+            "expected_result": "749,99 TL kampanyasız sepette 'Minimum sipariş tutarı 750,00 TL' uyarısı gösterilir ve onay butonu pasif olur.",
+            "teardown": [
+              "Sepet boşaltılır",
+              "'Çıkış yap' ile oturum kapatılır"
+            ],
+            "tags": [
+              "AI-generated"
+            ]
+          },
+          {
+            "title": "Kampanyasız 750,00 TL sepette uyarı çıkmaz, onay butonu aktif kalır",
+            "type": "boundary",
+            "technique": [
+              "BVA"
+            ],
+            "covers": [
+              "BV-4"
+            ],
+            "priority": "P2",
+            "priority_rationale": "Tam sınırdaki geçerli siparişin reddi yalnız bu tutardaki kullanıcıları etkiler, para kaybı yok.",
+            "acceptance_criteria_refs": [
+              "AC3"
+            ],
+            "platform": null,
+            "test_level": "SYSTEM",
+            "verification_point": "UI",
+            "requires_real_device": false,
+            "standard_refs": [],
+            "readiness": "ready",
+            "assumption_refs": [],
+            "open_question_refs": [],
+            "preconditions": [
+              "bayi1 sepeti boş",
+              "Sepette kampanyalı ürün (P-001) bulunmaz"
+            ],
+            "test_data": [
+              {
+                "name": "sepet",
+                "value": "P-002 × 50",
+                "class": "BV-4",
+                "synthetic": true,
+                "is_attack_payload": false
+              }
+            ],
+            "steps": [
+              {
+                "id": "S1",
+                "action": "bayi1 ile 'Giriş yap' yapılır",
+                "data": "bayi1 / Demo123!",
+                "expected": "Kullanıcı oturum açar"
+              },
+              {
+                "id": "S2",
+                "action": "Sepete P-002 50 adet eklenir (50 × 15,00 = 750,00 TL)",
+                "data": "P-002 × 50",
+                "expected": "Ürün 50 adet sepete eklenir"
+              },
+              {
+                "id": "S3",
+                "action": "'Sepetim' açılır",
+                "data": null,
+                "expected": "Sepet tutarı 750,00 TL; minimum tutar uyarısı gösterilmez"
+              },
+              {
+                "id": "S4",
+                "action": "'Siparişi onayla' butonunun durumu incelenir",
+                "data": null,
+                "expected": "'Siparişi onayla' butonu aktiftir"
+              }
+            ],
+            "expected_result": "750,00 TL sepette uyarı yok, onay butonu aktif.",
+            "teardown": [
+              "Sepet boşaltılır",
+              "'Çıkış yap' ile oturum kapatılır"
+            ],
+            "tags": [
+              "AI-generated"
+            ]
+          },
+          {
+            "title": "Kampanyalı siparişte 750,00 TL altı tutarda minimum tutar uyarısı yok, onay aktif",
+            "type": "positive",
+            "technique": [
+              "EP"
+            ],
+            "covers": [
+              "EP-V3"
+            ],
+            "priority": "P2",
+            "priority_rationale": "Kampanyalı siparişin yanlışlıkla engellenmesi satışı aksatır ama para kaybı yoktur; kampanya dışı yol da var.",
+            "acceptance_criteria_refs": [
+              "AC6"
+            ],
+            "platform": null,
+            "test_level": "SYSTEM",
+            "verification_point": "UI",
+            "requires_real_device": false,
+            "standard_refs": [],
+            "readiness": "ready",
+            "assumption_refs": [],
+            "open_question_refs": [],
+            "preconditions": [
+              "bayi1 sepeti boş",
+              "Kampanya 6AL1BEDAVA aktif"
+            ],
+            "test_data": [
+              {
+                "name": "sepet",
+                "value": "P-001 × 6",
+                "class": "EP-V3",
+                "synthetic": true,
+                "is_attack_payload": false
+              }
+            ],
+            "steps": [
+              {
+                "id": "S1",
+                "action": "bayi1 ile 'Giriş yap' yapılır",
+                "data": "bayi1 / Demo123!",
+                "expected": "Kullanıcı oturum açar"
+              },
+              {
+                "id": "S2",
+                "action": "Sepete P-001 6 adet eklenir (kampanya indirimiyle 125,00 TL)",
+                "data": "P-001 × 6",
+                "expected": "Ürün sepete eklenir; tutar 125,00 TL"
+              },
+              {
+                "id": "S3",
+                "action": "'Sepetim' açılır",
+                "data": null,
+                "expected": "'Minimum sipariş tutarı 750,00 TL' uyarısı gösterilmez"
+              },
+              {
+                "id": "S4",
+                "action": "'Siparişi onayla' butonunun durumu incelenir",
+                "data": null,
+                "expected": "'Siparişi onayla' butonu aktiftir"
+              }
+            ],
+            "expected_result": "Kampanyalı siparişte 125,00 TL olsa da minimum tutar şartı aranmaz; onay butonu aktif.",
+            "teardown": [
+              "Sepet boşaltılır",
+              "'Çıkış yap' ile oturum kapatılır"
+            ],
+            "tags": [
+              "AI-generated"
+            ]
+          },
+          {
+            "title": "Ana akış: sepete ekle, siparişi onayla, numara gösterilir ve Siparişlerim'de listelenir",
+            "type": "positive",
+            "technique": [
+              "UC"
+            ],
+            "covers": [
+              "UC-MF"
+            ],
+            "priority": "P1",
+            "priority_rationale": "Siparişin verilememesi ana akışı kırar ve bayinin hedefine başka yoldan ulaşması yoktur.",
+            "acceptance_criteria_refs": [
+              "AC1",
+              "AC5"
+            ],
+            "platform": null,
+            "test_level": "SYSTEM",
+            "verification_point": "UI",
+            "requires_real_device": false,
+            "standard_refs": [],
+            "readiness": "ready",
+            "assumption_refs": [],
+            "open_question_refs": [],
+            "preconditions": [
+              "bayi1 sepeti boş",
+              "bayi1 kredi limiti 2.000,00 TL"
+            ],
+            "test_data": [
+              {
+                "name": "sepet",
+                "value": "P-004 × 30",
+                "class": "UC-MF",
+                "synthetic": true,
+                "is_attack_payload": false
+              }
+            ],
+            "steps": [
+              {
+                "id": "S1",
+                "action": "bayi1 ile 'Giriş yap' yapılır",
+                "data": "bayi1 / Demo123!",
+                "expected": "Kullanıcı oturum açar"
+              },
+              {
+                "id": "S2",
+                "action": "'Katalog'dan P-004 (Şeftalili Soğuk Çay 1L) için 'Sepete ekle' ile toplam 30 adet eklenir (900,00 TL)",
+                "data": "P-004 × 30",
+                "expected": "Ürün sepete eklenir ve sepet sayacı artar"
+              },
+              {
+                "id": "S3",
+                "action": "'Sepetim' açılır",
+                "data": null,
+                "expected": "Sepet tutarı 900,00 TL; uyarı yok; 'Siparişi onayla' aktif"
+              },
+              {
+                "id": "S4",
+                "action": "'Siparişi onayla' butonuna basılır",
+                "data": null,
+                "expected": "Sipariş numarası gösterilir"
+              },
+              {
+                "id": "S5",
+                "action": "'Siparişlerim' açılır",
+                "data": null,
+                "expected": "Onaylanan sipariş, gösterilen sipariş numarasıyla sipariş geçmişinde listelenir"
+              }
+            ],
+            "expected_result": "Sipariş onaylanır, sipariş numarası gösterilir ve sipariş geçmişinde listelenir.",
+            "teardown": [
+              "Oluşan sipariş kullanıcı tarafından silinemez; taze test ortamı veya hesabı kullanılır",
+              "'Çıkış yap' ile oturum kapatılır"
+            ],
+            "tags": [
+              "AI-generated",
+              "smoke"
+            ]
+          },
+          {
+            "title": "Sipariş tutarı kredi limitine eşit (2.000,00 TL) olduğunda sipariş onaylanır",
+            "type": "boundary",
+            "technique": [
+              "BVA"
+            ],
+            "covers": [
+              "BV-5"
+            ],
+            "priority": "P2",
+            "priority_rationale": "Limitte geçerli siparişin reddi yalnız tam limitteki bayileri etkiler; para kaybı doğurmaz.",
+            "acceptance_criteria_refs": [
+              "AC4",
+              "AC5"
+            ],
+            "platform": null,
+            "test_level": "SYSTEM",
+            "verification_point": "UI",
+            "requires_real_device": false,
+            "standard_refs": [],
+            "readiness": "ready",
+            "assumption_refs": [],
+            "open_question_refs": [],
+            "preconditions": [
+              "bayi1 kredi limiti 2.000,00 TL",
+              "bayi1 sepeti boş",
+              "Sepette kampanyalı ürün (P-001) bulunmaz"
+            ],
+            "test_data": [
+              {
+                "name": "sepet",
+                "value": "P-004 × 60; P-003 × 25",
+                "class": "BV-5",
+                "synthetic": true,
+                "is_attack_payload": false
+              }
+            ],
+            "steps": [
+              {
+                "id": "S1",
+                "action": "bayi1 ile 'Giriş yap' yapılır",
+                "data": "bayi1 / Demo123!",
+                "expected": "Kullanıcı oturum açar"
+              },
+              {
+                "id": "S2",
+                "action": "Sepete P-004 60 adet ve P-003 (Maden Suyu 200ml) 25 adet eklenir (1.800,00 + 200,00 = 2.000,00 TL)",
+                "data": "P-004 × 60; P-003 × 25",
+                "expected": "Sepet tutarı 2.000,00 TL"
+              },
+              {
+                "id": "S3",
+                "action": "'Siparişi onayla' butonuna basılır",
+                "data": null,
+                "expected": "'Kredi limiti aşıldı' uyarısı gösterilmez; sipariş numarası gösterilir"
+              }
+            ],
+            "expected_result": "Limite eşit tutarlı sipariş onaylanır ve sipariş numarası gösterilir.",
+            "teardown": [
+              "Oluşan sipariş kullanıcı tarafından silinemez; taze test ortamı veya hesabı kullanılır",
+              "'Çıkış yap' ile oturum kapatılır"
+            ],
+            "tags": [
+              "AI-generated"
+            ]
+          },
+          {
+            "title": "Sipariş tutarı kredi limitini aşınca (2.000,01 TL) uyarı çıkar, sipariş onaylanamaz",
+            "type": "boundary",
+            "technique": [
+              "BVA"
+            ],
+            "covers": [
+              "BV-6"
+            ],
+            "priority": "P1",
+            "priority_rationale": "Kredi limitini aşan siparişin geçmesi işletmeye kontrolsüz alacak yaratır; limit sınırında hata olasılığı yüksektir.",
+            "acceptance_criteria_refs": [
+              "AC4"
+            ],
+            "platform": null,
+            "test_level": "SYSTEM",
+            "verification_point": "UI",
+            "requires_real_device": false,
+            "standard_refs": [],
+            "readiness": "ready",
+            "assumption_refs": [],
+            "open_question_refs": [],
+            "preconditions": [
+              "bayi1 kredi limiti 2.000,00 TL",
+              "Test verisi hazırlığı: fiyatı 0,01 TL olan sentetik ürün SYN-02 hazırlanır",
+              "bayi1 sepeti boş",
+              "Sepette kampanyalı ürün (P-001) bulunmaz"
+            ],
+            "test_data": [
+              {
+                "name": "sepet",
+                "value": "P-004 × 60; P-003 × 25; SYN-02 × 1",
+                "class": "BV-6",
+                "synthetic": true,
+                "is_attack_payload": false
+              }
+            ],
+            "steps": [
+              {
+                "id": "S1",
+                "action": "bayi1 ile 'Giriş yap' yapılır",
+                "data": "bayi1 / Demo123!",
+                "expected": "Kullanıcı oturum açar"
+              },
+              {
+                "id": "S2",
+                "action": "Sepete P-004 60 adet, P-003 25 adet ve SYN-02 1 adet eklenir (2.000,01 TL)",
+                "data": "P-004 × 60; P-003 × 25; SYN-02 × 1",
+                "expected": "Sepet tutarı 2.000,01 TL"
+              },
+              {
+                "id": "S3",
+                "action": "'Siparişi onayla' işlemi denenir",
+                "data": null,
+                "expected": "'Kredi limiti aşıldı' uyarısı gösterilir; sipariş onaylanmaz, sipariş numarası gösterilmez"
+              },
+              {
+                "id": "S4",
+                "action": "'Siparişlerim' açılır",
+                "data": null,
+                "expected": "Bu sepetten oluşmuş bir sipariş listelenmez"
+              }
+            ],
+            "expected_result": "'Kredi limiti aşıldı' uyarısı gösterilir ve sipariş onaylanamaz.",
+            "teardown": [
+              "Sepet boşaltılır",
+              "'Çıkış yap' ile oturum kapatılır"
+            ],
+            "tags": [
+              "AI-generated"
+            ]
+          },
+          {
+            "title": "Onaylanan sipariş sipariş veritabanında gösterilen numarayla kaydedilir",
+            "type": "integration",
+            "technique": [
+              "CL"
+            ],
+            "covers": [
+              "CL-1"
+            ],
+            "priority": "P2",
+            "priority_rationale": "Kayıt eksikliği veri tutarsızlığı doğurur; UI ana akış case'i de yakalar, olasılığı düşük.",
+            "acceptance_criteria_refs": [
+              "AC5"
+            ],
+            "platform": "Data",
+            "test_level": "SYSTEM",
+            "verification_point": "DB",
+            "requires_real_device": false,
+            "standard_refs": [],
+            "readiness": "ready",
+            "assumption_refs": [],
+            "open_question_refs": [],
+            "preconditions": [
+              "bayi1 sepeti boş",
+              "Sipariş veritabanına okuma erişimi var"
+            ],
+            "test_data": [
+              {
+                "name": "sepet",
+                "value": "P-004 × 30",
+                "class": "CL-1",
+                "synthetic": true,
+                "is_attack_payload": false
+              }
+            ],
+            "steps": [
+              {
+                "id": "S1",
+                "action": "bayi1 ile 'Giriş yap' yapılır",
+                "data": "bayi1 / Demo123!",
+                "expected": "Kullanıcı oturum açar"
+              },
+              {
+                "id": "S2",
+                "action": "Sepete P-004 30 adet eklenir (900,00 TL)",
+                "data": "P-004 × 30",
+                "expected": "Sepet tutarı 900,00 TL"
+              },
+              {
+                "id": "S3",
+                "action": "'Siparişi onayla' butonuna basılır",
+                "data": null,
+                "expected": "Sipariş numarası gösterilir"
+              },
+              {
+                "id": "S4",
+                "action": "Sipariş veritabanında gösterilen sipariş numarası sorgulanır",
+                "data": "ekranda gösterilen sipariş numarası",
+                "expected": "Sipariş numarasıyla tam bir sipariş kaydı bulunur"
+              }
+            ],
+            "expected_result": "Onaylanan sipariş, gösterilen numarayla sipariş veritabanında kayıtlıdır.",
+            "teardown": [
+              "Oluşan sipariş kullanıcı tarafından silinemez; taze test ortamı veya hesabı kullanılır",
+              "'Çıkış yap' ile oturum kapatılır"
+            ],
+            "tags": [
+              "AI-generated"
+            ]
+          },
+          {
+            "title": "Kredi limiti aşıldığında reddedilen sipariş için veritabanında kayıt oluşmaz",
+            "type": "negative",
+            "technique": [
+              "EG"
+            ],
+            "covers": [
+              "EG-1"
+            ],
+            "priority": "P2",
+            "priority_rationale": "Reddedilen siparişin kaydı veri tutarsızlığı yaratır; UI ret case'i para riskini zaten korur.",
+            "acceptance_criteria_refs": [
+              "AC4"
+            ],
+            "platform": "Data",
+            "test_level": "SYSTEM",
+            "verification_point": "DB",
+            "requires_real_device": false,
+            "standard_refs": [],
+            "readiness": "ready",
+            "assumption_refs": [],
+            "open_question_refs": [],
+            "preconditions": [
+              "bayi1 kredi limiti 2.000,00 TL",
+              "Test verisi hazırlığı: fiyatı 0,01 TL olan sentetik ürün SYN-02 hazırlanır",
+              "bayi1 sepeti boş",
+              "Sipariş veritabanına okuma erişimi var; bayi1 için önceki sipariş kayıt sayısı not edilir"
+            ],
+            "test_data": [
+              {
+                "name": "sepet",
+                "value": "P-004 × 60; P-003 × 25; SYN-02 × 1",
+                "class": "EG-1",
+                "synthetic": true,
+                "is_attack_payload": false
+              }
+            ],
+            "steps": [
+              {
+                "id": "S1",
+                "action": "bayi1 ile 'Giriş yap' yapılır",
+                "data": "bayi1 / Demo123!",
+                "expected": "Kullanıcı oturum açar"
+              },
+              {
+                "id": "S2",
+                "action": "Sepete P-004 60 adet, P-003 25 adet ve SYN-02 1 adet eklenir (2.000,01 TL)",
+                "data": "P-004 × 60; P-003 × 25; SYN-02 × 1",
+                "expected": "Sepet tutarı 2.000,01 TL"
+              },
+              {
+                "id": "S3",
+                "action": "'Siparişi onayla' işlemi denenir",
+                "data": null,
+                "expected": "'Kredi limiti aşıldı' uyarısı gösterilir"
+              },
+              {
+                "id": "S4",
+                "action": "Sipariş veritabanında Merkez Bayi'nin sipariş kayıtları sorgulanır",
+                "data": null,
+                "expected": "Kayıt sayısı önceki sayıyla aynıdır; bu sepet için yeni sipariş kaydı yoktur"
+              }
+            ],
+            "expected_result": "Limit aşımı nedeniyle onaylanmayan sipariş için sipariş veritabanında kayıt oluşmaz.",
+            "teardown": [
+              "Sepet boşaltılır",
+              "'Çıkış yap' ile oturum kapatılır"
+            ],
+            "tags": [
+              "AI-generated"
+            ]
+          }
+        ]
+      },
+      "mode": "live",
+      "error": null,
+      "cost_usd": 0.203499,
+      "sure_ms": 126461
+    }
+  ],
+  "tamamlandi": true,
+  "set_vaka_sayisi": 1,
+  "kosu_sayisi": 1,
+  "maliyet_usd": 0.203499,
+  "butce_usd": 9.0,
+  "calisma_alani_basligi": true,
+  "guardrails_version": 1,
+  "kayit_adaylari": null,
+  "cagri_kaydi": "platform-data-v1-2026-12-27.calls.jsonl",
+  "cagri_sayisi": 1,
+  "cagri_defteri": "exports/eval-live/ai_call.jsonl",
+  "amac": "case_generation",
+  "via_flow": false,
+  "output_check": true,
+  "icerik_hash": "sha256:c6b173534e1c844f9c39d3f5a91626171178b0efab42f0411edc53ff8d7dabeb",
+  "olcumler": {
+    "amac": "case_generation",
+    "output_check": true,
+    "vaka": 1,
+    "ilk_deneme_gecis": 1,
+    "ilk_deneme_gecis_orani": 1.0,
+    "kural_yeniden_isteme_orani": 0.0,
+    "sema_yeniden_isteme_orani": 0.0,
+    "duzelme_orani": null,
+    "kalan_kural_ihlali": 0,
+    "ek_maliyet_usd": 0.0,
+    "ek_maliyet_orani": 0.0,
+    "ek_sure_ms": {
+      "p50": null,
+      "p95": null
+    },
+    "kural_turu_histogrami": {},
+    "ilk_deneme_maskeli_puanlama": 0,
+    "esikler": [
+      {
+        "ad": "ham_gecis_alt_siniri (bilgi)",
+        "deger": 1.0,
+        "esik": 0.7,
+        "gecti": true,
+        "bagliyici": false
+      }
+    ]
+  },
+  "dagilim": {
+    "toplam": {
+      "kosu": 1,
+      "readiness": {
+        "ready": 12
+      },
+      "technique": {
+        "BVA": 6,
+        "CL": 1,
+        "EG": 1,
+        "EP": 3,
+        "UC": 1
+      },
+      "priority": {
+        "P1": 4,
+        "P2": 8
+      },
+      "case": 12,
+      "coverage_items": 12,
+      "covered_items": 12,
+      "not_covered": 5,
+      "open_questions": 1,
+      "yetim_soru": 0,
+      "tekrar": 0,
+      "tekrar_orani": 0.0,
+      "p1_orani": 0.3333,
+      "sepet_okunamadi": 0
+    },
+    "kosular": {
+      "tpd-1-data": {
+        "case": 12,
+        "tekrar": 0,
+        "tekrar_ciftleri": [],
+        "readiness": {
+          "ready": 12
+        },
+        "technique": {
+          "BVA": 6,
+          "CL": 1,
+          "EG": 1,
+          "EP": 3,
+          "UC": 1
+        },
+        "priority": {
+          "P1": 4,
+          "P2": 8
+        },
+        "p1_orani": 0.3333,
+        "coverage_items": 12,
+        "covered_items": 12,
+        "invalid_items": 3,
+        "not_covered": 5,
+        "open_questions": 1,
+        "yetim_soru": 0,
+        "assumptions": 0,
+        "observations": 0
+      }
+    },
+    "uydurma": [],
+    "readiness_ihlali": [],
+    "sepet_okunamadi": []
+  }
+}

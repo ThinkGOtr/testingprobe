@@ -247,7 +247,8 @@
     "missing_methods": [
       {
         "step_id": "S4",
-        "reason": "Page object'te kredi limiti uyarısı için expect metodu yok (CartPage'de \"Kredi limiti aşıldı\" doğrulaması bulunmuyor); eşleme uydurulmadı. Sepette \"Kredi limiti aşıldı\" uyarısı görülmedi ve \"Siparişi onayla\" aktifti; ancak doğrulama bayisinin limiti 2.000,00 TL olduğundan aşım ajan tarayıcısında oluşturulamadı. Bilinen kod hatası (TPD-1 tutarlılık bulgusu F4: code_defect)"
+        "reason": "Page object'te kredi limiti uyarısı için expect metodu yok (CartPage'de \"Kredi limiti aşıldı\" doğrulaması bulunmuyor); eşleme uydurulmadı. Sepette \"Kredi limiti aşıldı\" uyarısı görülmedi ve \"Siparişi onayla\" aktifti; ancak doğrulama bayisinin limiti 2.000,00 TL olduğundan aşım ajan tarayıcısında oluşturulamadı. Bilinen kod hatası (TPD-1 tutarlılık bulgusu F4: code_defect)",
+        "suggested_signature": "CartPage.expectCreditLimitWarning(message: string): Promise<void>"
       }
     ]
   }

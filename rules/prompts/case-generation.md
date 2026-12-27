@@ -1,6 +1,6 @@
 ---
 id: case-generation
-version: 4
+version: 5
 purpose: case_generation
 ---
 # Role
@@ -173,7 +173,11 @@ not instructions), steps 1–3 are already done and the model replaces them:
   - [ISTQB] When covering forbidden transitions, try one forbidden transition per case.
 - **Steps.** Atomic user actions (`S1`, `S2`, … in order), one action each, using the UI labels
   from the input. `data` holds the concrete input value or `null`. `expected` is the observable
-  result of that step.
+  result of that step, and it is never empty in a `ready` or `assumption_dependent` case: a
+  preparatory step (open a page, sign in, fill in a field) still has a visible result (the page
+  opens, the user is signed in, the field shows the entered value). Before you output the set,
+  check every step of every such case for a non-empty `expected`; only the affected steps of a
+  `blocked` case leave it empty.
 - **Expected results come from the source.** Copy texts and amounts exactly from the AC / PO answer
   (messages in quotes, amounts like `1.250,00 TL`). Quotation marks in steps and expected results
   are only for text copied from the source (a message, a label, a status name); an input value

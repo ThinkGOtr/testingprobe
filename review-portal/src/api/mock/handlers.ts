@@ -360,7 +360,8 @@ export function mergeKabulGerekli(s: Pick<ScriptDetay, "durum" | "zayif_test" | 
   // 014: müşteri CI hattında kırarak doğrulama yok; yeşil müşteri CI merge için yeterli (kullanıcı kararı 2).
   if (s.hat === "musteri_ci") return [];
   const bv = s.break_verify.durum;
-  if (bv === "weak" || s.zayif_test) return ["Zayıf test: kampanya kuralı bilerek bozulan uygulamada da yeşil kaldı (açık kabul gerekir)."];
+  if (bv === "weak" || s.zayif_test) return ["Zayıf test: testin alanına uygun kural bilerek bozulan uygulamada da yeşil kaldı (açık kabul gerekir)."];
+  if (bv === "not_applicable") return ["Kırarak doğrulama uygulanamaz (testin alanı için mutasyon yok): zayıf test değil, ama hata yakalama kanıtı da yok (açık kabul gerekir)."];
   if (bv === "failed") return ["Kırarak doğrulama tamamlanamadı: testin hata yakaladığına dair kanıt yok."];
   if (bv === "not_started") return ["Kırarak doğrulama yapılmadı (yeşil → kırmızı → yeşil kanıtı yok)."];
   return [];
@@ -814,8 +815,37 @@ function poOnayla(id: string, govde: unknown): GereksinimDetay {
   }
   hashGerekli(govde, g.icerik_hash);
   if (g.durum !== "pending_po") throw new ApiError(409, "Gereksinim PO teyidi beklemiyor.");
+  // B2: soru cevapları (core `po_cevaplari`, Jira yorum cevabıyla aynı biçim: "Qn: …").
+  const hamCevaplar = (govde as { cevaplar?: unknown } | null)?.cevaplar;
+  const sorular = g.on_inceleme?.questions ?? [];
+  const cevaplar: Array<[string, string]> = [];
+  if (hamCevaplar && typeof hamCevaplar === "object") {
+    for (const [ham, deger] of Object.entries(hamCevaplar as Record<string, unknown>)) {
+      // core ile aynı sınırlar: soru kimliği ≤ 10, cevap ≤ 4000, kontrol karakteri yok (satır sonu korunur).
+      if (ham.length > 10) throw new ApiError(422, "Soru kimliği en fazla 10 karakter olabilir.");
+      const ham2 = String(deger ?? "");
+      // eslint-disable-next-line no-control-regex
+      if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(ham2)) throw new ApiError(422, "Cevapta izin verilmeyen kontrol karakteri var.");
+      if (ham2.length > 4000) throw new ApiError(422, "Cevap en fazla 4000 karakter olabilir.");
+      const soru = sorular.find((q) => q.id.toUpperCase() === ham.trim().toUpperCase());
+      if (!soru) throw new ApiError(422, `Ön incelemede böyle bir soru yok: ${ham}`);
+      const m = ham2
+        .replace(/\r\n/g, "\n")
+        .split("\n")
+        .map((s) => s.replace(/\s+/g, " ").trim())
+        .join("\n")
+        .trim();
+      if (m) cevaplar.push([soru.id, m]);
+    }
+  }
   gecir("requirement", g, "po_approved");
   g.po = { durum: "approved", onaylayan: k.kullanici_adi, zaman: simdi(), kanal: "portal" };
+  if (cevaplar.length > 0) {
+    const zaman = simdi();
+    g.po_cevaplari = cevaplar.map(([id, m]) => ({ id: `portal:${id}`, yazar: k.kullanici_adi, metin: `${id}: ${m}`, zaman, url: null }));
+    const harita = new Map(cevaplar);
+    if (g.on_inceleme) g.on_inceleme.questions = g.on_inceleme.questions.map((q) => (harita.has(q.id) ? { ...q, cevap: harita.get(q.id) ?? null } : q));
+  }
   g.po.onaylanan_hash = g.icerik_hash;
   denetimEkle("po.approve", g.id, `PO teyidi (portal, serbest metin) · ${g.icerik_hash}`);
   gereksinimOlayi(g);
@@ -2882,6 +2912,9 @@ const ROTALAR: Rota[] = [
   ["POST", /^\/requirements\/([^/]+)\/case-audit$/, (m) => caseDenetimGonder(decodeURIComponent(m[1]))],
   ["GET", /^\/publish\/preview$/, (_m, q) => yayinOnizleme(q)],
   ["POST", /^\/publish$/, (_m, _q, g) => yayinla(g)],
+  // B16: mock hedef Jira'dır; Xray bağlantı kontrolü uygulanmaz (core da `baglanti: null` döner).
+  ["GET", /^\/publish\/xray-baglanti$/, () => (izinGerekli("publish.preview"), { hedef: "jira", baglanti: null })],
+  ["POST", /^\/publish\/xray-baglanti$/, () => (izinGerekli("publish.preview"), { hedef: "jira", durum: "done", baglanti: null })],
   ["POST", /^\/code\/generate$/, (_m, _q, g) => kodUret(g)],
   [
     "GET",

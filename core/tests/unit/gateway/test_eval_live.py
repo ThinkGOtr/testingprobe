@@ -193,17 +193,17 @@ def test_dry_run_never_builds_a_provider(capsys: pytest.CaptureFixture[str]) -> 
         "bug-draft@v2",
         "dup-rank@v2",
         "requirement-review@v3",
-        "case-generation@v4",
-        "consistency-check@v5",
-        "verify-and-map@v4",
+        "case-generation@v5",
+        "consistency-check@v6",
+        "verify-and-map@v5",
     ):
         assert f"{bundle}: " in out and "en kötü durum" in out, bundle
     assert "değerlendirme seti yok" not in out
     assert "guardrails@v1: ATLANIR — ayrı set yok; kapsam geçişli" in out
     # 6 ayar vakası + 4 bekletme (holdout) vakası (3. tur #2).
-    assert "case-generation@v4: 10 vaka × 3 koşu" in out
+    assert "case-generation@v5: 10 vaka × 3 koşu" in out
     # 014: ts + python + csharp vakaları (3 + 3 + 3).
-    assert "verify-and-map@v4: 9 vaka, ajan (araç ortamı 'browser'" in out
+    assert "verify-and-map@v5: 9 vaka, ajan (araç ortamı 'browser'" in out
     # Varsayılan 5 USD tavanı tüm setin en kötü durumunu karşılamaz: dürüstçe söylenir.
     assert "tavanı aşabilir" in out and "--budget-usd" in out
 

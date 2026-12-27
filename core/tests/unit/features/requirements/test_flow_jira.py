@@ -305,6 +305,10 @@ def test_tam_akis_tpd1(
     assert "AI özeti" in govde and "son haline geldi" in govde
     # Ön inceleme özeti özgün metne göre yazıldı; düzeltilen maddeler belirtilir (bayat özet).
     assert "AI özeti (özgün metne göre, doküman düzeltmelerinden önce yazıldı; AC2, AC3" in govde
+    # B11: PO'nun onaylayacağı son hal (değişen maddelerin güncel metni) özetten önce yazılır.
+    son_hal = govde[govde.index("Son hal özeti") : govde.index("AI özeti")]
+    ac = {a["ref"]: a["metin"] for a in d["kabul_kriterleri"]}
+    assert f"- AC3: {ac['AC3']}" in son_hal and "- AC2: " in son_hal
     # Q3 (AC4) ve Q4 (AC5) açık. Q1 (AC3/AC6 çelişki) ve Q2 (AC2 belirsizlik), F1/F3 ve F2'nin
     # fix_doc düzeltmesiyle cevaplandı: PO'ya yeniden sorulmaz, "Çözüldü" altında bilgi olarak.
     # Sorular PO'nun cevapta kullanacağı kimlikle yazılır (Q3: … → Q3), sıra numarasıyla değil.

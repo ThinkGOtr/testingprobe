@@ -422,6 +422,15 @@
      "line": 57
     },
     {
+     "name": "ExpectOpenedAsync",
+     "params": [],
+     "returns": "void",
+     "kind": "expect",
+     "async": true,
+     "doc": "Katalog sayfas\u0131n\u0131n a\u00e7\u0131k oldu\u011funu do\u011frular (adres /katalog ve \u00fcr\u00fcn listesi g\u00f6r\u00fcn\u00fcr).",
+     "line": 64
+    },
+    {
      "name": "ExpectProductVisibleAsync",
      "params": [
       {
@@ -434,7 +443,7 @@
      "kind": "expect",
      "async": true,
      "doc": "\u00dcr\u00fcn kart\u0131n\u0131n katalogda g\u00f6r\u00fcnd\u00fc\u011f\u00fcn\u00fc do\u011frular.",
-     "line": 64
+     "line": 71
     },
     {
      "name": "ExpectProductPriceAsync",
@@ -454,7 +463,7 @@
      "kind": "expect",
      "async": true,
      "doc": "\u00dcr\u00fcn kart\u0131ndaki fiyat\u0131n verilen tutar oldu\u011funu do\u011frular (\u00f6r.",
-     "line": 70
+     "line": 77
     },
     {
      "name": "ExpectCampaignAsync",
@@ -474,7 +483,7 @@
      "kind": "expect",
      "async": true,
      "doc": "\u00dcr\u00fcn kart\u0131nda verilen kampanya ad\u0131n\u0131n g\u00f6r\u00fcnd\u00fc\u011f\u00fcn\u00fc do\u011frular (\u00f6r.",
-     "line": 76
+     "line": 83
     },
     {
      "name": "ExpectCartCountAsync",
@@ -489,7 +498,7 @@
      "kind": "expect",
      "async": true,
      "doc": "\u00dcst men\u00fcdeki sepet sayac\u0131n\u0131n verilen adet oldu\u011funu do\u011frular.",
-     "line": 82
+     "line": 89
     }
    ],
    "locators": {
