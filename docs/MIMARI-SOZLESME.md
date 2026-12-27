@@ -1001,7 +1001,11 @@ aşımının tek worker'da uygulanmadığını ve `make up`'ın idempotent olmad
 - **Yeni ortam değişkenleri:** `TP_TRUSTED_PROXIES` (core-api; X-Forwarded-For'a yalnızca bu
   eşten gelen bağlantıda ve yalnızca en sağdaki girdiye güvenilir; varsayılan `review-portal`; portal
   nginx'i `X-Forwarded-For $remote_addr` gönderir), `TP_WORKER_LIVENESS_FILE` (core-worker canlılık
-  dosyası; healthcheck 120 sn'den eskiyse sağlıksız). Worker zaman aşımından sonra **70** koduyla
+  dosyası; healthcheck 120 sn'den eskiyse sağlıksız; bir şerit 120 sn'den uzun sessizse dosya
+  tazelenmez), `TP_WORKER_BEKCI_S` (şerit bekçisi, varsayılan 600; 0 kapalı: bir şerit bu süre nabız
+  vermezse süreç **70** ile çıkar — B19), `TP_WORKER_LOCK_TIMEOUT_MS` (yalnız kuyruk yazımları — complete/fail/
+  ertele/nabız/fail_workflows — `SET LOCAL lock_timeout`, varsayılan 30000, 0 kapalı; işleyici
+  kilitleri etkilenmez; core-worker bağlantılarında libpq TCP keepalive; `statement_timeout` yok). Worker zaman aşımından sonra **70** koduyla
   çıkar; compose `restart: unless-stopped` yeni süreç başlatır. Giriş denemesi kısıtlaması
   `tp_cihaz` imzalı cihaz çerezine göre ayrılır.
 - **Compose:** çekirdek imajını yalnızca `migrate`, toolchain imajını yalnızca `toolchain-worker`

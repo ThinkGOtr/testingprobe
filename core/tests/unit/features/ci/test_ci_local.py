@@ -370,7 +370,8 @@ def test_gec_kalan_gece_isi_kosu_acmaz_ama_zinciri_surdurur(
     # 2026-11-01 02:00 TR = 2026-10-31 23:00 UTC; 3 saatten geç → atlanır.
     with services.override(now=lambda: datetime(2026, 11, 1, 19, 54, tzinfo=UTC)):
         r = service.nightly_job(engine, "2026-11-01")
-    assert r == {"run_id": None, "yeni": False, "atlandi": "gec_kaldi"}
+    # B19: gecikme sonuçta görünür (20:54 geç).
+    assert r == {"run_id": None, "yeni": False, "atlandi": "gec_kaldi", "gecikme_s": 75240}
     with Session(engine) as s:
         assert s.scalars(select(Run).where(Run.tetik == "nightly")).all() == []
         keys = set(s.scalars(select(Job.idempotency_key).where(Job.tur == service.JOB_NIGHTLY)))

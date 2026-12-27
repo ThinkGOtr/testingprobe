@@ -832,11 +832,32 @@ def _nabiz_dongusu(engine: Engine, job_id: uuid.UUID, worker: str, dur: threadin
     while not dur.wait(HEARTBEAT_S):
         try:
             with engine.begin() as conn:
+                kuyruk_kilit_siniri(conn)
                 if not heartbeat(conn, job_id, worker):
                     log.warning("iş %s artık bu worker'da değil (geri alınmış)", job_id)
                     return
         except Exception as exc:
             log.warning("iş %s nabzı yazılamadı: %s", job_id, str(exc).splitlines()[0][:200])
+
+
+def kuyruk_kilit_siniri_ms() -> int:
+    """`TP_WORKER_LOCK_TIMEOUT_MS` (varsayılan 30000; 0 → kapalı)."""
+    try:
+        deger = int(float(os.environ.get("TP_WORKER_LOCK_TIMEOUT_MS", "30000")))
+    except ValueError:
+        return 30000
+    return max(deger, 0)
+
+
+def kuyruk_kilit_siniri(conn: Connection) -> None:
+    """Kuyruk yazımının işlemine `SET LOCAL lock_timeout` (B19). Bu yazımlar kısadır; kilit
+    beklemesi yalnız asılı (zaman aşımına uğramış) işleyicinin tuttuğu kilitten gelir ve eskiden
+    genel şeridi süresiz asılı bırakabiliyordu. `LockNotAvailable` → `OperationalError`
+    (worker `DB_HATALARI` yolu: bekle, tekrar dene; iş `reap_stale` ile bırakılır). İşleyicilerin
+    kendi işlemleri etkilenmez (yalnız bu işlem, `SET LOCAL`)."""
+    ms = kuyruk_kilit_siniri_ms()
+    if ms > 0:
+        conn.execute(text(f"SET LOCAL lock_timeout = {ms}"))
 
 
 def _akisi_duraklat(engine: Engine, wf_id: uuid.UUID, neden: str, pid: str | None) -> None:
@@ -848,6 +869,7 @@ def _akisi_duraklat(engine: Engine, wf_id: uuid.UUID, neden: str, pid: str | Non
         log.warning("iş akışı %s projesiz işten duraklatılamadı", wf_id)
         return
     with proje_icinde(pid, kaynak="is"), Session(engine) as session, session.begin():
+        kuyruk_kilit_siniri(session.connection())
         if pause_for_budget(session, wf_id, neden):
             log.warning("iş akışı %s bütçe aşımıyla duraklatıldı: %s", wf_id, neden)
 
@@ -945,6 +967,7 @@ def process_one(
         dur.set()
         nabiz.join(timeout=5)
     with engine.begin() as conn:
+        kuyruk_kilit_siniri(conn)  # complete/ertele/fail/fail_workflows
         if sonuc.durum == "done":
             yazildi = complete(conn, job.id, w, sonuc.deger)
         elif sonuc.durum == "ertele":

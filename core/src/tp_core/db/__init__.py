@@ -1,4 +1,5 @@
 from functools import lru_cache
+from typing import Any
 
 from sqlalchemy import Engine, create_engine, text
 
@@ -15,8 +16,32 @@ def get_engine() -> Engine:
         # < Postgres max_connections (100).
         pool_size=10,
         max_overflow=20,
-        connect_args={"connect_timeout": 3},
+        connect_args=baglanti_argumanlari(),
     )
+
+
+# Süreç rolü: core-worker açılışta `worker_baglantisi_kur()` çağırır (API, migrate, testler
+# etkilenmez). Worker bağlantılarında sessizce kopan TCP bağlantısı libpq keepalive ile fark
+# edilir (B19). Oturum geneli `lock_timeout` / `statement_timeout` bilerek yok: işleyicilerin
+# meşru advisory/satır kilidi beklemelerini kırardı; kilit sınırı yalnız kuyruk yazımlarında
+# (`workflow.jobs.kuyruk_kilit_siniri`).
+_worker_baglantisi = False
+
+
+def baglanti_argumanlari(worker: bool | None = None) -> dict[str, Any]:
+    """psycopg `connect_args`; worker sürecinde TCP keepalive eklenir."""
+    args: dict[str, Any] = {"connect_timeout": 3}
+    if not (_worker_baglantisi if worker is None else worker):
+        return args
+    args.update(keepalives=1, keepalives_idle=60, keepalives_interval=10, keepalives_count=6)
+    return args
+
+
+def worker_baglantisi_kur() -> None:
+    """Bu süreci worker olarak işaretler; motor bir sonraki `get_engine()`'de yeniden kurulur."""
+    global _worker_baglantisi
+    _worker_baglantisi = True
+    get_engine.cache_clear()
 
 
 def ping(sql: str = "SELECT 1") -> None:
