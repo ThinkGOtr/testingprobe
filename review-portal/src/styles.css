@@ -6205,6 +6205,21 @@ html {
 .ds-ozet > .ds-ozet-eylemler:not(:has(button, a[href], input, select, textarea)) > .neden-var > .dugme-neden {
   text-align: start;
 }
+/* B39: düğmeli grupta da yetkisiz notu ("Bu adım <Rol> rolünde: …") varken (ör. Analist, "İnsana düştü" script detayı:
+   "Case'i aç" bağlantısı + yeniden üretme notu) grup nedeni kuralının contain: inline-size'ı notu düğmelerin genişliğine
+   sıkıştırıyordu (~10 satır). Özet kartında böyle grup da gövdenin altında tam genişlik satıra iner: düğmeler solda, not
+   altlarında sola yaslı ve okunur ölçüde (en çok 80ch, Sıradaki adım satırıyla aynı). */
+.ds-ozet.sayfa-basligi > .ds-ozet-eylemler.eylemler:has(> .dugme-neden-sarici.neden-var[data-yetkisiz]) {
+  grid-column: 1 / -1;
+  max-width: none;
+  margin-left: 0;
+  justify-content: flex-start;
+}
+.ds-ozet.sayfa-basligi > .ds-ozet-eylemler.eylemler:has(> .dugme-neden-sarici.neden-var[data-yetkisiz]) > .neden-var > .dugme-neden {
+  text-align: start;
+  margin-left: 0;
+  max-width: 80ch;
+}
 /* DZ-21: yığılmış özet kartında (≤960) eylemler sola yaslı tek akış: sağa yaslı notlar ile sola yaslı düğme
    sarıcıları arasında zikzak oluşmaz; neden metni düğmesinin altında soldan başlar. */
 @media (max-width: 960px) {

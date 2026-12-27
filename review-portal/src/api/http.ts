@@ -194,9 +194,57 @@ export function yetkisizOlunca(fn: (() => void) | null): void {
   yetkisizDinleyici = fn;
 }
 
-/** Oturum sunucu tarafında bitti (ör. SSE `session.ended`): 401 ile aynı yol, giriş ekranına. */
-export function oturumBitti(): void {
+// B37/B38: oturum nesli. Rol değişimi (`POST /auth/aiprobe/rol-degistir`) portalın kendi başlattığı
+// bilinçli oturum değişimidir: sunucu eski oturumu iptal edip yeni çerez yazar. Değişimden önce açılmış
+// istek ya da olay akışı (SSE, eski çerezle bağlı) bu arada/sonra 401 ya da `session.ended` alır; bu
+// "oturum bitti" değildir. Her istek/akış başladığı anın neslini taşır; geçiş sürerken ya da nesil
+// değiştiyse 401/`session.ended` yetkisiz dinleyicisine (yeniden giriş / TP3-2 yenileme) iletilmez.
+let oturumNesliDegeri = 0;
+let gecisSayaci = 0;
+
+/** Şu anki oturum nesli (istek/akış başlarken alınır). */
+export function oturumNesli(): number {
+  return oturumNesliDegeri;
+}
+
+/** Bu nesle ait 401/`session.ended` yok sayılmalı mı (geçiş sürüyor ya da nesil eskidi)? */
+export function oturumNesliEski(nesil: number): boolean {
+  return gecisSayaci > 0 || nesil !== oturumNesliDegeri;
+}
+
+/**
+ * Bilinçli oturum değişimini (rol değişimi) sarar: başlarken ve biterken nesil artar; arada başlayan
+ * istekler de eski çerezle gitmiş olabileceğinden bitişte eskir. Gerçek oturum bitişi (başka sekmede
+ * çıkış, süre dolması) geçişten sonra başlayan isteklerde eskisi gibi yakalanır.
+ */
+export async function oturumGecisiIle<T>(fn: () => Promise<T>): Promise<T> {
+  oturumNesliDegeri += 1;
+  gecisSayaci += 1;
+  try {
+    return await fn();
+  } finally {
+    gecisSayaci -= 1;
+    oturumNesliDegeri += 1;
+  }
+}
+
+/** Testler için. */
+export function oturumNesliniSifirla(): void {
+  oturumNesliDegeri = 0;
+  gecisSayaci = 0;
+}
+
+function yetkisizBildir(nesil: number): void {
+  if (oturumNesliEski(nesil)) return;
   yetkisizDinleyici?.();
+}
+
+/**
+ * Oturum sunucu tarafında bitti (ör. SSE `session.ended`): 401 ile aynı yol, giriş ekranına. `nesil`
+ * verilirse (akışın bağlandığı an) eski nesle ait bildirim yok sayılır.
+ */
+export function oturumBitti(nesil: number = oturumNesliDegeri): void {
+  yetkisizBildir(nesil);
 }
 
 /** Yol içindeki kimlikleri ":id" ile değiştirir (mock kayıtlarını gruplamak için). */
@@ -435,11 +483,12 @@ async function istekGonder<T>(
   secenek: IstekSecenegi,
 ): Promise<T> {
   const q = sorguMetni(secenek.sorgu);
+  const nesil = oturumNesliDegeri;
   if (ayarlar.mockZorunlu) {
     try {
       return await mockaDus<T>(method, path, q, secenek.govde);
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401 && !path.startsWith("/auth/")) yetkisizDinleyici?.();
+      if (e instanceof ApiError && e.status === 401 && !path.startsWith("/auth/")) yetkisizBildir(nesil);
       throw e;
     }
   }
@@ -494,7 +543,7 @@ async function istekGonder<T>(
   }
   // Canlı derlemede genel 404 (FastAPI'de rota yok) "bu fazda yok" demektir; ham "Not Found" gösterilmez.
   if (res.status === 404 && !ayarlar.mockOtomatik && (detail === "Not Found" || !json)) throw new ApiError(501, BU_FAZDA_YOK);
-  if (res.status === 401 && !path.startsWith("/auth/")) yetkisizDinleyici?.();
+  if (res.status === 401 && !path.startsWith("/auth/")) yetkisizBildir(nesil);
   // Gövde kendi kodunu taşıyorsa korunur (asistan son hata bağlamı); yoksa `gecersiz_kimlik`.
   if (res.status === 422 && yolGecersiz) throw new ApiError(404, VARSAYILAN_HATA[404], { kod: kod ?? GECERSIZ_KIMLIK });
   // Demo kipi kapalı (core 403 `demo_kapali`): genel "yetkiniz yok" yerine nedeni söylenir.

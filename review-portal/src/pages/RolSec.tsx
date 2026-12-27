@@ -11,7 +11,7 @@
 import { useEffect, useState } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
-import { ApiError, hataMesaji } from "../api/http";
+import { ApiError, hataMesaji, oturumGecisiIle } from "../api/http";
 import type { AiprobeHesaplari, AiprobeHesabi } from "../api/types";
 import { useOturum } from "../auth";
 import { useBildirim } from "../components/Bildirim";
@@ -75,9 +75,13 @@ export function RolSec() {
     setIslemHatasi(null);
     try {
       if (degistir) {
-        const k = await api.aiprobeRolDegistir(h.id);
-        // Yanıtta `roles`/`product` yok: rol seçici ve değiştirici için tam oturum /auth/me'den.
-        oturumKur(await api.me().catch(() => k));
+        // B37/B38: eski oturumun 401'i / `session.ended`'i yeniden girişe götürmez.
+        const k = await oturumGecisiIle(async () => {
+          const y = await api.aiprobeRolDegistir(h.id);
+          // Yanıtta `roles`/`product` yok: rol seçici ve değiştirici için tam oturum /auth/me'den.
+          oturumKur(await api.me().catch(() => y));
+          return y;
+        });
         bildir(`Rol değiştirildi: ${rolEtiketi(k.rol)}.`);
         // Yeni rolün açılış ekranı (önceki ekran bu rolde olmayabilir).
         git("/", { replace: true });

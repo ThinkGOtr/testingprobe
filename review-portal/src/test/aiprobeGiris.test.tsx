@@ -455,6 +455,69 @@ describe("üst çubuk rol seçici", () => {
     await waitFor(() => expect(screen.getByTestId("konum")).toHaveTextContent("/islerim"));
   });
 
+  it("B37/B38: rol değişiminde olay akışı yeni oturumla kurulur; eski akışın session.ended'i ve eski isteğin 401'i yönlendirmez", async () => {
+    let rol = "analyst";
+    let eskiIstekBitir: ((r: Response) => void) | null = null;
+    const f = sahteSunucu(
+      {
+        "GET /auth/me": () => ({ govde: { ...AIPROBE_ME, id: rol === "po" ? "h-po" : "u-analist", rol } }),
+        "GET /auth/aiprobe/hesaplar": { govde: { hesaplar: HESAPLAR, aktif_id: "u-analist" } },
+        "POST /auth/aiprobe/rol-degistir": () => {
+          rol = "po";
+          return { govde: { ...AIPROBE_ME, id: "h-po", rol: "po" } };
+        },
+        "GET /requirements": { govde: [] },
+      },
+      AIPROBE_KIPI,
+    );
+    // Eski oturumla yolda kalan istek: rol değişiminden sonra 401 döner.
+    const temel = f.getMockImplementation()!;
+    f.mockImplementation((url: string, init: RequestInit = {}) =>
+      url.startsWith("/api/runs") ? new Promise<Response>((r) => (eskiIstekBitir = r)) : temel(url, init),
+    );
+    const kaynaklar: { kapandi: boolean; dinleyiciler: Map<string, (e: MessageEvent) => void> }[] = [];
+    class KayitliEventSource {
+      onopen: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onmessage: (() => void) | null = null;
+      kapandi = false;
+      dinleyiciler = new Map<string, (e: MessageEvent) => void>();
+      constructor() {
+        kaynaklar.push(this);
+      }
+      addEventListener(tur: string, fn: (e: MessageEvent) => void) {
+        this.dinleyiciler.set(tur, fn);
+      }
+      removeEventListener(): void {}
+      close() {
+        this.kapandi = true;
+      }
+    }
+    vi.stubGlobal("EventSource", KayitliEventSource);
+    const git = vi.spyOn(gezinti, "git").mockImplementation(() => {});
+    uygulama("/gereksinimler");
+    await waitFor(() => expect(kaynaklar.length).toBeGreaterThan(0));
+    const eski = kaynaklar[kaynaklar.length - 1];
+    const { api } = await import("../api/client");
+    const yoldaki = api.kosular().catch((e: unknown) => e);
+    await waitFor(() => expect(eskiIstekBitir).not.toBeNull());
+    await userEvent.click(await screen.findByRole("button", { name: "Etkin rol: Analist (rol değiştir)" }));
+    await userEvent.click(await screen.findByRole("menuitemradio", { name: /PO/ }));
+    expect(await screen.findByText("Rol değiştirildi: Ürün Sahibi (PO).")).toBeInTheDocument();
+    // Akış yeni çerezle yeniden kuruldu; eskisi kapandı.
+    await waitFor(() => expect(eski.kapandi).toBe(true));
+    expect(kaynaklar.length).toBeGreaterThan(1);
+    // Eski akışın geç gelen session.ended'i ve eski isteğin 401'i ne SSO'ya ne tam sayfa yenilemeye götürür.
+    act(() => eski.dinleyiciler.get("session.ended")?.(new MessageEvent("session.ended", { data: "{}" })));
+    eskiIstekBitir!(new Response(JSON.stringify({ detail: "Oturum gerekli" }), { status: 401, headers: { "Content-Type": "application/json" } }));
+    expect(await yoldaki).toMatchObject({ status: 401 });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(git).not.toHaveBeenCalled();
+    expect(cagrildi(f, "GET", "/auth/me").length).toBeLessThanOrEqual(3);
+    expect(screen.getByTestId("konum")).toHaveTextContent("/gereksinimler");
+    expect(document.querySelector(".kullanici-rol")?.textContent).toContain("Ürün Sahibi");
+  });
+
   it("B35: rolEkraniGorebilir sayfa korumasıyla aynı tabloyu kullanır", async () => {
     const { rolEkraniGorebilir } = await import("../components/RolSecici");
     const po = { id: "h-po", kullanici_adi: "ayse-po", rol: "po" } as never;
