@@ -128,10 +128,16 @@ export function CaseDurumSeridi({
   denetim,
   yayinYolu,
   acikSorular,
+  yayinUygulanamaz,
 }: {
   caseler: TestCase[];
   denetim: CaseDenetimGorunumu | null | undefined;
   yayinYolu: string;
+  /**
+   * B3 (tur 3): serbest metin gereksinimde Jira story'si yok, yayın uygulanamaz. Yeşil "Yayın: açık"
+   * bağlantısı /yayin'deki "Yayınlanamaz" ile çelişiyordu; öğe bağlantısız, nötr ve gerekçeli yazılır.
+   */
+  yayinUygulanamaz?: boolean;
   /** Core açık soru listesi (panelden): hiçbir case'e bağlı olmayan soru da sayılır (UX4 Bulgu 2). */
   acikSorular?: readonly AcikSoruKaydi[] | null;
 }) {
@@ -183,11 +189,17 @@ export function CaseDurumSeridi({
             </BolumBaglantisi>
           </li>
         )}
-        <li className={yayinAcik ? "durum-seridi-basari" : "durum-seridi-notr"}>
-          <Link to={yayinYolu} data-testid="serit-yayin">
-            Yayın: {yayinAcik ? "açık" : "kapalı"}
-          </Link>
-        </li>
+        {yayinUygulanamaz ? (
+          <li className="durum-seridi-notr">
+            <span className="soluk" data-testid="serit-yayin">Yayın: uygulanamaz (Jira story'si yok)</span>
+          </li>
+        ) : (
+          <li className={yayinAcik ? "durum-seridi-basari" : "durum-seridi-notr"}>
+            <Link to={yayinYolu} data-testid="serit-yayin">
+              Yayın: {yayinAcik ? "açık" : "kapalı"}
+            </Link>
+          </li>
+        )}
       </ul>
     </nav>
   );
