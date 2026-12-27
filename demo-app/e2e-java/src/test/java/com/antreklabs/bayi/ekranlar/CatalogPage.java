@@ -60,6 +60,12 @@ public class CatalogPage extends Ekran {
     dogrulaYol(CART_YOLU);
   }
 
+  /** Katalog sayfasının açık olduğunu doğrular (adres /katalog ve ürün listesi görünür). */
+  public void expectOpened() {
+    dogrulaYol(CATALOG_YOLU);
+    assertThat(kimlik(Catalog.PRODUCT_LIST)).isVisible();
+  }
+
   /** Ürün kartının katalogda göründüğünü doğrular. */
   public void expectProductVisible(String productCode) {
     assertThat(card(productCode)).isVisible();

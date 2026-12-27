@@ -26,6 +26,7 @@ from tp_core.config import get_settings
 from tp_core.features.codegen import depo as depolar
 from tp_core.features.codegen import platform as platformlar
 from tp_core.features.codegen.browser import AgentConfig, sayfa_adresi
+from tp_core.features.codegen.checks import onerilen_imza
 from tp_core.features.codegen.classify import GORUNEN_ADIMLAR
 from tp_core.features.codegen.ozet import ham_cikti, insan_ozeti
 from tp_core.features.codegen.service import (
@@ -590,7 +591,16 @@ def serialize(
         "mode": cg.uretim_modu,
         # 013 §3.2: elle (kod üretimi ekranı) | otomatik (case onayı sonrası).
         "tetik": cg.tetik,
-        "engel": ({"tur": cg.engel_turu, "neden": cg.engel_nedeni} if cg.engel_turu else None),
+        "engel": (
+            {
+                "tur": cg.engel_turu,
+                "neden": cg.engel_nedeni,
+                # B14: eksik metot bulgularında modelin önerdiği metot imzaları (yoksa boş).
+                "onerilen_imzalar": onerilen_imzalar(cg.dogrulama),
+            }
+            if cg.engel_turu
+            else None
+        ),
         "olusturma": sc.olusturma.isoformat(),
         "hata": cg.engel_nedeni,
         # 013 §3.3 (K10) / §10: üretimde kullanılan test verisi değer özetleri (tuzlu HMAC,
@@ -599,6 +609,18 @@ def serialize(
         "veri_degisen": veri_degisen,
         "veri_degisti": bool(veri_degisen),
     }
+
+
+def onerilen_imzalar(dogrulama: Any) -> list[str]:
+    """B14: `missing_method` bulgularındaki önerilen metot imzaları (sırayla, tekrarsız)."""
+    out: list[str] = []
+    for b in dogrulama or []:
+        if not isinstance(b, Mapping) or b.get("tur") != "missing_method":
+            continue
+        imza = onerilen_imza(b.get("onerilen_imza"))
+        if imza and imza not in out:
+            out.append(imza)
+    return out
 
 
 def dogrulanmamis(sc: Script) -> bool:

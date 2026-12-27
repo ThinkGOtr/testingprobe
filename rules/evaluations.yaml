@@ -93,27 +93,19 @@ bundles:
       guardrails_version: 1
       calls: evaluation/results/case-audit-v1-2026-11-13.calls.jsonl
   verify-and-map:
-    version: 4
-    status: evaluated
-    note: 'Canlı değerlendirme 2026-11-18, claude-sonnet-5-5 (anthropic), 9/9 vaka geçti: evaluation/results/verify-and-map-v4-2026-11-18.json'
-    evaluation:
-      date: '2026-11-18'
-      model: claude-sonnet-5-5
-      provider: anthropic
-      results: evaluation/results/verify-and-map-v4-2026-11-18.json
-      guardrails_version: 1
-      calls: evaluation/results/verify-and-map-v4-2026-11-18.calls.jsonl
+    version: 5
+    status: pending
+    note: 'v5 (E2E 2026-12-24 B13/B14/B24): bileşik metot kuralı (ardışık ince adımlar aynı çağrıya, tek
+      çağrı basılır), değersiz beklenen sonuç için parametresiz expect, expects boşsa missing_methods,
+      missing_methods[].suggested_signature (şema v2). v4 son canlı koşu 2026-11-18: 9/9
+      (evaluation/results/verify-and-map-v4-2026-11-18.json). Canlı değerlendirme yapılmadı.'
   verify-and-map-app:
-    version: 2
-    status: evaluated
-    note: 'Canlı değerlendirme 2026-11-18, claude-sonnet-5-5 (anthropic), 9/9 vaka geçti: evaluation/results/verify-and-map-app-v2-2026-11-18.json'
-    evaluation:
-      date: '2026-11-18'
-      model: claude-sonnet-5-5
-      provider: anthropic
-      results: evaluation/results/verify-and-map-app-v2-2026-11-18.json
-      guardrails_version: 1
-      calls: evaluation/results/verify-and-map-app-v2-2026-11-18.calls.jsonl
+    version: 3
+    status: pending
+    note: 'v3 (E2E 2026-12-24 B13/B14/B24): bileşik metot kuralı, değersiz beklenen sonuç için parametresiz
+      dogrula…, expects boşsa missing_methods, missing_methods[].suggested_signature (şema v2). v2 son
+      canlı koşu 2026-11-18: 9/9 (evaluation/results/verify-and-map-app-v2-2026-11-18.json). Canlı değerlendirme
+      yapılmadı.'
   triage:
     version: 2
     status: evaluated

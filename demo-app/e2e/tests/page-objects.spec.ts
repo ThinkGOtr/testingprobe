@@ -43,6 +43,7 @@ base.describe("Page object sözleşmesi (statik)", () => {
 test.describe("Page object eylem ve doğrulamaları", () => {
   test("adet alanı, menü gezintisi ve sepet sayfasındaki sayaç", async ({ catalogPage, cartPage }) => {
     await catalogPage.goto();
+    await catalogPage.expectOpened();
     await catalogPage.setQuantity("P-002", 3);
     await catalogPage.addToCart("P-002", 2);
     await catalogPage.openCart();

@@ -279,15 +279,7 @@ def build_context(inp: _r.RenderInput, platform: str, template_hash: str) -> dic
             "args": _r._kosu_arglari(item, inp.dealers, LOGIN_METOTLARI, gizli),
         }
 
-    steps: list[dict[str, Any]] = []
-    for m in inp.mapping.get("step_mapping") or []:
-        sid = str(m.get("step_id"))
-        if steps and steps[-1]["sid"] == sid:
-            steps[-1]["calls"].append(cagri(m))
-            continue
-        eylem = (adimlar.get(sid) or {}).get("action") or ""
-        etiket = _r._maskeli(f"{sid} — {eylem}", maske)
-        steps.append({"sid": sid, "label": etiket, "calls": [cagri(m)]})
+    steps = _r.adim_gruplari(inp.mapping.get("step_mapping") or [], adimlar, maske, cagri)
     expects = [cagri(e) for e in inp.mapping.get("expects") or []]
     story = inp.story_key if inp.story_key and _r._STORY_RE.fullmatch(inp.story_key) else None
     kategoriler = [URETILEN_KATEGORISI, platform, f"tp-case-{inp.case_id}"] + (
@@ -309,7 +301,7 @@ def build_context(inp: _r.RenderInput, platform: str, template_hash: str) -> dic
         "platform": platform,
         "mode": inp.mode or "-",
         "bundle_hash": inp.bundle_hash or "-",
-        "mapping_hash": _r.mapping_hash(inp.mapping),
+        "mapping_hash": _r.girdi_mapping_hash(inp),
         "template_hash": template_hash,
         "dealer": dealer,
         "namespace": NAMESPACE,
