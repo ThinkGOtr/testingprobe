@@ -1538,3 +1538,51 @@ test("düğmesiz eylem grubunda 'kimi bekliyoruz' notu ezilmez (her rol, 1440/96
   }
   expect(ezikler).toEqual([]);
 });
+
+test("B4 (tur 3): Kod üretimi aday listesi dil seçenekleri yüklenince kaymaz (platform değişimi ve sayfaya dönüş; 1440 ve 390 px)", async ({ page }) => {
+  // Her DOM değişiminde aday başlığının konumu kaydedilir; "yükleniyor" iskeleti ile yüklenmiş seçici
+  // arasında başlık yeri değişmemeli (layout shift = 0).
+  await page.addInitScript(() => {
+    const w = window as unknown as { __b4: number[] };
+    w.__b4 = [];
+    new MutationObserver(() => {
+      const h = document.querySelector(".kod-aday-baslik h3");
+      if (h) w.__b4.push(h.getBoundingClientRect().top + window.scrollY);
+    }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  });
+  const konumlar = async () => {
+    const k = await page.evaluate(() => (window as unknown as { __b4: number[] }).__b4.splice(0));
+    return [...new Set(k.map((x) => Math.round(x * 10) / 10))];
+  };
+  const platformlar = page.getByRole("group", { name: "Hedef platform" });
+  for (const genislik of [1440, 390]) {
+    await page.setViewportSize({ width: genislik, height: 900 });
+    await girisYap(page, "muhendis");
+    // İlk ziyaret: dil alanı bu genişlikte ölçülür (ilk kez görülen birleşimde iskelet yapısal tahmindir).
+    await page.goto("/kod");
+    await expect(page.getByTestId("dil-notu")).toBeVisible();
+    await expect(page.getByTestId("dil-yukleniyor")).toHaveCount(0);
+    await konumlar();
+    // Platform değişimi (yeni platform ilk kez) ve geri dönüş: dönüşte kayma yok.
+    await platformlar.getByText("Android", { exact: true }).click();
+    await expect(page.getByTestId("dil-yukleniyor")).toHaveCount(0);
+    await konumlar();
+    await platformlar.getByText("Web", { exact: true }).click();
+    await expect(page.getByTestId("dil-notu")).toBeVisible();
+    await expect(page.getByTestId("dil-yukleniyor")).toHaveCount(0);
+    expect(await konumlar()).toHaveLength(1);
+    await platformlar.getByText("Android", { exact: true }).click();
+    await expect(page.getByTestId("dil-yukleniyor")).toHaveCount(0);
+    expect(await konumlar()).toHaveLength(1);
+    // Sayfaya yeniden giriş: başlık ilk çizildiği yerde kalır.
+    await page.goto("/kod");
+    await expect(page.getByTestId("dil-notu")).toBeVisible();
+    await expect(page.getByTestId("dil-yukleniyor")).toHaveCount(0);
+    await page.waitForTimeout(300);
+    expect(await konumlar()).toHaveLength(1);
+    if (genislik === 1440) {
+      await page.getByRole("button", { name: "Çıkış" }).click();
+      await expect(page.getByRole("heading", { name: "Oturum aç" })).toBeVisible();
+    }
+  }
+});

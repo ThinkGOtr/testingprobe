@@ -5705,12 +5705,9 @@ input[type="checkbox"][role="switch"] {
   font-weight: 600;
   font-size: var(--fs-ikincil);
 }
-.dil-yukleniyor {
-  margin: 0 0 var(--space-3);
-  /* B4: yüklenince gelen dil seçicinin (etiket + seçenek satırı) yüksekliğini ayırır; aday listesi kaymaz. */
-  min-height: 4.5rem;
-  display: flex;
-  align-items: center;
+/* B4 (tur 3): yükleme iskeleti seçiciyle aynı yapıdadır (bkz. DilSeciciIskeleti); seçenek kartları soluk. */
+.dil-yukleniyor .platform-secenek {
+  opacity: 0.55;
 }
 /* Kullanılamayan seçenek: seçilemez ama odaklanır; neden seçeneğin içinde görünür yazılır (yalnız title değil). */
 .platform-secenek.pasif {
@@ -7184,6 +7181,15 @@ code {
 .kod-ayarlar > .platform-secici,
 .kod-ayarlar .dil-secici .platform-secici {
   margin-bottom: 0;
+}
+/* Dil seçici + dile bağlı notlar: yüksekliği ölçülen tek alan (B4); iç aralık .kod-ayarlar ile aynı. */
+.kod-dil-alani {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.kod-dil-alani:has(> .kod-dil-notlari:empty:only-child) {
+  display: none;
 }
 .kod-dil-notlari {
   display: flex;

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api/client";
 import { useOlay } from "../api/events";
@@ -6,19 +6,50 @@ import { useBildirim } from "../components/Bildirim";
 import { BosDurum, Cip, HataKutusu, IslemDugmesi, Kart, ReplayRozeti, SayfaBasligi, Uyari, Yukleniyor } from "../components/ui";
 import { DurumCipi, TabloSarici } from "../components/tasarim";
 import { useGeciktirilmis, useIslem, useVeri } from "../hooks";
-import { useIzin, usePlatformlar } from "../auth";
+import { useIzin, usePlatformlar, useProjeBaglami } from "../auth";
 import { SCRIPT_DURUMU, scriptIsareti } from "../lib/etiketler";
 import { YEREL_SINIF } from "../lib/kapi";
 import { tarih } from "../lib/format";
 import { PlatformRozeti, PlatformSecici } from "../components/Platform";
 import { DepoCipi } from "../components/Depo";
 import { PLATFORM_ETIKETI, type Platform } from "../lib/platform";
-import { algilamaSuruyorMu, dilNedeni, DilRozeti, DilSecici, KurulumBilgisi, MusteriCiNotu, uretimAciklamasi } from "../components/Dil";
+import { algilamaSuruyorMu, dilNedeni, DilRozeti, DilSecici, DilSeciciIskeleti, KurulumBilgisi, MusteriCiNotu, uretimAciklamasi } from "../components/Dil";
 import { KurulumPrEylemi, MusteriCiKurulumYolu } from "../components/KurulumPrEylemi";
 import { DIL_ETIKETI, type Dil } from "../lib/dil";
 import { dikkatNedeni, ESKI_HATA_GUN, eskiHataMi, GRUP_BASLIGI, scriptGrubu, type ScriptGrubu } from "../lib/kodDikkat";
 import type { Script, UretimSonucu } from "../api/types";
 import { baslamayanlar, DilCakismasiKutusu, dilCakismasiMi, UretimAtlananlar, uretimBildirimi } from "../components/UretimSonuclari";
+
+/**
+ * B4 (tur 3): proje + platform + pencere genişliği başına son ölçülen dil alanı (seçici + dile bağlı notlar)
+ * yüksekliği. Seçicinin yapısı veriye bağlıdır (ör. kullanılamayan diller tek satırda toplanır, notlar);
+ * iskelet bunu bilemez. Yeniden yüklemede (platform değişimi, sayfaya dönüş, yenileme) iskelet ölçülen
+ * yüksekliği ayırır ve aday listesi kaymaz. İlk kez görülen birleşimde iskeletin kendi (seçiciyle aynı
+ * yapıdaki) yüksekliği kullanılır; liste o sırada zaten görünmez ve kilitlidir.
+ */
+const DIL_ALANI_ANAHTARI = "tp-kod-dil-alani";
+function dilAlaniAnahtari(proje: string | null | undefined, platform: Platform): string {
+  return `${proje ?? "-"}|${platform}|${typeof window === "undefined" ? 0 : window.innerWidth}`;
+}
+function dilAlaniOku(anahtar: string): number | undefined {
+  try {
+    const v = (JSON.parse(localStorage.getItem(DIL_ALANI_ANAHTARI) ?? "{}") as Record<string, number>)[anahtar];
+    return typeof v === "number" && v > 0 ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
+function dilAlaniYaz(anahtar: string, yukseklik: number): void {
+  try {
+    const kayit = JSON.parse(localStorage.getItem(DIL_ALANI_ANAHTARI) ?? "{}") as Record<string, number>;
+    if (kayit[anahtar] === yukseklik) return;
+    // Sınırsız büyümesin: en çok 20 birleşim tutulur (en eskiler düşer).
+    const girdiler = Object.entries({ ...kayit, [anahtar]: yukseklik }).filter(([k]) => k !== anahtar);
+    localStorage.setItem(DIL_ALANI_ANAHTARI, JSON.stringify(Object.fromEntries([...girdiler.slice(-19), [anahtar, yukseklik]])));
+  } catch {
+    // Depolama kapalı/dolu: yalnız iskelet yüksekliği kullanılır.
+  }
+}
 
 /** Doğrulanmamış dil (C#, Python) seçiliyken üretim düğmesinin yanında duran açık uyarı. */
 export const DOGRULANMAMIS_UYARISI = "Kod derlenmez ve koşulmaz; PR açılmaz.";
@@ -80,6 +111,7 @@ export function Kod() {
   // Projede kapalı platform sunulmaz (`/auth/me` → `ozellikler`; alan yoksa dördü açık). Seçili platform
   // kapandıysa ilk açık platforma düşülür; hiç açık platform yoksa form yerine bilgi çizilir, üretim pasif.
   const acikPlatformlar = usePlatformlar();
+  const projeBaglami = useProjeBaglami();
   const platformYok = acikPlatformlar.length === 0;
   const platform: Platform = acikPlatformlar.includes(seciliPlatform) ? seciliPlatform : (acikPlatformlar[0] ?? seciliPlatform);
   // 011: üretim dili ayrı boyuttur. Seçenekler ve repodan algılanan dil core'dan (`GET /code/languages`);
@@ -178,6 +210,13 @@ export function Kod() {
   // bitene dek aday listesi görünmez ve kilitlidir (yer kaplar, aria-busy); seçici, notlarla birlikte aynı çizimde
   // yerleştiğinde liste son konumunda görünür — kullanıcı kayan bir satırı hedefleyemez. Hata olursa da açılır.
   const dilYukleniyor = dilOkur && !platformYok && !dilVerisi && diller.yukleniyor;
+  // B4 (tur 3): veri gelince dil alanının gerçek yüksekliği bir kez ölçülür (kullanıcı etkileşiminden önce).
+  const dilAlaniRef = useRef<HTMLDivElement>(null);
+  const dilAnahtari = dilAlaniAnahtari(projeBaglami?.proje, platform);
+  useLayoutEffect(() => {
+    const y = dilAlaniRef.current?.getBoundingClientRect().height;
+    if (dilVerisi && y) dilAlaniYaz(dilAnahtari, Math.round(y * 100) / 100);
+  }, [dilVerisi, dilAnahtari]);
 
   // Yeniden üretim: dil yalnız kullanıcı onu elle seçtiyse (`dil_kaynagi="secildi"`) taşınır; algılanan ya da
   // varsayılan dilde `dil` gönderilmez, core yeniden algılar ve kaynak `algilandi` kalır (dil kaynağı
@@ -273,9 +312,11 @@ export function Kod() {
               }}
               disabled={islem.calisiyor}
               aciklamali
-              dilAyri={!!dilVerisi}
+              // B4 (tur 3): yükleme sırasında da "dil ayrı" açıklaması; açıklama metni değişip satır kaydırmasın.
+              dilAyri={!!dilVerisi || dilYukleniyor}
               ipucu="Aynı onaylı case her platform için ayrı test ve ayrı PR olur; listede yalnızca bu platformda kodu üretilmemiş case'ler görünür."
             />
+            <div className="kod-dil-alani" ref={dilAlaniRef}>
             {dilVerisi && seciliDil ? (
               <DilSecici
                 diller={dilVerisi}
@@ -287,9 +328,7 @@ export function Kod() {
                 disabled={islem.calisiyor || !uretebilir}
               />
             ) : diller.yukleniyor ? (
-              <p className="kucuk soluk dil-yukleniyor" role="status" data-testid="dil-yukleniyor">
-                Dil seçenekleri yükleniyor…
-              </p>
+              <DilSeciciIskeleti platform={platform} minYukseklik={dilAlaniOku(dilAnahtari)} />
             ) : (
               diller.hata && (
                 <Uyari ton="bilgi" baslik="Dil seçenekleri yüklenemedi">
@@ -318,6 +357,7 @@ export function Kod() {
             {dilVerisi && ciKurabilir && <MusteriCiKurulumYolu platform={platform} secenekler={dilVerisi.secenekler} seciliDil={seciliDil} degisti={() => void diller.yenile()} />}
             </div>
             </div>
+            </div>
             {islem.hata &&
               (dilCakismasiMi(islem.hataNesnesi) ? <DilCakismasiKutusu hata={islem.hataNesnesi} /> : <HataKutusu hata={islem.hata} kaynak={islem.hataNesnesi} />)}
             </KuyrukPanosu>
@@ -338,7 +378,9 @@ export function Kod() {
                   <button
                     type="button"
                     className="dugme dugme-metin dugme-kucuk"
-                    disabled={islem.calisiyor || dilYukleniyor}
+                    // B4 (tur 3): yüklemede ayrıca disabled yapılmaz (disabled düğme stili başlık taban çizgisini 1 px
+                    // oynatıyordu); blok görünmez (visibility: hidden) olduğu için tıklanamaz ve odaklanamaz.
+                    disabled={islem.calisiyor}
                     onClick={() => setSecili(seciliAdaylar.length === adaylar.length ? new Set() : new Set(adaylar.map((c) => c.id)))}
                   >
                     {seciliAdaylar.length === adaylar.length ? "Seçimi temizle" : "Tümünü seç"}
