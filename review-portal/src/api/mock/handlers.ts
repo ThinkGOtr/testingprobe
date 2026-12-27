@@ -814,8 +814,26 @@ function poOnayla(id: string, govde: unknown): GereksinimDetay {
   }
   hashGerekli(govde, g.icerik_hash);
   if (g.durum !== "pending_po") throw new ApiError(409, "Gereksinim PO teyidi beklemiyor.");
+  // B2: soru cevapları (core `po_cevaplari`, Jira yorum cevabıyla aynı biçim: "Qn: …").
+  const hamCevaplar = (govde as { cevaplar?: unknown } | null)?.cevaplar;
+  const sorular = g.on_inceleme?.questions ?? [];
+  const cevaplar: Array<[string, string]> = [];
+  if (hamCevaplar && typeof hamCevaplar === "object") {
+    for (const [ham, deger] of Object.entries(hamCevaplar as Record<string, unknown>)) {
+      const soru = sorular.find((q) => q.id.toUpperCase() === ham.trim().toUpperCase());
+      if (!soru) throw new ApiError(422, `Ön incelemede böyle bir soru yok: ${ham}`);
+      const m = String(deger ?? "").replace(/\s+/g, " ").trim();
+      if (m) cevaplar.push([soru.id, m]);
+    }
+  }
   gecir("requirement", g, "po_approved");
   g.po = { durum: "approved", onaylayan: k.kullanici_adi, zaman: simdi(), kanal: "portal" };
+  if (cevaplar.length > 0) {
+    const zaman = simdi();
+    g.po_cevaplari = cevaplar.map(([id, m]) => ({ id: `portal:${id}`, yazar: k.kullanici_adi, metin: `${id}: ${m}`, zaman, url: null }));
+    const harita = new Map(cevaplar);
+    if (g.on_inceleme) g.on_inceleme.questions = g.on_inceleme.questions.map((q) => (harita.has(q.id) ? { ...q, cevap: harita.get(q.id) ?? null } : q));
+  }
   g.po.onaylanan_hash = g.icerik_hash;
   denetimEkle("po.approve", g.id, `PO teyidi (portal, serbest metin) · ${g.icerik_hash}`);
   gereksinimOlayi(g);

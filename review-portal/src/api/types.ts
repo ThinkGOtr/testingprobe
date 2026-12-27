@@ -259,6 +259,8 @@ export interface OnInceleme {
   zaman: string;
   /** Modelin inceleme özeti (enjeksiyon notları dahil); karar dayanağı değildir. */
   ozet?: string | null;
+  /** B11: özet özgün metne göredir; sonradan doküman düzeltmesiyle değişen maddeler ("AC3", "Açıklama"). */
+  ozet_sonra_degisen?: string[];
 }
 
 export interface GereksinimDetay extends Gereksinim {

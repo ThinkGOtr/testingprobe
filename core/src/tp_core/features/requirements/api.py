@@ -53,6 +53,9 @@ class DuzeltmeUygulama(BaseModel):
 
 class PoOnayi(BaseModel):
     icerik_hash: str | None = Field(default=None, max_length=128)
+    # B2: serbest metin yolunda ön inceleme sorularının PO cevapları (soru kimliği → cevap).
+    # Jira yolunda cevap Jira yorumundadır; bu alan yalnız portal teyidinde okunur.
+    cevaplar: dict[str, str] | None = Field(default=None, max_length=50)
 
 
 class PoReddi(BaseModel):
@@ -220,7 +223,7 @@ def po_approve(
             "Jira gereksiniminde PO onayı portaldan verilmez; Jira'da tp-po-approved etiketi "
             "konmalıdır",
         )
-    flow.po_approve_portal(session, req, user, body.icerik_hash)
+    flow.po_approve_portal(session, req, user, body.icerik_hash, body.cevaplar)
     session.flush()
     return serialize.requirement_detail(session, req)
 

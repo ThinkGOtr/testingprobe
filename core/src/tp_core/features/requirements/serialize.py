@@ -13,8 +13,10 @@ from sqlalchemy.orm import Session
 from tp_core.features.requirements import baseline, guard_girdi, services
 from tp_core.features.requirements.content import (
     AC_MISSING_UYARISI,
+    _hedef_sirasi,
     ac_items,
     changed_targets,
+    hedef_ad,
     injection_warnings,
 )
 from tp_core.features.requirements.flow import (
@@ -285,6 +287,8 @@ def _on_inceleme(s: Session, req: Requirement) -> dict[str, Any] | None:
         # Modelin özeti (şüpheli içerik bildirimi dahil; ör. TPD-3'teki talimat). Karar dayanağı
         # değildir; deterministik uyarı `uyarilar`'dadır.
         "ozet": (ek.ozet or None) if ek is not None else None,
+        # B11: özet özgün metne göredir; sonradan düzeltmeyle değişen maddeler (portal etiketi).
+        "ozet_sonra_degisen": [hedef_ad(h) for h in sorted(degisen, key=_hedef_sirasi)],
         "zaman": _iso(rr.olusturma),
         "durum": rr.durum,
     }

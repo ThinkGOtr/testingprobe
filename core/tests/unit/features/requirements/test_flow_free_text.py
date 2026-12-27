@@ -710,3 +710,76 @@ def test_po_cevaplari_account_id_listesiyle_eslesir() -> None:
     out = flow._po_cevaplari(_Jira(), "TPD-1", frozenset({"acc-po"}), None)
     assert [c["id"] for c in out] == ["1", "2"]
     assert flow._po_cevaplari(_Jira(), "TPD-1", frozenset({"po kişi"}), None) == []
+
+
+def _serbest_pending_po(api: TestClient, engine: Engine) -> dict[str, Any]:
+    """Serbest metin gereksinimini (SERBEST golden'ı) PO teyidi beklemeye getirir."""
+    rid = api.post("/requirements/free-text", json=SERBEST).json()["id"]
+    assert api.post(f"/requirements/{rid}/review").status_code == 202
+    run_jobs(engine)
+    for f in _findings(api, rid):
+        r = api.post(
+            f"/findings/{f['id']}/decision",
+            json={"karar": "fix_doc", "icerik_hash": f["icerik_hash"]},
+        )
+        assert r.status_code == 200, r.text
+    assert api.post(f"/requirements/{rid}/apply-doc-fixes").status_code == 202
+    run_jobs(engine)
+    d = api.get(f"/requirements/{rid}").json()
+    assert d["durum"] == "pending_po", d
+    return d
+
+
+def test_b2_serbest_metinde_po_soru_cevaplari_portalda_yazilir_ve_uretime_akar(
+    api: TestClient, analist: Any, engine: Engine, make_user
+) -> None:
+    """B2: Jira'sız akışta PO ön inceleme sorularını teyitle birlikte portalda cevaplar; cevap
+    Jira yorum cevabıyla aynı modelde (`po_cevaplari`, ``Qn: …``) saklanır, soruya eşlenir ve
+    case üretim girdisine girer."""
+    from tp_core.features.cases.service import generation_messages
+    from tp_core.models import Requirement
+
+    d = _serbest_pending_po(api, engine)
+    rid = d["id"]
+    assert {q["id"] for q in d["on_inceleme"]["questions"]} >= {"Q1", "Q3"}
+    login(api, make_user("po"))
+    yol = f"/requirements/{rid}/po-approve"
+    # Ön incelemede olmayan soru kimliği reddedilir (yanlış soruya cevap yazılmaz).
+    r = api.post(yol, json={"icerik_hash": d["icerik_hash"], "cevaplar": {"Q9": "x"}})
+    assert r.status_code == 422, r.text
+    assert api.get(f"/requirements/{rid}").json()["durum"] == "pending_po"
+    r = api.post(
+        yol,
+        json={
+            "icerik_hash": d["icerik_hash"],
+            "cevaplar": {
+                "q3": "Boş sepet mesajı gösterilir,\n sayaç 0 olur.",
+                "Q1": "6 öde 1 bedava.",
+                "Q2": "   ",
+            },
+        },
+    )
+    assert r.status_code == 200, r.text
+    g = r.json()
+    assert g["durum"] == "po_approved"
+    sorular = {q["id"]: q for q in g["on_inceleme"]["questions"]}
+    assert sorular["Q1"]["cevap"] == "6 öde 1 bedava."
+    assert sorular["Q3"]["cevap"] == "Boş sepet mesajı gösterilir, sayaç 0 olur."
+    assert sorular["Q2"]["cevap"] is None  # boş cevap yazılmaz
+    assert [c["metin"] for c in g["po_cevaplari"]] == [
+        "Q1: 6 öde 1 bedava.",
+        "Q3: Boş sepet mesajı gösterilir, sayaç 0 olur.",
+    ]
+    assert all(c["kanal"] == "portal" for c in g["po_cevaplari"])
+    with new_session() as s:
+        req = s.get(Requirement, g["id"])
+        assert req is not None
+        girdi = "\n".join(
+            m.content for m in generation_messages(req, d["on_inceleme"]["questions"])
+        )
+    assert "PO cevapları:" in girdi and "6 öde 1 bedava." in girdi
+    with engine.connect() as c:
+        olay = c.execute(
+            text("SELECT ozet FROM audit_event WHERE eylem = 'requirement.po_answers'")
+        ).scalar_one()
+    assert olay["sorular"] == ["Q1", "Q3"]

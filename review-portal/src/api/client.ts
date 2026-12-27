@@ -224,11 +224,13 @@ export const api = {
   /**
    * Serbest metin gereksinimde PO teyidi (`requirement.po_approve_free_text`). Jira kaynaklı story'de
    * core 410 (`po_onayi_jira`) döner: onay Jira etiketiyle. `icerik_hash` aynen gönderilir (TOCTOU bağı).
+   * `cevaplar` (B2): ön inceleme sorularının PO cevapları (soru kimliği → cevap); boş olanlar gitmez.
    */
-  poOnayla: async (g: Pick<GereksinimDetay, "id" | "icerik_hash">): Promise<GereksinimDetay> =>
-    detayUyarla(
-      nesne(await istek<unknown>("POST", `/requirements/${yol(g.id)}/po-approve`, { govde: { icerik_hash: g.icerik_hash } })),
-    ),
+  poOnayla: async (g: Pick<GereksinimDetay, "id" | "icerik_hash">, cevaplar?: Record<string, string>): Promise<GereksinimDetay> => {
+    const dolu = Object.fromEntries(Object.entries(cevaplar ?? {}).filter(([, v]) => v.trim()).map(([k, v]) => [k, v.trim()]));
+    const govde = Object.keys(dolu).length > 0 ? { icerik_hash: g.icerik_hash, cevaplar: dolu } : { icerik_hash: g.icerik_hash };
+    return detayUyarla(nesne(await istek<unknown>("POST", `/requirements/${yol(g.id)}/po-approve`, { govde })));
+  },
   /**
    * Serbest metin gereksinimde PO reddi (`requirement.po_reject_free_text`; pending_po → new).
    * Gerekçe zorunlu; Jira kaynaklı story'de core 410 (`po_onayi_jira`).

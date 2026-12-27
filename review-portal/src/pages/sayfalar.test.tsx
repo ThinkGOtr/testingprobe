@@ -229,6 +229,27 @@ describe("ekranlar", () => {
     expect(g.durum).toBe("po_approved");
   });
 
+  it("B2: serbest metinde PO soruları teyitle birlikte portalda cevaplar; cevap soruda görünür", async () => {
+    const { mockVerisi } = await import("../api/mock/handlers");
+    const g = mockVerisi().gereksinimler.find((x) => x.id === "req-ft-1")!;
+    g.durum = "pending_po";
+    g.po = { durum: "pending", onaylayan: null, zaman: null, kanal: "portal" };
+    const ilk = g.on_inceleme!.questions.find((q) => !q.kararla_cozuldu && !q.cevap)!;
+    await oturumAc("po");
+    const u = userEvent.setup();
+    uygulama("/gereksinimler/req-ft-1");
+    await sekmeAc("PO teyidi");
+    const alan = await screen.findByTestId(`po-cevap-${ilk.id}`);
+    await u.type(alan, "Altı öde bir bedava.");
+    await u.click(screen.getByRole("button", { name: "PO olarak onayla" }));
+    expect(await screen.findByText("Onaylı")).toBeInTheDocument();
+    expect(g.po_cevaplari?.map((c) => c.metin)).toEqual([`${ilk.id}: Altı öde bir bedava.`]);
+    expect(await screen.findByText("↳ Altı öde bir bedava.")).toBeInTheDocument();
+    // Serbest metinde cevap soruyla gösterilir; Jira'ya özgü "PO cevapları" bölümü çıkmaz.
+    expect(screen.queryByTestId("po-cevaplari")).toBeNull();
+    expect(screen.queryByTestId("po-cevap-alanlari")).toBeNull();
+  });
+
   it("Jira story'sinde PO onay düğmesi yok, Jira etiketi ipucu var (ANALIZ 012 K6)", async () => {
     const { mockVerisi } = await import("../api/mock/handlers");
     const g = mockVerisi().gereksinimler.find((x) => x.id === "req-tpd-1")!;

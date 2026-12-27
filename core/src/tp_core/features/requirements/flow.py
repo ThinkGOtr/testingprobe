@@ -72,6 +72,7 @@ from tp_core.features.requirements.content import (
     change_summary,
     changed_targets,
     current_doc_text,
+    description_target,
     hedef_ad,
     merge_fixes,
     normalize_acs,
@@ -825,6 +826,7 @@ def review_comment(
     model: str | None = None,
     cozulen: dict[str, str] | None = None,
     kabul_edilen: Sequence[str] = (),
+    son_hal: Mapping[str, str] | None = None,
 ) -> str:
     """PO'ya giden tek yorum: belge son halindeyken kalan sorular (§2 adım 2, §8.2a).
 
@@ -833,6 +835,10 @@ def review_comment(
     Tutarlılık bulgusunun insan kararıyla (düzeltme / bilinçli fark) kapattığı sorular PO'ya
     sorulmaz, "Çözüldü" altında bilgi olarak listelenir (`cozulen`); bilinçli fark kararları da
     PO'nun görmesi için listelenir (`kabul_edilen`).
+
+    B11: ön inceleme özeti özgün metne göredir. Doküman düzeltmeyle değiştiyse PO'nun onaylayacağı
+    son hal, değişen maddelerin güncel metniyle (`son_hal`: hedef → metin) özetten ÖNCE yazılır;
+    yeniden model çağrısı yapılmaz (deterministik, ek maliyet yok).
     """
     cozulen = cozulen or {}
     acik, degisti, kapanan = split_questions(sorular, degisen or set(), cozulen)
@@ -851,6 +857,16 @@ def review_comment(
             "hazır görünüyor" if verdict == "ready" else "PO'nun cevaplaması gereken sorular var"
         )
         satirlar.append(f"AI önerisi: {oneri} (PO teyidi her durumda gerekir).")
+    if degisen and son_hal is not None:
+        satirlar.append(
+            "Son hal özeti (doküman düzeltmelerinden sonra; onaylayacağınız metin budur) — "
+            "değişen maddeler:"
+        )
+        for hedef in sorted(degisen, key=_hedef_anahtari):
+            gosterim = " / ".join(
+                p.strip() for p in (son_hal.get(hedef) or "").splitlines() if p.strip()
+            )
+            satirlar.append(f"- {hedef_ad(hedef)}: {gosterim[:500] or '(madde kaldırıldı)'}")
     if ozet:
         if degisen:
             # Ön inceleme özgün metne göre yapıldı; düzeltilen maddeler için özet bayat olabilir.
@@ -1105,6 +1121,8 @@ class PoRequest:
     model: str | None = None
     cozulen: dict[str, str] = field(default_factory=dict)
     kabul_edilen: list[str] = field(default_factory=list)
+    # B11: düzeltmeyle değişen hedeflerin son haldeki metni (hedef → metin; kaldırılan yok).
+    son_hal: dict[str, str] = field(default_factory=dict)
 
 
 def po_request_snapshot(s: Session, req_id: uuid.UUID) -> PoRequest | None:
@@ -1138,7 +1156,20 @@ def po_request_snapshot(s: Session, req_id: uuid.UUID) -> PoRequest | None:
         (s.get(AiCall, rr.ai_call_id).model if rr is not None and rr.ai_call_id else None),
         questions_resolved_by_findings(s, req.id, list(rr.sorular)) if rr is not None else {},
         accepted_differences(s, req.id),
+        final_texts(degisen, req.aciklama, list(req.kabul_kriterleri)),
     )
+
+
+def final_texts(hedefler: set[str], aciklama: str, acs: Sequence[str]) -> dict[str, str]:
+    """Değişen hedeflerin (``ACn`` / ``DESC``) güncel belge metni; kaldırılan hedef yazılmaz."""
+    by_ref = {split_ac(a)[0] or f"AC{i}": a for i, a in enumerate(acs, start=1)}
+    out: dict[str, str] = {}
+    for h in hedefler:
+        if h == DESC:
+            out[h] = description_target(aciklama)
+        elif h in by_ref:
+            out[h] = split_ac(by_ref[h])[1] or by_ref[h]
+    return out
 
 
 def run_po_request(engine: Engine, job_id: uuid.UUID, yuk: dict[str, Any]) -> dict[str, Any]:
@@ -1190,6 +1221,7 @@ def post_po_request(engine: Engine, istek: PoRequest) -> str | None:
         model=istek.model,
         cozulen=istek.cozulen,
         kabul_edilen=istek.kabul_edilen,
+        son_hal=istek.son_hal,
     )
     yorum_id = jira_once(
         engine,
@@ -2425,10 +2457,64 @@ def _po_kaydet(s: Session, req: Requirement, onaylayan: str, zaman: datetime, ka
             transition(s, rr, "approved", SYSTEM, "pending_po", sebep="PO teyidi")
 
 
+PO_CEVAP_UST_SINIR = 4000
+
+
+def portal_po_answers(
+    s: Session, req: Requirement, cevaplar: Mapping[str, str] | None, yazar: str, zaman: datetime
+) -> list[dict[str, Any]]:
+    """B2: serbest metin yolunda PO'nun portalda yazdığı soru cevapları → `po_cevaplari` kaydı.
+
+    Jira yolundaki PO yorumuyla aynı veri modeli (`{id, yazar, metin, zaman}`; metin
+    ``Qn: cevap``) kullanılır: `serialize.map_po_answers` soruya eşler, case üretimi / tasarım
+    modeli / derinleştirme girdisi (`cases.service._po_cevaplari_metni`) Jira cevabı gibi okur.
+    Yalnız etkin ön incelemenin soru kimlikleri kabul edilir; boş cevap atlanır.
+    """
+    if not cevaplar:
+        return []
+    aktif = active_reviews(s, req.id)
+    gecerli = {
+        str(q.get("id") or "").upper(): str(q.get("id") or "")
+        for q in (aktif[-1].sorular if aktif else [])
+        if isinstance(q, Mapping)
+    }
+    out: list[dict[str, Any]] = []
+    for ham_id, ham_metin in cevaplar.items():
+        qid = gecerli.get(str(ham_id or "").strip().upper())
+        if qid is None:
+            raise FlowInputError(f"Ön incelemede böyle bir soru yok: {str(ham_id)[:20]}")
+        metin = " ".join(str(ham_metin or "").split())
+        if not metin:
+            continue
+        if len(metin) > PO_CEVAP_UST_SINIR:
+            raise FlowInputError(f"{qid} cevabı en fazla {PO_CEVAP_UST_SINIR} karakter olabilir")
+        out.append(
+            {
+                "id": f"portal:{qid}",
+                "yazar": yazar,
+                "metin": f"{qid}: {metin}",
+                "zaman": zaman.isoformat(),
+                "kanal": "portal",
+            }
+        )
+    sira = {k: i for i, k in enumerate(gecerli.values())}
+    out.sort(key=lambda c: sira.get(str(c["id"]).split(":", 1)[1], 0))
+    return out
+
+
 def po_approve_portal(
-    s: Session, req: Requirement, user: Principal, icerik_hash: str | None
+    s: Session,
+    req: Requirement,
+    user: Principal,
+    icerik_hash: str | None,
+    cevaplar: Mapping[str, str] | None = None,
 ) -> None:
-    """Serbest metin yolunda PO teyidi (portal, po rolü)."""
+    """Serbest metin yolunda PO teyidi (portal, po rolü).
+
+    B2: Jira'sız akışta PO ön inceleme sorularını teyitle birlikte portalda cevaplar
+    (`cevaplar`: soru kimliği → cevap); cevaplar Jira yorum cevabının karşılığı olarak
+    `po_cevaplari`'na yazılır ve sonraki adımlara (tasarım modeli, case üretimi) akar.
+    """
     if req.kaynak == "jira":
         raise FlowError("Jira yolunda PO teyidi Jira'daki tp-po-approved etiketiyle verilir")
     if req.durum != "pending_po":
@@ -2436,9 +2522,24 @@ def po_approve_portal(
     kayit = akis(s, req)
     if kayit.son_hal_hash is not None and kayit.son_hal_hash != content_hash_of(req):
         raise FlowError("Belge son halinden sonra değişmiş; yeniden kontrol gerekiyor")
+    zaman = now()
+    po_cevaplari = portal_po_answers(s, req, cevaplar, user.kullanici_adi, zaman)
     record_approval(s, req, user, "po_approve", beklenen_hash=icerik_hash)
     transition(s, req, "po_approved", user, "pending_po", sebep="PO teyidi (portal)")
-    _po_kaydet(s, req, user.kullanici_adi, now(), "portal")
+    _po_kaydet(s, req, user.kullanici_adi, zaman, "portal")
+    req.po_cevaplari = po_cevaplari
+    if po_cevaplari:
+        audit_on_commit(
+            s,
+            user.kullanici_adi,
+            "requirement.po_answers",
+            f"requirement:{req.id}",
+            {
+                "kanal": "portal",
+                "sorular": [str(c["id"]).split(":", 1)[1] for c in po_cevaplari],
+                "cevaplar_hash": content_hash([c["metin"] for c in po_cevaplari]),
+            },
+        )
     emit(
         s,
         EV_PO,

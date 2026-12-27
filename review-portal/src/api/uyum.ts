@@ -232,6 +232,7 @@ export function onIncelemeUyarla(x: unknown): OnInceleme | null {
     mode: modUyarla(ilk(x, "mode", "uretim_modu")),
     zaman: metin(ilk(x, "zaman", "olusturma")),
     ...("ozet" in x ? { ozet: metinYaDaNull(x.ozet) } : {}),
+    ...(Array.isArray(x.ozet_sonra_degisen) ? { ozet_sonra_degisen: x.ozet_sonra_degisen.map((h) => metin(h)).filter(Boolean) } : {}),
   };
 }
 
