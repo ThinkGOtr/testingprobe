@@ -3,7 +3,9 @@
 // Projenin ortak ayarları (Jira projesi, repolar, ortamlar, uygulamalar, bağlantılar, veri politikası)
 // salt okunur "Projenin ortak ayarları" kartında; her grubun yanında "AI Probe'da düzenle →".
 // "Yeniden başlatma bekleyen değişiklik" bandı core'un `bekleyen` listesinden.
+// B26: otomasyon ayarları (`yonetim_yolu` olan alanlar) etkili değerle salt okunur; düzenleme /otomasyon.
 import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
 import { alanHatalari, ayarlarApi, type AyarAlani, type AyarGrubu, type AyarlarYaniti, type OrtakAyarKarti } from "../api/ayarlar";
 import { ApiError } from "../api/http";
 import { useBildirim } from "../components/Bildirim";
@@ -20,6 +22,8 @@ export const ORTAK_ACIKLAMA = "Bu ayarlar projeyi kullanan tüm AI Probe ürünl
 export const BEKLEYEN_METNI = "Yeniden başlatma bekleyen değişiklik var: bu ayarlar Testing Probe yeniden başlatılınca uygulanır.";
 export const YENIDEN_GIRIS_METNI = "Ayar değiştirmek için AI Probe ile yeniden giriş yapın (oturumunuz bu özellikten önce açılmış).";
 export { BILINMEYEN_JIRA_KULLANICISI };
+/** B26: otomasyon ayarları (onay sonrası kod, Jira tetiği) Otomasyon ekranında düzenlenir. */
+export const OTOMASYON_BAGLANTISI = "Otomasyon ekranında değiştir →";
 export const BAKIM_METNI = "AI Probe bekleniyor: AI Probe'a ulaşılamadığı için ayarlar şu an değiştirilemez.";
 
 type Form = Record<string, string | boolean>;
@@ -239,7 +243,13 @@ function AyarAlaniGirdisi({ a, deger, degistir, kapali, hata }: { a: AyarAlani; 
         </>
       )}
       {a.yardim && <p className="soluk kucuk">{a.yardim}</p>}
-      {!a.duzenlenebilir && <p className="soluk kucuk">Salt okunur.</p>}
+      {a.yonetim_yolu ? (
+        <p className="soluk kucuk">
+          <Link to={a.yonetim_yolu}>{OTOMASYON_BAGLANTISI}</Link>
+        </p>
+      ) : (
+        !a.duzenlenebilir && <p className="soluk kucuk">Salt okunur.</p>
+      )}
       {hata && <AlanHatasi>{`${a.etiket}: ${hata}`}</AlanHatasi>}
     </div>
   );

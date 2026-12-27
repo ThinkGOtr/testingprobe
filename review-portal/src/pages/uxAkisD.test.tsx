@@ -10,9 +10,9 @@ import type { Script } from "../api/types";
 import { OturumProvider } from "../auth";
 import { BildirimProvider } from "../components/Bildirim";
 import { scriptUyarla } from "../api/uyumDemoB";
-import { dikkatNedeni, eskiHataMi, ilkCumle, scriptGrubu } from "../lib/kodDikkat";
+import { acikDefectMi, dikkatNedeni, eskiHataMi, ilkCumle, scriptGrubu } from "../lib/kodDikkat";
 import { basarisizAdi, BasarisizOzetSatiri, KOSU_SAYFA } from "./Kosular";
-import { kuleBosMu } from "./KontrolKulesi";
+import { kuleBosMu, platformDagilimi } from "./KontrolKulesi";
 
 const OPENAPI = { paths: Object.fromEntries(["/auth/me", "/runs", "/runs/{run_id}", "/events"].map((p) => [p, { get: {} }])) };
 
@@ -191,6 +191,29 @@ describe("IA-13 Kod üretimi: dikkat nedeni ve grup", () => {
     expect(eskiHataMi(ikili, [ikili, yeni], simdi)).toBe(false);
     expect(eskiHataMi(ikili, [ikili, yeni, { ...yeni, id: "a3", case_ids: ["c2"] }], simdi)).toBe(true);
     expect(eskiHataMi(taze, [taze, { ...yeni, durum: "closed" }], simdi)).toBe(false);
+  });
+
+  it("Tur 3 (Kule): triage'ı kapanmış defect adayı (core defect_kapali) dikkatte değil; platform tablosu açık adayı sayar", () => {
+    const acik = script({ id: "d1", durum: "blocked", platform: "web", case_ids: ["c3"], olusturma: "2026-12-20T09:00:00Z", yerel_sinif: "defect_adayi", engel: { tur: "defect_candidate", neden: null }, failure_id: "f3", mode: "replay" });
+    const kapali = { ...acik, id: "d2", defect_kapali: true };
+    expect(acikDefectMi(acik)).toBe(true);
+    expect(acikDefectMi(kapali)).toBe(false);
+    expect(scriptGrubu(acik)).toBe("dikkat");
+    expect(eskiHataMi(acik, [acik])).toBe(false);
+    // Kapanan aday "Eski" grubunda nedeniyle durur; "triage bekliyor" denmez, triage bağlantısı kalır.
+    expect(eskiHataMi(kapali, [kapali])).toBe(true);
+    expect(scriptGrubu(kapali, false, true)).toBe("eski");
+    expect(scriptGrubu(kapali)).toBe("eski");
+    const neden = dikkatNedeni(kapali)!;
+    expect(neden.metin).toMatch(/triage kararı verildi/);
+    expect(neden.eylem).toEqual({ tur: "baglanti", etiket: "Triage sonucunu aç", yol: "/hatalar/f3" });
+    // Kule platform tablosu: yalnız açık aday (Açık defect adayı kutusuyla aynı kural).
+    const web = (l: Script[]) => platformDagilimi(l).find((r) => r.platform === "web")!.defect;
+    expect(web([acik])).toBe(1);
+    expect(web([kapali])).toBe(0);
+    // Uyarlayıcı: core alanı yoksa (eski core) açık sayılır.
+    expect(scriptUyarla({ id: "x", durum: "blocked", defect_kapali: true }).defect_kapali).toBe(true);
+    expect(scriptUyarla({ id: "x", durum: "blocked" }).defect_kapali).toBe(false);
   });
 });
 

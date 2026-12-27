@@ -22,6 +22,10 @@ export interface AyarAlani {
   sir_tanimli?: boolean;
   /** Jira kişi alanı (ör. PO onaycıları): accountId → görünen ad; çözülemezse `ad: null`. */
   kisiler?: { id: string; ad: string | null }[];
+  /** B26: değer Otomasyon ayarından (`/automation-settings`) gelir; AI Probe kaydı etkisiz. */
+  kaynak?: "otomasyon";
+  /** Alanın düzenlendiği portal ekranı (ör. `/otomasyon`); varsa alan burada salt okunurdur. */
+  yonetim_yolu?: string;
 }
 
 export interface AyarGrubu {

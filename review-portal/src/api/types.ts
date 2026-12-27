@@ -1324,6 +1324,9 @@ export interface BreakVerify {
     zaman: string | null;
     /** Koşunun yerel kontrol sınıfı (core gönderirse): kırık koşuda yalnızca `defect_adayi` (assertion) kanıttır. */
     sinif?: YerelKontrolSinifi | null;
+    /** B27: kırık aşamanın koştuğu mutasyon kodu ve adı (core `asamalar[].mutasyon`/`mutasyon_ad`); eski kayıtta yok. */
+    mutasyon?: string | null;
+    mutasyon_ad?: string | null;
   }[];
 }
 
@@ -1358,6 +1361,12 @@ export interface Script {
   yerel_sinif: YerelKontrolSinifi | null;
   /** Defect adayının triage kaydı (core `script.failure_id`); yoksa null/yok. */
   failure_id?: string | null;
+  /**
+   * Tur 3 (Kule): defect adayı insan kararıyla kapandı (core `triage.defect_durumu`: son triage kaydının bug
+   * taslağı yayınlandı/bağlandı ve Jira'da silinmedi ya da "bug değil"). Kule kutusu, platform tablosu ve
+   * Kod üretimi › Dikkat gerekenler aynı kural. Eski core göndermez (yok = açık).
+   */
+  defect_kapali?: boolean;
   /**
    * 009: testin platformu (core `script.platform`: web | android | ios | windows). 009 öncesi core
    * alanı göndermez; o zaman yalnız web üretilebildiği için uyarlayıcı `web` yazar.

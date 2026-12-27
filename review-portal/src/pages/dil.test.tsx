@@ -287,6 +287,10 @@ describe("Kod üretimi: dil seçici", () => {
     uygulama("/kod");
     const blok = await screen.findByTestId("kod-aday-blok");
     expect(screen.getByTestId("dil-yukleniyor")).toHaveTextContent("Dil seçenekleri yükleniyor…");
+    // B4 (tur 3): iskelet seçiciyle aynı yapıda (açıklamalı seçenek kartları + not satırı) yer ayırır ama
+    // erişilebilirlik ağacında seçici gibi görünmez; yalnız "yükleniyor" durumu okunur.
+    expect(screen.getByTestId("dil-yukleniyor").querySelector(".platform-secenekler.aciklamali")).not.toBeNull();
+    expect(screen.queryByRole("group", { name: "Dil" })).toBeNull();
     // Yer kaplar ama görünmez: kayacak satır hedeflenemez, onay kutuları erişilebilirlik ağacında yok ve kilitli.
     expect(blok).toHaveStyle({ visibility: "hidden" });
     expect(blok).toHaveAttribute("aria-busy", "true");

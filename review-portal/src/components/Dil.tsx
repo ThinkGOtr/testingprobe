@@ -5,7 +5,7 @@
 // core `GET /code/languages`'tan gelir, algılanan dil seçili açılır ve kaynağı ("repodan algılandı" /
 // "varsayılan" / "elle seçildi") grubun altında yazılır.
 import type { DilSecenegi, KodDilleri, KurulumPr } from "../api/types";
-import { DIL_CATISI, DIL_ETIKETI, KIRARAK_DOGRULANMADI, KIRARAK_DOGRULANMADI_ACIKLAMA, type Dil } from "../lib/dil";
+import { DIL_CATISI, DIL_ETIKETI, gecerliDiller, KIRARAK_DOGRULANMADI, KIRARAK_DOGRULANMADI_ACIKLAMA, varsayilanDil, type Dil } from "../lib/dil";
 import { Baglanti, Uyari } from "./ui";
 import { PLATFORM_ETIKETI, type Platform } from "../lib/platform";
 import { ortamAdlariniGizle } from "../api/http";
@@ -272,6 +272,35 @@ export function KurulumBilgisi({ kurulum, dilEtiketi }: { kurulum: KurulumPr | n
           </>
         )}
       </Uyari>
+    </div>
+  );
+}
+
+/**
+ * B4 (tur 3): dil seçenekleri yüklenirken seçicinin yerini tutan iskelet. Tek satırlık "yükleniyor" metni
+ * gelen seçiciden (etiket + açıklamalı seçenek kartları + kaynak notu) ~66 px kısaydı; yükleme bitince aday
+ * listesi aşağı kayıyordu. İskelet seçiciyle aynı yapıyı (aynı sınıflar, platformun geçerli dilleri ve çatı
+ * adları) çizer, yükseklik birebir aynı olur. `minYukseklik`: bu oturumda aynı platform için ölçülen gerçek
+ * dil alanı yüksekliği (platform değişiminde, seçenek nedenleri/notlar iskeletten uzun olsa da kayma olmaz).
+ * Görsel iskelet erişilebilirlik ağacından gizlidir; ekran okuyucu yalnız "yükleniyor" durumunu duyar.
+ */
+export function DilSeciciIskeleti({ platform, minYukseklik }: { platform: Platform; minYukseklik?: number }) {
+  const diller = gecerliDiller(platform);
+  return (
+    <div className="dil-secici dil-yukleniyor" data-testid="dil-yukleniyor" aria-busy="true" style={minYukseklik ? { minHeight: minYukseklik } : undefined}>
+      <div aria-hidden="true">
+        <SegmentGrubu<Dil>
+          etiket="Dil"
+          deger={varsayilanDil(platform)}
+          degistir={() => {}}
+          disabled
+          aciklamali
+          secenekler={diller.map((d) => ({ deger: d, ad: DIL_ETIKETI[d], aciklama: DIL_CATISI(platform, d) ?? undefined }))}
+        />
+      </div>
+      <div className="dil-notu kucuk">
+        <span role="status">Dil seçenekleri yükleniyor…</span>
+      </div>
     </div>
   );
 }

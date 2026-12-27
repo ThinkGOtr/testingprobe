@@ -3952,7 +3952,9 @@ def _mutasyon_guncelle(sid: uuid.UUID, kod: str, sonuc: str) -> None:
         sc.kirma_dogrulama = kd
 
 
-def _bv_guncelle(sid: uuid.UUID, asama: str, sonuc: str, run_id: str | None) -> None:
+def _bv_guncelle(
+    sid: uuid.UUID, asama: str, sonuc: str, run_id: str | None, mutasyon: str | None = None
+) -> None:
     with session_scope() as s:
         sc = s.get(Script, sid, with_for_update=True)
         if sc is None:
@@ -3962,6 +3964,9 @@ def _bv_guncelle(sid: uuid.UUID, asama: str, sonuc: str, run_id: str | None) -> 
         for a in asamalar:
             if a.get("ad") == asama:
                 a.update(sonuc=sonuc, run_id=run_id, zaman=_simdi())
+                if mutasyon:
+                    # B27: kırık aşama hangi mutasyonla koştu (portal etiketi; her denemede güncel).
+                    a.update(mutasyon=mutasyon, mutasyon_ad=kirma_secimi.ad(mutasyon))
         kd["asamalar"] = asamalar
         sc.kirma_dogrulama = kd
         s.flush()
@@ -4048,15 +4053,17 @@ def _break_verify(ctx: JobContext, engine: Engine) -> dict[str, Any]:
         yerel_forge = _yerel_forge_mu(_forge_depo(depo, platform))
 
         def kos(
-            asama: str, tur: str, kirma: bool, fault: str | None = None
+            asama: str, tur: str, kirma: bool, fault: str | None = None, mutasyon: str | None = None
         ) -> tuple[Siniflama, bool]:
             # Aşama sonucu koşunun rengidir: kırık koşuda "failed" (kırmızı) beklenen kanıttır.
-            _bv_guncelle(sid, asama, "running", None)
+            _bv_guncelle(sid, asama, "running", None, mutasyon)
             sinif, atl = _kontrol(
                 engine, sid, head, test_file, tur, kirma=kirma, repeat_each=1,
                 yerel_forge=yerel_forge, pr_no=pr_no, platform=platform, dil=dil, fault=fault,
             )  # fmt: skip
-            _bv_guncelle(sid, asama, "passed" if sinif.sinif == "gecti" else "failed", sinif.run_id)
+            _bv_guncelle(
+                sid, asama, "passed" if sinif.sinif == "gecti" else "failed", sinif.run_id, mutasyon
+            )
             return sinif, atl
 
         if not mutasyonlar:
@@ -4076,7 +4083,7 @@ def _break_verify(ctx: JobContext, engine: Engine) -> dict[str, Any]:
                 denenen: list[str] = []
                 for kod in mutasyonlar:
                     bc, fault = kirma_secimi.toolchain_secenekleri(kod)
-                    kirik, atl1 = kos("broken", "break_red", True, None if bc else fault)
+                    kirik, atl1 = kos("broken", "break_red", True, None if bc else fault, kod)
                     yakaladi = kirik.sinif == "defect_adayi" and kirik.kirmizi_ok is not False
                     kesin = kirma_secimi.uygulanabilir(kod, test_urunleri) is True
                     _mutasyon_guncelle(

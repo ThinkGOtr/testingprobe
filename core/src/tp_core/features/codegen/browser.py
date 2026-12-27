@@ -439,6 +439,14 @@ def locator_hedefi(satirlar: Sequence[str] | None, target: Any) -> LocatorHedefi
     )  # fmt: skip
 
 
+# B26b: `{veri:<anahtar>}` atfı (`testveri.atif.ATIF_RE` biçimi) yazım alanına gidemez.
+ATIF_YAZIM_RE = re.compile(r"\{veri:[a-z0-9_]+(?:\.[a-z0-9_]+){0,5}\}")
+ATIF_YAZIM_HATASI = (
+    "çözülmemiş test verisi atfı ({veri:…}) yazılamaz; case'teki gerçek değeri kullan ya da "
+    "değer yoksa adımı doğrulanmamış bırak"
+)
+
+
 class AgentBrowser:
     """Model geçidinin `ToolExecutor`'ı: izin listesi, güvenilmeyen sarma, ajan bayisi, görüntü.
 
@@ -520,6 +528,11 @@ class AgentBrowser:
                 raise BrowserError(f"yalnızca demo uygulamasına gidilebilir ({kok})")
         metin = out.get("text")
         if name == self.TYPE_TOOL and isinstance(metin, str):
+            if ATIF_YAZIM_RE.search(metin):
+                # B26b: ajan gerçek değeri değil çözülmemiş test verisi atfını yazmak istiyor
+                # (case'te çözülmemiş alan). Yazılırsa giriş sessizce başarısız olur ve ajan
+                # "doğrulandı" diyebilir; araç hatası olarak döner, sayfaya yazılmaz.
+                raise BrowserError(ATIF_YAZIM_HATASI)
             if self._parola_mi(out):
                 self.gizliler.add(metin)
                 if self._ajan_girisi and metin in self.gercek_parolalar:

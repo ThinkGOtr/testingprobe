@@ -101,6 +101,16 @@ def test_giris_testi_giris_mutasyonuyla_kirilir(
     assert sc.kirma_dogrulama["mutasyonlar"] == [
         {"kod": "giris_karsilama_adi", "ad": "Giriş: karşılama adı yanlış", "sonuc": "yakalandi"}
     ]
+    # B27: kırık aşama hangi mutasyonla koştuğunu taşır (portal orta adım etiketi).
+    kirik_asama = next(a for a in sc.kirma_dogrulama["asamalar"] if a["ad"] == "broken")
+    assert kirik_asama["mutasyon"] == "giris_karsilama_adi"
+    assert kirik_asama["mutasyon_ad"] == "Giriş: karşılama adı yanlış"
+    bv = api.get(f"/scripts/{sid}").json()["break_verify"]
+    assert next(a for a in bv["asamalar"] if a["ad"] == "broken")["mutasyon_ad"] == (
+        "Giriş: karşılama adı yanlış"
+    )
+    # Bayraksız aşamalara mutasyon yazılmaz.
+    assert all("mutasyon" not in a for a in bv["asamalar"] if a["ad"] != "broken")
 
 
 def test_tum_mutasyonlarda_yesil_kalan_test_zayif(

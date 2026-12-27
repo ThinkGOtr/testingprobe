@@ -473,7 +473,8 @@ code,
    .kabuk kendi yığın bağlamıdır (isolation: isolate, ortam ışıması için); içindeki sıra:
      yapışkan şeritler 10, üst çubuk 20, mobil menü perdesi 29, yan menü 30, KPI kaynak ipucu 60, .atla 100.
    .kabuk'un kardeşleri (kök bağlam; tamamı Kabuk'un üstünde çizilir):
-     "Bu ne?" bindirmesi 39, asistan başlatıcı ve paneli 40, panel içi modal 45, bildirimler 50.
+     "Bu ne?" bindirmesi 39, asistan başlatıcı ve paneli 40, panel içi modal 45, üst çubuk rol menüsü
+     (gövdeye çizilir, B29) 48, bildirimler 50.
    Mobil menü açıkken (≤860 px, kipsel) yüzen asistan başlatıcısının kabı perdenin üstünde kalmasın diye
    gizlenir (asistan.css; Kabuk.tsx ayrıca inert yapar); açık panel ise kapanır (KabukDurumu). Sıra
    kabuk.test.tsx'te kilitli. */
@@ -636,6 +637,12 @@ button.atla {
   display: flex;
   flex-direction: column;
   gap: var(--space-0);
+}
+/* B29 (tur 3): üst çubuktaki rol menüsü gövdeye çizilir (RolSecici `katmanli`): asistan paneli (40) ve
+   panel içi modalın (45) üstünde, bildirimlerin (50) altında. Konum (top/right) bileşenden. */
+.rol-secici-menu-katmanli {
+  position: fixed;
+  z-index: 48;
 }
 .rol-secici-baslik {
   margin: var(--space-0) 6px 6px;
@@ -5705,12 +5712,9 @@ input[type="checkbox"][role="switch"] {
   font-weight: 600;
   font-size: var(--fs-ikincil);
 }
-.dil-yukleniyor {
-  margin: 0 0 var(--space-3);
-  /* B4: yüklenince gelen dil seçicinin (etiket + seçenek satırı) yüksekliğini ayırır; aday listesi kaymaz. */
-  min-height: 4.5rem;
-  display: flex;
-  align-items: center;
+/* B4 (tur 3): yükleme iskeleti seçiciyle aynı yapıdadır (bkz. DilSeciciIskeleti); seçenek kartları soluk. */
+.dil-yukleniyor .platform-secenek {
+  opacity: 0.55;
 }
 /* Kullanılamayan seçenek: seçilemez ama odaklanır; neden seçeneğin içinde görünür yazılır (yalnız title değil). */
 .platform-secenek.pasif {
@@ -7184,6 +7188,15 @@ code {
 .kod-ayarlar > .platform-secici,
 .kod-ayarlar .dil-secici .platform-secici {
   margin-bottom: 0;
+}
+/* Dil seçici + dile bağlı notlar: yüksekliği ölçülen tek alan (B4); iç aralık .kod-ayarlar ile aynı. */
+.kod-dil-alani {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.kod-dil-alani:has(> .kod-dil-notlari:empty:only-child) {
+  display: none;
 }
 .kod-dil-notlari {
   display: flex;

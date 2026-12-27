@@ -353,6 +353,36 @@ describe("üst çubuk rol seçici", () => {
     expect(screen.getByTestId("konum")).not.toHaveTextContent("/giris");
   });
 
+  it("B29 (tur 3): üst çubuk rol menüsü gövdeye katmanlı çizilir (asistan panelinin üstünde); seçim ve Escape çalışır", async () => {
+    const f = sahteSunucu(
+      {
+        "GET /auth/me": { govde: AIPROBE_ME },
+        "GET /auth/aiprobe/hesaplar": { govde: { hesaplar: HESAPLAR, aktif_id: "u-analist" } },
+        "POST /auth/aiprobe/rol-degistir": { govde: { ...AIPROBE_ME, id: "h-po", rol: "po" } },
+      },
+      AIPROBE_KIPI,
+    );
+    const u = userEvent.setup();
+    uygulama("/gereksinimler");
+    await screen.findAllByRole("banner");
+    const cubuk = document.querySelector(".ust-cubuk") as HTMLElement;
+    const rolDugmesi = await within(cubuk).findByRole("button", { name: "Etkin rol: Analist (rol değiştir)" });
+    await u.click(rolDugmesi);
+    const menu = await screen.findByRole("menu", { name: "Atanmış roller" });
+    // Üst çubuğun (.kabuk yığın bağlamı) dışında, gövdenin çocuğu; sabit konumlu katman sınıfı.
+    expect(cubuk.contains(menu)).toBe(false);
+    expect(menu.parentElement).toBe(document.body);
+    expect(menu).toHaveClass("rol-secici-menu-katmanli");
+    expect(menu).toHaveFocus();
+    await u.keyboard("{Escape}");
+    expect(screen.queryByRole("menu", { name: "Atanmış roller" })).toBeNull();
+    expect(rolDugmesi).toHaveFocus();
+    // Menüdeki öğeye tıklama dış tık sayılmaz: seçim gönderilir.
+    await u.click(rolDugmesi);
+    await u.click(await screen.findByRole("menuitemradio", { name: /PO/ }));
+    await waitFor(() => expect(cagrildi(f, "POST", "/auth/aiprobe/rol-degistir")).toHaveLength(1));
+  });
+
   it("mobil çekmecede açık rol listesi Escape ile kapanır; çekmece açık kalır, odak rol düğmesine döner", async () => {
     sahteSunucu(
       {
