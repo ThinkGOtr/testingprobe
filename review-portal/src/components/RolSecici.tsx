@@ -9,7 +9,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
 import { createPortal } from "react-dom";
 import { useLocation, useNavigate } from "react-router-dom";
 import { api } from "../api/client";
-import { hataMesaji } from "../api/http";
+import { hataMesaji, oturumGecisiIle } from "../api/http";
 import type { AiprobeHesabi, Kullanici } from "../api/types";
 import { projeRolleri, useOturum } from "../auth";
 import { useKimlikKipi } from "../lib/kimlikKipi";
@@ -156,11 +156,16 @@ export function RolSecici({ katmanli = false }: { katmanli?: boolean } = {}) {
     setGonderilen(h.id);
     setHata(null);
     try {
-      const k = await api.aiprobeRolDegistir(h.id);
-      // Yanıtta `roles`/`product` yok: seçicinin kaybolmaması için tam oturum /auth/me'den. me 401
-      // dönerse (yeni çerez yazılmadan yarış) oturum yanıttaki `k` ile kurulur ve akış sürer.
-      const yeni = (await tamOturum()) ?? rolDegisimOturumu(k, kullanici);
-      oturumKur(yeni);
+      // B37/B38: geçiş boyunca (ve öncesinde başlamış isteklerde) eski oturumun 401'i / akışın
+      // `session.ended`'i yeniden girişe ya da tam sayfa yenilemeye götürmez.
+      const yeni = await oturumGecisiIle(async () => {
+        const k = await api.aiprobeRolDegistir(h.id);
+        // Yanıtta `roles`/`product` yok: seçicinin kaybolmaması için tam oturum /auth/me'den. me 401
+        // dönerse (yeni çerez yazılmadan yarış) oturum yanıttaki `k` ile kurulur ve akış sürer.
+        const t = (await tamOturum()) ?? rolDegisimOturumu(k, kullanici);
+        oturumKur(t);
+        return t;
+      });
       setAcik(false);
       // B35: yeni rol açık ekranı görebiliyorsa aynı ekranda kalınır (Kabuk sayfayı yeni kimlikle yeniden kurar,
       // veri yeni rolle okunur); göremiyorsa rolün açılış ekranına geçilir ve bildirimde söylenir.

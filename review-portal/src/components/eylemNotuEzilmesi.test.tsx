@@ -75,6 +75,46 @@ describe("YD-01: düğmesiz eylem grubundaki 'kimi bekliyoruz' notu ezilmez", ()
     expect(k).toMatch(/justify-content:\s*flex-start/);
   });
 
+  it("B39: düğmeli grupta (bağlantı + yetkisiz düğme) not grubun doğrudan sarıcısında, data-yetkisiz ile", async () => {
+    await oturumAc("analist");
+    sar(
+      <OzetKarti
+        baslik="Script"
+        siradaki="İnsana düştü."
+        eylemler={
+          <>
+            <IslemDugmesi izin="code.generate" tur="ikincil">
+              Yeniden üret
+            </IslemDugmesi>
+            <a className="dugme dugme-ikincil" href="/caseler/c-1">
+              Case'i aç
+            </a>
+          </>
+        }
+      />,
+    );
+    const not = await screen.findByTestId("bekleyen-rol");
+    const grup = screen.getByRole("group", { name: "Sayfa eylemleri" });
+    expect(grup.querySelector("a[href]")).not.toBeNull();
+    expect(not.parentElement).toHaveAttribute("data-yetkisiz", "true");
+    expect(not.parentElement).toHaveClass("neden-var");
+    expect(not.parentElement?.parentElement).toBe(grup);
+  });
+
+  it("CSS (B39): özet kartında yetkisiz notlu düğmeli grup da tam genişlik satıra iner; not düğme genişliğine sıkışmaz", () => {
+    const g = ".ds-ozet.sayfa-basligi > .ds-ozet-eylemler.eylemler:has(> .dugme-neden-sarici.neden-var[data-yetkisiz])";
+    const k = kural(g);
+    expect(k).not.toBeNull();
+    expect(k).toMatch(/grid-column:\s*1 \/ -1/);
+    expect(k).toMatch(/max-width:\s*none/);
+    expect(k).toMatch(/justify-content:\s*flex-start/);
+    const n = kural(`${g} > .neden-var > .dugme-neden`);
+    expect(n).not.toBeNull();
+    expect(n).toMatch(/text-align:\s*start/);
+    expect(n).toMatch(/margin-left:\s*0/);
+    expect(n).toMatch(/max-width:\s*80ch/);
+  });
+
   it("CSS: grup nedeni kuralı (contain: inline-size) düğmeli grupta kalır — kural silinip sorun gizlenmedi", () => {
     expect(css).toMatch(/\.eylemler > \.neden-var > \.dugme-neden,\s*\.satir-ogeler > \.neden-var > \.dugme-neden \{[^}]*contain: inline-size/);
   });

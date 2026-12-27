@@ -272,6 +272,53 @@ describe("OlayYolu session.ended", () => {
   });
 });
 
+describe("OlayYolu session.ended — rol değişimi (B37/B38)", () => {
+  beforeEach(async () => {
+    SahteKaynak.hepsi = [];
+    vi.useFakeTimers();
+    (await import("./http")).oturumNesliniSifirla();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("geçişten önce bağlanmış akışın session.ended'i giriş yoluna gitmez; akış yeniden kurulur", async () => {
+    const http = await import("./http");
+    const oturumBitince = vi.fn();
+    const y = new OlayYolu({ kaynakUret: (u) => new SahteKaynak(u), taban: 1000, azami: 8000, oturumBitince });
+    y.baslat();
+    const eski = SahteKaynak.hepsi[0];
+    eski.ac();
+    await http.oturumGecisiIle(async () => undefined);
+    eski.gonder("session.ended", { reason: "revoked" });
+    expect(oturumBitince).not.toHaveBeenCalled();
+    expect(eski.kapandi).toBe(true);
+    vi.advanceTimersByTime(1000);
+    expect(SahteKaynak.hepsi).toHaveLength(2);
+    // Yeni oturumla kurulan akışta gerçek oturum bitişi eski davranışı korur.
+    const yeni = SahteKaynak.hepsi[1];
+    yeni.ac();
+    yeni.gonder("session.ended", {});
+    expect(oturumBitince).toHaveBeenCalledTimes(1);
+    expect(y.durum).toBe("kapali");
+  });
+
+  it("geçiş sürerken gelen session.ended varsayılan yetkisiz dinleyicisini çağırmaz", async () => {
+    const http = await import("./http");
+    const dinleyici = vi.fn();
+    http.yetkisizOlunca(dinleyici);
+    try {
+      const y = new OlayYolu({ kaynakUret: (u) => new SahteKaynak(u) });
+      y.baslat();
+      await http.oturumGecisiIle(async () => {
+        SahteKaynak.hepsi[0].gonder("session.ended", {});
+      });
+      expect(dinleyici).not.toHaveBeenCalled();
+      y.durdur();
+    } finally {
+      http.yetkisizOlunca(null);
+    }
+  });
+});
+
 describe("core'un yayımladığı tüm SSE olayları (sozlesme/sse-olaylari.json)", () => {
   it("kaynaktan türetilen her olay adı EventSource'a kayıtlı (listede yoksa teslim edilmez)", () => {
     expect(sseOlaylari.length).toBeGreaterThanOrEqual(40);

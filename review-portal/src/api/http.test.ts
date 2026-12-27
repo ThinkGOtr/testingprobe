@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "./client";
-import { ApiError, BU_FAZDA_YOK, buFazdaYok, bulunamadi, GECERSIZ_KIMLIK, canliDerleme, detayOku, UC_YOK, cakismaMesaji, ICERIK_DEGISTI, kararCakismasi, istek, mockOturumuAyarla, mockUclari, ucuNormallestir, ucVar, yapilandir, yetenekleriAyristir, yetkisizOlunca, PROJE_BASLIGI, PROJE_DEGISTI, PROJE_ROLU_YOK, projeBasliginiAyarla, projeBasliklari, projeHatasi, projeOlayinaAbone } from "./http";
+import { ApiError, BU_FAZDA_YOK, buFazdaYok, bulunamadi, GECERSIZ_KIMLIK, canliDerleme, detayOku, UC_YOK, cakismaMesaji, ICERIK_DEGISTI, kararCakismasi, istek, mockOturumuAyarla, mockUclari, ucuNormallestir, ucVar, yapilandir, yetenekleriAyristir, yetkisizOlunca, oturumBitti, oturumGecisiIle, oturumNesli, oturumNesliniSifirla, PROJE_BASLIGI, PROJE_DEGISTI, PROJE_ROLU_YOK, projeBasliginiAyarla, projeBasliklari, projeHatasi, projeOlayinaAbone } from "./http";
 import { projeListesiUyarla } from "./uyumProje";
 
 function yanit(status: number, govde: unknown, json = true): Response {
@@ -102,6 +102,43 @@ describe("istek (gerçek mod)", () => {
     expect(dinleyici).toHaveBeenCalledTimes(1);
     await expect(api.me()).rejects.toMatchObject({ status: 401 });
     expect(dinleyici).toHaveBeenCalledTimes(1);
+  });
+
+  it("B37/B38: rol değişimi (oturum geçişi) sürerken gelen 401 yeniden girişe götürmez", async () => {
+    yapilandir({ mockZorunlu: false });
+    oturumNesliniSifirla();
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(yanit(401, { detail: "Oturum gerekli" }))));
+    const dinleyici = vi.fn();
+    yetkisizOlunca(dinleyici);
+    await oturumGecisiIle(async () => {
+      await expect(api.kosular()).rejects.toMatchObject({ status: 401 });
+      oturumBitti();
+    });
+    expect(dinleyici).not.toHaveBeenCalled();
+  });
+
+  it("B37/B38: geçişten önce başlamış isteğin geçişten sonra gelen 401'i yok sayılır; sonraki istek eskisi gibi", async () => {
+    yapilandir({ mockZorunlu: false });
+    oturumNesliniSifirla();
+    let bitir!: (r: Response) => void;
+    const f = vi.fn().mockImplementationOnce(() => new Promise<Response>((r) => (bitir = r)));
+    f.mockImplementation(() => Promise.resolve(yanit(401, { detail: "Oturum gerekli" })));
+    vi.stubGlobal("fetch", f);
+    const dinleyici = vi.fn();
+    yetkisizOlunca(dinleyici);
+    const eski = api.kosular().catch((e: unknown) => e);
+    await vi.waitFor(() => expect(f).toHaveBeenCalledTimes(1));
+    const onceki = oturumNesli();
+    await oturumGecisiIle(async () => undefined);
+    expect(oturumNesli()).not.toBe(onceki);
+    bitir(yanit(401, { detail: "Oturum gerekli" }));
+    expect(await eski).toMatchObject({ status: 401 });
+    expect(dinleyici).not.toHaveBeenCalled();
+    // Gerçek oturum bitişi (geçiş yokken başlayan istek): eski davranış.
+    await expect(api.kosular()).rejects.toMatchObject({ status: 401 });
+    expect(dinleyici).toHaveBeenCalledTimes(1);
+    oturumBitti();
+    expect(dinleyici).toHaveBeenCalledTimes(2);
   });
 
   it("ağ hatasını Türkçe mesajla verir; 502'de varsayılan mesaj", async () => {

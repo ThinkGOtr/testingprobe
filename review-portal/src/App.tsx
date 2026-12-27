@@ -48,7 +48,12 @@ function OturumGerekli({ children }: { children: ReactNode }) {
   if (!kullanici && kip === "aiprobe") return <AiprobeGirisineYonlendir devam={konum.pathname + konum.search} />;
   if (!kullanici) return <Navigate to="/giris" replace state={{ from: konum.pathname + konum.search }} />;
   // Canlı olaylar (SSE) `events.read` ister: Denetçi ve Görüntüleyici için akış açılmaz (ANALIZ 012 §6).
-  return <OlayProvider etkin={olaylar}>{children}</OlayProvider>;
+  // B37: rol değişiminde eski oturumun akışı kapanır, yenisi yeni çerezle açılır.
+  return (
+    <OlayProvider etkin={olaylar} oturumAnahtari={kullanici.id}>
+      {children}
+    </OlayProvider>
+  );
 }
 
 function AnaSayfa() {
