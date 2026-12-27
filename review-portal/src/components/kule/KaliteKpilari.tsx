@@ -33,14 +33,22 @@ export function beklentiParcalari(b: { uyumlu: number; uyumsuz: number; kismen?:
   return p;
 }
 
-/** n satırı: n = oranın paydası (uyumlu + uyumsuz); tekrar ayrı yazılır ("n = 6 case · 1 tekrar"). */
-export function beklentiNParcalari(b: { uyumlu: number; uyumsuz: number; tekrar?: number; n_story?: number; golden_kaynakli?: number }): string[] {
+/**
+ * n satırı: n = oranın paydası (uyumlu + uyumsuz); tekrar ayrı yazılır ("n = 6 case · 1 tekrar").
+ * `golden_kaynakli` REPLAY (elle golden) ile üretilmiş kayıt sayısıdır; model artık canlıysa (`kip`) bu kayıtlar
+ * geçmişe aittir ve "eski" yazılır (Kontrol Kulesi gözlemi: canlı kipte de "REPLAY / elle golden" kalıyordu).
+ */
+export function beklentiNParcalari(
+  b: { uyumlu: number; uyumsuz: number; tekrar?: number; n_story?: number; golden_kaynakli?: number },
+  kip?: KontrolKulesi["model_kipi"],
+): string[] {
   const n = b.uyumlu + b.uyumsuz;
+  const canli = kip === "live" || kip === "record";
   return [
     `n = ${n} case`,
     ...(b.tekrar ? [`${b.tekrar} tekrar (aynı denetim, tek sayıldı)`] : []),
     ...(b.n_story !== undefined ? [`${b.n_story} story`] : []),
-    ...(b.golden_kaynakli ? ["REPLAY / elle golden"] : []),
+    ...(b.golden_kaynakli ? [`${b.golden_kaynakli} ${canli ? "eski REPLAY kaydı (elle golden; model şu an canlı)" : "REPLAY kaydı (elle golden)"}`] : []),
   ];
 }
 
@@ -64,7 +72,7 @@ export function BeklentiDogruluguKarosu({ k }: { k: KontrolKulesi }) {
     if (b.kontrolsuz_onay !== undefined) parcalar.push(`${b.kontrolsuz_onay} kontrolsüz onay`);
   }
   const n = b ? b.uyumlu + b.uyumsuz : undefined;
-  const nParcalari = b && b.n_case !== undefined ? beklentiNParcalari(b) : [];
+  const nParcalari = b && b.n_case !== undefined ? beklentiNParcalari(b, k.model_kipi) : [];
   return (
     <Metrik
       etiket={<KpiBaslik ad="Beklenti doğruluğu" k={k} anahtar="beklenti_dogrulugu" ek={BAGIMSIZLIK_NOTU} />}
