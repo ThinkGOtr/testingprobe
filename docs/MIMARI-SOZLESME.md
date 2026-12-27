@@ -212,7 +212,7 @@ entegrasyonu): her üretim yeni dal + yeni PR'dır.** Dal sembol tablosunun alı
 kesilir; önceki script `closed` olur, açık PR'ı her iki kipte yorumlanıp kapatılır (LocalForge
 `close_pr`; GitHub `PATCH pulls/{n} state=closed`). Kapatma başarısızsa yorum kalır, `sync_prs`
 izlemeye devam eder; sonradan merge edilirse `codegen.superseded_pr_merged`.
-Merge sonrası diğer açık bot PR'ları `script_codegen.dal.geride` işaretlenir ve `codegen.update_branch`
+Merge sonrası (test PR'ı ya da B23: onarım PR'ı) aynı depodaki diğer açık test PR'ları `script_codegen.dal.geride` işaretlenir ve `codegen.update_branch`
 işi (LocalForge ve GitHub: `PUT pulls/{n}/update-branch`) dalı main'e taşır: yeni head + yeni
 `icerik_hash`, kırma `not_started`, PR CI yeni head'de yeniden. Güncelleme yalnızca onaylı head
 üzerinde yapılır: forge'a `expected_head_sha` verilir (PR kilidi altında karşılaştırılır); dalda
@@ -411,7 +411,9 @@ gönderilir ve akış kapanır. Portal bunu alınca yeniden bağlanmaz, giriş e
 | GET | `/fault-runs?limit=` · `/fault-runs/{id}` · `/fault-runs/catalog` | `run.read` | 012: koşular, adımlar, katalog |
 | POST | `/fault-runs/{id}/cancel` | `fault_run.manage` | 012: iptal |
 | GET | `/publish/preview?requirement_id=` | `case.publish` | Dry-run; `hedef`, `proje`, `jira_browse_url`, kalem başına `islem` (`create\|skip_existing\|blocked_not_approved\|blocked_hash_mismatch\|blocked_no_story\|blocked_requirement_changed`), `payload` (`mod_etiketi`, `mod_yorumu` dahil), `uretim_modu`, `icerik_hash`, `onaylayan` |
-| POST | `/publish` `{case_ids[]}` | `case.publish` | Yayın: worker işi (`publish.cases`; yazma kimliği yalnızca worker'da), 45 sn beklenir → 200 `YayinSonucu`; bitmezse 202 `{job_id, durum, sonuclar: []}`; iş başarısızsa 502 |
+| POST | `/publish` `{case_ids[]}` | `case.publish` | Yayın: worker işi (`publish.cases`; yazma kimliği yalnızca worker'da), 45 sn beklenir → 200 `YayinSonucu`; bitmezse 202 `{job_id, durum, sonuclar: []}`; iş başarısızsa 502. B16: hedefin bağlantı ön kontrolü (Xray kimlik doğrulama) başarısızsa ya da iş sırasında kimlik doğrulama düşerse hiçbir (kalan) case denenmez: `sonuclar` yalnız denenenler, `toplu_hata: {tur: "xray_kimlik", sinif: lisans\|kimlik\|erisim\|yapilandirma, mesaj}`; denetim `publish.blocked` |
+| GET | `/publish/xray-baglanti` | `publish.preview` | B16: son Xray bağlantı kontrolü (`publish.xray_baglanti` işi, 5 dk önbellek) `{hedef, baglanti: {ok, sinif, mesaj, zaman}\|null}`; önizleme de `baglanti` taşır |
+| POST | `/publish/xray-baglanti?yenile=` | `publish.preview` | B16: kimlik doğrulama denemesi (worker; yazma yok). `yenile` yoksa son 60 sn'lik sonuç döner; 20 sn beklenir, bitmezse 202 |
 | POST | `/code/generate` `{case_ids[], platform?, dil?}` | `code.generate` | Kod üretimi (CasesToCode); `dil` yoksa algılanan (011) |
 | GET | `/code/languages?platform=` | `code.generate` | Algılanan dil + dil seçenekleri (011 §2.3, K-T3, K-T8); her çağrı forge'u okur, yalnız üretimi başlatan role açık |
 | POST | `/code/ci-setup` `{platform: android\|ios, dil: kotlin\|swift, onizle?, parametreler{varsayilan_dal, uygulama_koku, hazirlik_betigi, node_surumu, izlenen_kok, gradle_modulu, test_paketi, emulator_api, xcode_proje, sema, ui_test_hedefi, runs_on, simulator, yapilandirma}}` | `code.ci_setup` | 014 müşteri CI kurulum PR'ı: iş `codegen.kurulum_pr` (worker, GitHub App kurulumu), taban dal forge `base_branch` (`TP_FORGE_CHECK_REF`). 200 `durum` acildi \| mevcut (kurulum dalında açık PR; yenisi açılmaz) \| gereksiz \| onizleme; 202 sürüyor; 409 `kurulum_pr_basarisiz`; 422 `kurulum_parametre` + `hatalar[]`. Denetim `musteri_ci.kurulum_pr_{acildi,mevcut,basarisiz}` |

@@ -10,17 +10,29 @@ import {
   gereksinimDetayUyarla,
   gereksinimUyarla,
   listeUyarla,
+  xrayBaglantiUyarla,
   yayinOnizlemeUyarla,
   yayinSonucuUyarla,
 } from "./uyum";
 import { bugIcerikCoreBicimi, bugTaslagiUyarla, hataAnaliziUyarla } from "./uyumTriage";
 import { nesneMi } from "./uyum";
+
+/** B16: `GET/POST /publish/xray-baglanti` yanıtı. */
+export interface XrayBaglantiYaniti {
+  hedef: "jira" | "xray";
+  baglanti: XrayBaglanti | null;
+}
+
+function xrayBaglantiYanitiUyarla(govde: unknown): XrayBaglantiYaniti {
+  const g = nesneMi(govde) ? govde : {};
+  return { hedef: g.hedef === "xray" ? "xray" : "jira", baglanti: xrayBaglantiUyarla(g.baglanti) };
+}
 import { dahaFazlaBasligiOku, kodDilleriUyarla, kodUretYanitiUyarla, kurulumPrSonucuUyarla, kontrolKulesiUyarla, kosuDetayUyarla, kosuUyarla, scriptDetayUyarla, scriptListesiUyarla, scriptUyarla } from "./uyumDemoB";
 import { bazYanitiUyarla, demoDurumuUyarla, gereksinimBazi } from "./uyumFaz5";
 import { caseKalitesiUyarla } from "./uyumCaseKalitesi";
 import { projeListesiUyarla } from "./uyumProje";
 import { ortamlarUyarla, testOrtamiUyarla } from "./uyumOrtam";
-import type { Ortamlar } from "./types";
+import type { Ortamlar, XrayBaglanti } from "./types";
 import type { KurulumParametreleri, KurulumPrSonucu, ProjeListesi } from "./types";
 import type { CaseKalitesi } from "./types";
 import type { GereksinimGuardGorunumu } from "./types";
@@ -402,6 +414,11 @@ export const api = {
     yayinOnizlemeUyarla(await istek<unknown>("GET", "/publish/preview", { sorgu: { requirement_id: requirementId } })),
   yayinla: async (caseIds: string[]): Promise<YayinSonucu & { job_id?: string | null }> =>
     yayinSonucuUyarla(await istek<unknown>("POST", "/publish", { govde: { case_ids: caseIds }, kaynak: CASE_KAYNAGI })),
+  /** B16: son Xray bağlantı kontrolü (önbellek; yoksa `baglanti: null`). Jira hedefinde `hedef: "jira"`. */
+  xrayBaglanti: async (): Promise<XrayBaglantiYaniti> => xrayBaglantiYanitiUyarla(await istek<unknown>("GET", "/publish/xray-baglanti")),
+  /** B16: Xray kimlik doğrulama denemesi (worker işi). `yenile` yoksa son 60 sn'lik sonuç döner. */
+  xrayBaglantiTest: async (yenile = false): Promise<XrayBaglantiYaniti> =>
+    xrayBaglantiYanitiUyarla(await istek<unknown>("POST", "/publish/xray-baglanti", { sorgu: yenile ? { yenile: "true" } : undefined })),
 
   // Kod üretimi
   /**

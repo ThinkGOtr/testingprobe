@@ -1163,6 +1163,24 @@ export interface YayinOnizleme {
   jira_browse_url?: string | null;
   /** Bu gereksinimin case'lerini içeren son yayın işi (core `son_yayin`); yenilemede sonuç kartı buradan çizilir. */
   son_yayin?: SonYayin | null;
+  /** B16: Xray hedefinde son bağlantı kontrolü (kısa önbellek); null → portal kontrolü ister. Jira hedefinde null. */
+  baglanti?: XrayBaglanti | null;
+}
+
+/** B16: Xray kimlik doğrulama denemesinin sonucu (core `publish.xray_baglanti` işi). */
+export interface XrayBaglanti {
+  ok: boolean;
+  /** `lisans` | `kimlik` | `erisim` | `yapilandirma`; başarılıysa null. */
+  sinif: string | null;
+  mesaj: string;
+  zaman: string | null;
+}
+
+/** B16: kimlik doğrulama hatası yayının tamamını durdurdu (case başına satır yok). */
+export interface YayinTopluHata {
+  tur: string;
+  sinif: string | null;
+  mesaj: string;
 }
 
 export interface SonYayin {
@@ -1172,6 +1190,7 @@ export interface SonYayin {
   sonuclar: YayinSonucKalemi[];
   hata: string | null;
   bitis: string | null;
+  toplu_hata?: YayinTopluHata | null;
 }
 
 export interface YayinSonucKalemi {
@@ -1186,6 +1205,8 @@ export interface YayinSonucKalemi {
 export interface YayinSonucu {
   hedef: YayinHedefi;
   sonuclar: YayinSonucKalemi[];
+  /** B16: kimlik doğrulama (Xray lisansı vb.) yayını başlamadan/ortasında durdurdu: tek hata. */
+  toplu_hata?: YayinTopluHata | null;
 }
 
 // ---------------------------------------------------------------- Kod üretimi

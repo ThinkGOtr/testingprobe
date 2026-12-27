@@ -8,6 +8,7 @@ import { jiraKayitAdresi, yayinSonucuUyarla } from "../api/uyum";
 import { useIzin } from "../auth";
 import { useBildirim } from "../components/Bildirim";
 import { DenetimOzeti } from "../components/KalitePanelleri";
+import { useXrayBaglanti, xrayHataBasligi, XrayBaglantiHatasi } from "../components/XrayBaglanti";
 import { Baglanti, BosDurum, Cip, HataKutusu, IslemDugmesi, Kart, Kirinti, SayfaBasligi, Uyari, Yukleniyor } from "../components/ui";
 import { Kimlik, TabloSarici } from "../components/tasarim";
 import { useGeciktirilmis, useGuvenlikYoklamasi, useIslem, useVeri } from "../hooks";
@@ -87,7 +88,7 @@ function YayinEkrani() {
       if (b === null || (is_ !== null && is_ !== b)) return;
       // 202 yolunda sonuç kartı olayın sonuçlarıyla dolar; kırpılmış yükte önizlemenin `son_yayin`ından gelir.
       const s = yayinSonucuUyarla(o.data);
-      if (s.sonuclar.length > 0) setSonuc(s);
+      if (s.sonuclar.length > 0 || s.toplu_hata) setSonuc(s);
       setBekleyenIs(null);
     },
     ["publish.updated", "case.updated", "case.audit"],
@@ -104,8 +105,8 @@ function YayinEkrani() {
   useGuvenlikYoklamasi(suren !== null, sessiz);
   const gosterilenSonuc: YayinSonucu | null =
     sonuc ??
-    (sonYayin && sonYayin.durum === "done" && sonYayin.sonuclar.length > 0
-      ? { hedef: sonYayin.hedef ?? onizleme.veri?.hedef ?? "jira", sonuclar: sonYayin.sonuclar }
+    (sonYayin && sonYayin.durum === "done" && (sonYayin.sonuclar.length > 0 || sonYayin.toplu_hata)
+      ? { hedef: sonYayin.hedef ?? onizleme.veri?.hedef ?? "jira", sonuclar: sonYayin.sonuclar, toplu_hata: sonYayin.toplu_hata ?? null }
       : null);
   const sonYayinHatasi = !sonuc && sonYayin && (sonYayin.durum === "failed" || sonYayin.durum === "cancelled") ? sonYayin : null;
 
@@ -127,7 +128,11 @@ function YayinEkrani() {
   async function yayinla() {
     const s = await islem.calistir(() => api.yayinla([...secili]));
     if (!s) return;
-    if (s.sonuclar.length === 0 && s.job_id) {
+    if (s.toplu_hata) {
+      // B16: kimlik doğrulama (Xray lisansı vb.) yayını durdurdu: case başına satır yok, tek hata.
+      setSonuc(s);
+      bildir(`Yayın yapılamadı: ${s.toplu_hata.mesaj}`, "hata");
+    } else if (s.sonuclar.length === 0 && s.job_id) {
       setSonuc(null);
       setBekleyenIs(s.job_id);
       bildir("Yayın başlatıldı; sonuçlar geldikçe tablo güncellenir.");
@@ -145,6 +150,10 @@ function YayinEkrani() {
   }
 
   const o = onizleme.veri;
+  // B16: Xray hedefinde bağlantı ön kontrolü; başarısızsa yayın düğmesi yerine tek hata.
+  const xray = useXrayBaglanti(o?.hedef === "xray", o?.baglanti);
+  const xrayEngeli = o?.hedef === "xray" && xray.baglanti && !xray.baglanti.ok ? xray.baglanti : null;
+  const xrayDenetleniyor = o?.hedef === "xray" && !xray.baglanti && xray.calisiyor;
   const kapsanmayan = metrik.veri?.kapsanmayan_ac ?? [];
   const adres = (anahtar: string | null, url?: string | null) =>
     jiraKayitAdresi(anahtar, { url, browseKoku: o?.jira_browse_url, storyAdresi: gereksinim.veri?.jira_url });
@@ -185,14 +194,17 @@ function YayinEkrani() {
           <Kart
             baslik="Hedef"
             eylemler={
-              <IslemDugmesi
-                izin="case.publish"
-                disabled={secili.size === 0 || suren !== null}
-                calisiyor={islem.calisiyor || suren !== null}
-                onClick={yayinla}
-              >
-                Seçilenleri yayınla ({secili.size})
-              </IslemDugmesi>
+              xrayEngeli ? undefined : (
+                <IslemDugmesi
+                  izin="case.publish"
+                  disabled={secili.size === 0 || suren !== null || xrayDenetleniyor}
+                  calisiyor={islem.calisiyor || suren !== null}
+                  title={xrayDenetleniyor ? "Xray bağlantısı denetleniyor…" : undefined}
+                  onClick={yayinla}
+                >
+                  Seçilenleri yayınla ({secili.size})
+                </IslemDugmesi>
+              )
             }
           >
             <p data-testid="yayin-hedefi">
@@ -205,6 +217,7 @@ function YayinEkrani() {
               )}
               <span className="soluk"> · hedef sunucu yönetici ayarından gelir</span>
             </p>
+            {xrayEngeli && <XrayBaglantiHatasi baglanti={xrayEngeli} calisiyor={xray.calisiyor} yeniden={() => void xray.kontrolEt(true)} />}
             {o.uyarilar.map((u) => (
               <Uyari key={u}>{durumKodunuCevir(u)}</Uyari>
             ))}
@@ -327,6 +340,19 @@ function YayinSonucKarti({
   adres: (anahtar: string | null, url?: string | null) => string | null;
 }) {
   const oz = yayinOzeti(sonuc);
+  if (sonuc.toplu_hata) {
+    return (
+      <Kart baslik="Yayın sonucu">
+        <div data-testid="yayin-toplu-hata">
+          <Uyari ton="hata" baslik={`Yayın yapılamadı: ${xrayHataBasligi(sonuc.toplu_hata.sinif)}`}>
+            {sonuc.toplu_hata.mesaj} Hiçbir case yayınlanmadı{sonuc.sonuclar.length ? " (önceki satırlar aşağıda)" : ""}; sorun
+            giderilince yeniden yayınlayın.
+          </Uyari>
+        </div>
+        {sonuc.sonuclar.length > 0 && <SonucListesi sonuc={sonuc} adres={adres} />}
+      </Kart>
+    );
+  }
   return (
     <Kart baslik="Yayın sonucu">
       <p className="satir-ogeler" data-testid="yayin-ozeti">
@@ -341,6 +367,19 @@ function YayinSonucKarti({
           düzeltip yeniden yayınlayabilirsiniz.
         </Uyari>
       )}
+      <SonucListesi sonuc={sonuc} adres={adres} />
+    </Kart>
+  );
+}
+
+function SonucListesi({
+  sonuc,
+  adres,
+}: {
+  sonuc: YayinSonucu;
+  adres: (anahtar: string | null, url?: string | null) => string | null;
+}) {
+  return (
       <ul className="duz-liste">
         {sonuc.sonuclar.map((s) => (
           <li key={s.case_id}>
@@ -358,6 +397,5 @@ function YayinSonucKarti({
           </li>
         ))}
       </ul>
-    </Kart>
   );
 }

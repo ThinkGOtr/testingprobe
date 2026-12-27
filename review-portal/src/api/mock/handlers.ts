@@ -2882,6 +2882,9 @@ const ROTALAR: Rota[] = [
   ["POST", /^\/requirements\/([^/]+)\/case-audit$/, (m) => caseDenetimGonder(decodeURIComponent(m[1]))],
   ["GET", /^\/publish\/preview$/, (_m, q) => yayinOnizleme(q)],
   ["POST", /^\/publish$/, (_m, _q, g) => yayinla(g)],
+  // B16: mock hedef Jira'dır; Xray bağlantı kontrolü uygulanmaz (core da `baglanti: null` döner).
+  ["GET", /^\/publish\/xray-baglanti$/, () => (izinGerekli("publish.preview"), { hedef: "jira", baglanti: null })],
+  ["POST", /^\/publish\/xray-baglanti$/, () => (izinGerekli("publish.preview"), { hedef: "jira", durum: "done", baglanti: null })],
   ["POST", /^\/code\/generate$/, (_m, _q, g) => kodUret(g)],
   [
     "GET",

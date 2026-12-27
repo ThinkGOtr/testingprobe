@@ -336,6 +336,11 @@ def _publish_failed(sonuc: dict[str, Any]) -> bool:
         sayim[d if d in sayim else "failed"] += 1
     sonuc["ozet"] = sayim
     basarili = sayim["created"] + sayim["exists"]
+    toplu = sonuc.get("toplu_hata")
+    if isinstance(toplu, Mapping) and toplu.get("mesaj"):
+        # B16: kimlik doğrulama (Xray lisansı vb.) yayını durdurdu: tek, anlaşılır hata.
+        sonuc["mesaj"] = f"Yayın yapılamadı: {toplu['mesaj']}"
+        return True
     if not kalemler or basarili == 0:
         sonuc["mesaj"] = "Hiçbir case yayınlanmadı; kalem ayrıntılarına bakın."
         return True
