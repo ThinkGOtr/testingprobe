@@ -195,7 +195,9 @@ def build_context(inp: r.RenderInput, platform: str, template_hash: str) -> dict
             "args": args,
         }
 
-    steps = r.adim_gruplari(inp.mapping.get("step_mapping") or [], adimlar, maske, cagri)
+    steps = r.adim_gruplari(
+        inp.mapping.get("step_mapping") or [], adimlar, maske, cagri, case.get("test_data")
+    )
     expects = [cagri(e) for e in inp.mapping.get("expects") or []]
     if not nesneler:
         raise r.RenderError("eşleme boş: render edilecek çağrı yok")

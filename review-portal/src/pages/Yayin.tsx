@@ -63,7 +63,13 @@ function YayinEkrani() {
   // Denetim kapısı (011 K3): güncel setin kararı; uç yoksa (eski core) özet gösterilmez.
   const denetim = useVeri(() => api.caseDenetim(id).catch(() => null), [id]);
   const [secili, setSecili] = useState<Set<string>>(new Set());
-  const [sonuc, setSonuc] = useState<YayinSonucu | null>(null);
+  const [sonuc, setSonucDurumu] = useState<YayinSonucu | null>(null);
+  /** B33: yerel (bu oturumda alınan) sonucun zamanı; kalıcı sonucta `son_yayin.bitis` kullanılır. */
+  const [sonucZamani, setSonucZamani] = useState<string | null>(null);
+  const setSonuc = (s: YayinSonucu | null) => {
+    setSonucDurumu(s);
+    setSonucZamani(s ? new Date().toISOString() : null);
+  };
   /** POST /publish arka plan işi döndürdüyse: sonuç `publish.*` olaylarıyla gelir. */
   const [bekleyenIs, setBekleyenIs] = useState<string | null>(null);
   const islem = useIslem();
@@ -110,6 +116,8 @@ function YayinEkrani() {
       ? { hedef: sonYayin.hedef ?? onizleme.veri?.hedef ?? "jira", sonuclar: sonYayin.sonuclar, toplu_hata: sonYayin.toplu_hata ?? null }
       : null);
   const sonYayinHatasi = !sonuc && sonYayin && (sonYayin.durum === "failed" || sonYayin.durum === "cancelled") ? sonYayin : null;
+  // B33: sonuç kartında denemenin tarihi (ön kontrol başarısızken de "Son deneme: …" görünür).
+  const sonucTarihi = sonuc ? sonucZamani : (sonYayin?.bitis ?? null);
 
   const kalemler = onizleme.veri?.kalemler ?? [];
   const olusturulabilir = kalemler.filter((k) => k.islem === "create");
@@ -255,12 +263,14 @@ function YayinEkrani() {
               </p>
             )}
             {sonYayinHatasi && (
-              <HataKutusu hata={`Son yayın işi tamamlanamadı${sonYayinHatasi.hata ? `: ${sonYayinHatasi.hata}` : "."}`} />
+              <HataKutusu
+                hata={`Son yayın işi tamamlanamadı${sonYayinHatasi.bitis ? ` (son deneme: ${tarih(sonYayinHatasi.bitis)})` : ""}${sonYayinHatasi.hata ? `: ${sonYayinHatasi.hata}` : "."}`}
+              />
             )}
             {islem.hata && <HataKutusu hata={islem.hata} kaynak={islem.hataNesnesi} />}
           </Kart>
 
-          {gosterilenSonuc && <YayinSonucKarti sonuc={gosterilenSonuc} adres={adres} eskiDenemeZamani={eskiDenemeZamani} />}
+          {gosterilenSonuc && <YayinSonucKarti sonuc={gosterilenSonuc} adres={adres} eskiDenemeZamani={eskiDenemeZamani} zaman={sonucTarihi} />}
 
           <Kart baslik="Oluşturulacak kayıtlar">
             {kalemler.length === 0 ? (
@@ -363,13 +373,21 @@ function YayinSonucKarti({
   sonuc,
   adres,
   eskiDenemeZamani,
+  zaman,
 }: {
   sonuc: YayinSonucu;
   adres: (anahtar: string | null, url?: string | null) => string | null;
   /** B31: doluysa sonuç eski (sonraki ön kontrol başarılı) bir denemedir; katlı "eski sonuç" olarak çizilir. */
   eskiDenemeZamani?: string | null;
+  /** B33: sonucun (denemenin) zamanı (ISO); yoksa satır çizilmez. */
+  zaman?: string | null;
 }) {
   const oz = yayinOzeti(sonuc);
+  const sonDeneme = zaman ? (
+    <p className="kucuk soluk" data-testid="yayin-son-deneme">
+      Son deneme: {tarih(zaman)}
+    </p>
+  ) : null;
   if (eskiDenemeZamani) {
     const ozet = sonuc.toplu_hata ? "yayın yapılamadı" : `${oz.olusan} oluşturuldu, ${oz.vardi} zaten vardı, ${oz.basarisiz} başarısız`;
     return (
@@ -399,12 +417,14 @@ function YayinSonucKarti({
             yayınlayın.
           </Uyari>
         </div>
+        {sonDeneme}
         {sonuc.sonuclar.length > 0 && <SonucListesi sonuc={sonuc} adres={adres} />}
       </Kart>
     );
   }
   return (
     <Kart baslik="Yayın sonucu">
+      {sonDeneme}
       <p className="satir-ogeler" data-testid="yayin-ozeti">
         <Cip ton="basari">{oz.olusan} oluşturuldu</Cip>
         <Cip ton="notr">{oz.vardi} zaten vardı</Cip>

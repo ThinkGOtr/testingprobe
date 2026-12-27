@@ -12,6 +12,7 @@ import { topluHataUyarla, xrayBaglantiUyarla, yayinSonucuUyarla } from "../api/u
 import { OturumProvider } from "../auth";
 import { BildirimProvider } from "../components/Bildirim";
 import { XrayBaglantiTesti } from "../components/XrayBaglanti";
+import { tarih } from "../lib/format";
 import { oturumAc } from "../test/yardimci";
 
 const LISANS_MESAJI = "Xray lisansı geçersiz ya da süresi dolmuş (Xray: \"Invalid app license\"). Yayın yapılamaz — Jira yöneticinize başvurun.";
@@ -95,6 +96,8 @@ describe("B16 Xray bağlantı ön kontrolü", () => {
     uygulama("/gereksinimler/req-tpd-1/yayin");
     expect(await screen.findByTestId("yayin-ozeti")).toHaveTextContent("7 başarısız");
     expect(screen.queryByTestId("yayin-eski-sonuc")).toBeNull();
+    // B33 (tur 4): ön kontrol başarısızken de sonucun tarihi görünür.
+    expect(screen.getByTestId("yayin-son-deneme")).toHaveTextContent(`Son deneme: ${tarih("2026-12-26T10:00:00Z")}`);
   });
 
   it("Jira hedefinde kontrol istenmez, yayın düğmesi görünür", async () => {
@@ -119,6 +122,8 @@ describe("B16 Xray bağlantı ön kontrolü", () => {
     expect(kart).toHaveTextContent("Yayın yapılamadı: Xray lisansı geçersiz");
     expect(kart).toHaveTextContent("Hiçbir case yayınlanmadı");
     expect(screen.queryByTestId("yayin-ozeti")).not.toBeInTheDocument();
+    // B33: yerel sonuçta da deneme zamanı (şimdi) gösterilir.
+    expect(screen.getByTestId("yayin-son-deneme")).toHaveTextContent(/^Son deneme: \d{2} \S+ \d{2}:\d{2}$/);
   });
 
   it("N3: yayın ortasında kimlik hatası — hatayı alan case listede, 'yarıda kaldı' başlığı", async () => {

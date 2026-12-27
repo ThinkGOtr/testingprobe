@@ -279,7 +279,9 @@ def build_context(inp: _r.RenderInput, platform: str, template_hash: str) -> dic
             "args": _r._kosu_arglari(item, inp.dealers, LOGIN_METOTLARI, gizli),
         }
 
-    steps = _r.adim_gruplari(inp.mapping.get("step_mapping") or [], adimlar, maske, cagri)
+    steps = _r.adim_gruplari(
+        inp.mapping.get("step_mapping") or [], adimlar, maske, cagri, case.get("test_data")
+    )
     expects = [cagri(e) for e in inp.mapping.get("expects") or []]
     story = inp.story_key if inp.story_key and _r._STORY_RE.fullmatch(inp.story_key) else None
     kategoriler = [URETILEN_KATEGORISI, platform, f"tp-case-{inp.case_id}"] + (

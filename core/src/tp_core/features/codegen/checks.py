@@ -24,6 +24,11 @@ Bileşik metot (B14/B24): ardışık FARKLI adımların aynı çağrıya (aynı 
 eşlenmesi meşrudur (ör. S2 kullanıcı adı, S3 parola, S4 Giriş yap → `LoginPage.login(u, p)`); her
 adım ayrıca `verified` olmalıdır. Şablon böyle bir koşuyu tek çağrı olarak basar
 (`render.adim_gruplari`). Aynı adım içinde aynı çağrının art arda yinelenmesi ise reddedilir.
+B32: şablon böyle bir koşuyu birleştiremiyorsa (bölünen adım bilinçli tekrar değil: kendi
+verisiyle argümanı yinelemiyor, eylemi önceki adımla aynı değil) kod üretilmeden açık bir bulgu
+çıkar (`_bilesik_tekrar_bulgulari`: "LoginPage.login aynı argümanlarla ardışık 3 adımda tekrar
+çağrılıyor"); aksi halde test bileşik metodu (girişi) her adımda yeniden çağırır ve koşu hatası
+yanlışlıkla "Locator / eşleme hatası" diye sınıflanır.
 
 Eksik metot (B14): `missing_methods[].suggested_signature` modelin önerdiği metot imzasıdır
 (sembol tablosunun dilinde); bulguda `onerilen_imza` olarak taşınır, portal "Page object'e metot
@@ -41,6 +46,7 @@ Biri tutmazsa kod üretilmez; neden Türkçe ve adım kimliğiyle insana göster
 
 from __future__ import annotations
 
+import itertools
 import math
 import re
 from collections.abc import Mapping, Sequence
@@ -359,6 +365,66 @@ def _sira_bulgulari(eslemeler: Sequence[Mapping[str, Any]], adimlar: Sequence[st
     return out
 
 
+def _bilesik_tekrar_bulgulari(
+    eslemeler: Sequence[Mapping[str, Any]], case: Mapping[str, Any]
+) -> list[Bulgu]:
+    """B32: ardışık farklı adımlara eşlenmiş aynı bileşik çağrı (aynı `po.method` + argümanlar)
+    şablonda tek çağrıya inemiyorsa bulgu. Bilinçli tekrar (adım kendi verisiyle argümanı
+    yineliyor ya da eylemi önceki adımla aynı) bulgu değildir."""
+    from tp_core.features.codegen import render
+
+    adimlar = {str(s.get("id")): s for s in case.get("steps") or [] if isinstance(s, Mapping)}
+    td = [v for v in case.get("test_data") or [] if isinstance(v, Mapping)]
+
+    def anahtar(m: Mapping[str, Any]) -> tuple[str, str, str]:
+        return (str(m.get("po")), str(m.get("method")), repr(list(m.get("args") or [])))
+
+    kosular: list[list[Mapping[str, Any]]] = []
+    for m in eslemeler:
+        k = kosular[-1] if kosular else None
+        if (
+            k
+            and m.get("args")
+            and anahtar(k[-1]) == anahtar(m)
+            and str(m.get("step_id")) not in {str(x.get("step_id")) for x in k}
+        ):
+            k.append(m)
+        else:
+            kosular.append([m])
+    out: list[Bulgu] = []
+    for kosu in kosular:
+        if len(kosu) < 2:
+            continue
+        gruplar = render.adim_gruplari(kosu, adimlar, (), lambda m: m, td)
+        if len(gruplar) < 2:
+            continue
+        args = list(kosu[0].get("args") or [])
+        bolunen = False
+        for onceki, g in itertools.pairwise(gruplar):
+            adim = adimlar.get(g["sidler"][0])
+            onceki_eylemler = {render._eylem_norm(adimlar.get(x)) for x in onceki["sidler"]}
+            bilincli = (
+                render._veri_var_mi(adim) and bool(render._katki(adim, args, td))
+            ) or render._eylem_norm(adim) in onceki_eylemler
+            bolunen = bolunen or not bilincli
+        if not bolunen:
+            continue
+        sidler = [str(m.get("step_id")) for m in kosu]
+        po, method = str(kosu[0].get("po")), str(kosu[0].get("method"))
+        out.append(
+            Bulgu(
+                "unverified_step",
+                f"{render._aralik(sidler)}: {po}.{method} aynı argümanlarla ardışık "
+                f"{len(sidler)} adımda tekrar çağrılıyor; bileşik metot tek çağrıda "
+                "birleştirilemedi (adımlar argümanların kaynağını göstermiyor), test eylemi "
+                f"{len(gruplar)} kez yapardı. Adımları case'te birleştirin ya da adım verisine "
+                "değeri / test verisi adını yazın",
+                sidler[0],
+            )
+        )
+    return out
+
+
 def check_mapping(
     output: Mapping[str, Any],
     case: Mapping[str, Any],
@@ -391,6 +457,7 @@ def check_mapping(
     for sid in sorted((eslenen | eksik_adim) - set(adimlar)):
         b.append(Bulgu("unverified_step", f"{sid}: case'te böyle bir adım yok", sid))
     b.extend(_sira_bulgulari(eslemeler, adimlar))
+    b.extend(_bilesik_tekrar_bulgulari(eslemeler, case))
 
     _beklenen_metin, tum_metin = case_texts(case)
     kullanilan: set[str] = set()
