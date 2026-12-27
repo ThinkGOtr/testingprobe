@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api/client";
 import { useOlay } from "../api/events";
-import type { AdimEslemesi, AjanAdimi, BreakVerify, MusteriCi, PrCheck, PullRequest, RetNedeni, ScriptDetay as Detay, YerelKontrol, YerelKontrolHatasi, YerelKontrolSinifi } from "../api/types";
+import type { AdimEslemesi, AjanAdimi, BreakVerify, MusteriCi, PrCheck, PullRequest, RetNedeni, ScriptDetay as Detay, ScriptDurumu, YerelKontrol, YerelKontrolHatasi, YerelKontrolSinifi } from "../api/types";
 import { ajanAdimiUyarla, kontrolAdimiGecti } from "../api/uyumDemoB";
 import { useBildirim } from "../components/Bildirim";
 import { KodGorunumu } from "../components/KodGorunumu";
@@ -383,16 +383,24 @@ export function kontrolSatirlari(yk: YerelKontrol, dil: Dil | null = null): { ad
   return adlar.map((ad) => ({ ad, etiket: kontrolAdimiEtiketi(ad, tsDisi ? dil : null), durum: eski[ad] ?? null }));
 }
 
+/** B34: yeni doğrulama / yerel kontrol turu sürüyor mu (kayıtlı sınıf o zaman önceki turundur). */
+export function tekrarTuruSuruyor(durum: ScriptDurumu): boolean {
+  return durum === "pending" || durum === "verifying" || durum === "checking";
+}
+
 export function YerelKontrolKarti({
   yk,
   uretiliyor,
   platform = null,
   dil = null,
+  turSuruyor = false,
 }: {
   yk: YerelKontrol | null;
   uretiliyor: boolean;
   platform?: Platform | null;
   dil?: Dil | null;
+  /** B34: script doğrulanıyor / kontrol ediliyor; kayıtlı sınıf önceki turundur. */
+  turSuruyor?: boolean;
 }) {
   if (!yk) return <BosDurum baslik={uretiliyor ? "Yerel kontrol, eşleme bitince başlar." : "Yerel kontrol yapılmadı."} />;
   const sinif = yk.sinif ? YEREL_SINIF[yk.sinif] : null;
@@ -420,7 +428,7 @@ export function YerelKontrolKarti({
       </ul>
       {sinif && (
         <div className={`uyari-kutusu uyari-${sinif.ton === "hata" ? "hata" : sinif.ton === "basari" ? "basari" : "bilgi"}`} role="note" data-testid="yerel-sinif">
-          <strong>{sinif.etiket}</strong>
+          <strong>{turSuruyor ? `Önceki tur: ${sinif.etiket}` : sinif.etiket}</strong>
           <div>
             {yk.aciklama ??
               // Genel "geçti" metni TypeScript adımlarını sayar; Java web'de zincir dilin adımlarıyla yazılır.
@@ -958,6 +966,8 @@ export function ScriptDetay() {
   const isaret = scriptIsareti(s);
   const uretiliyor = scriptUretiliyor(s.durum);
   const sinif = s.yerel_sinif && s.yerel_sinif !== "gecti" ? YEREL_SINIF[s.yerel_sinif] : null;
+  // B34: doğrulama / yerel kontrol sürerken sınıf önceki turundur; öyle etiketlenir.
+  const turSuruyor = tekrarTuruSuruyor(s.durum);
   // 011: doğrulanmamış dil (C#, Python) — PR, kırarak doğrulama ve merge bu dilde yoktur.
   const dogrulanmamis = s.durum === "unverified" || s.dogrulanmamis === true;
   // 014: müşteri CI hattı (Kotlin/Espresso, Swift/XCUITest) — koşu müşterinin GitHub Actions'ında, kırarak doğrulama yok.
@@ -1116,7 +1126,7 @@ export function ScriptDetay() {
         {dogrulanmamis ? (
           <BosDurum baslik={`${dilAdi ?? "Bu dil"} için yerel kontrol yok.`}>Doğrulanmamış dilde kod derlenmez, korunmaz ve koşulmaz.</BosDurum>
         ) : (
-          <YerelKontrolKarti yk={s.yerel_kontrol} uretiliyor={uretiliyor} platform={s.platform} dil={s.dil} />
+          <YerelKontrolKarti yk={s.yerel_kontrol} uretiliyor={uretiliyor} platform={s.platform} dil={s.dil} turSuruyor={turSuruyor} />
         )}
       </Kart>
       )}
@@ -1557,7 +1567,16 @@ export function ScriptDetay() {
             <>
               <DurumCipi harita={SCRIPT_DURUMU} deger={s.durum} />
               {isaret && <Cip ton={isaret.ton}>{isaret.etiket}</Cip>}
-              {sinif && <Cip ton={sinif.ton}>{sinif.etiket}</Cip>}
+              {sinif &&
+                (turSuruyor ? (
+                  <span data-testid="onceki-tur-sinifi">
+                    <Cip ton="notr" aciklama="Yeni tur sürüyor; bu sınıf önceki turun sonucudur.">
+                      Önceki tur: {sinif.etiket}
+                    </Cip>
+                  </span>
+                ) : (
+                  <Cip ton={sinif.ton}>{sinif.etiket}</Cip>
+                ))}
               <ReplayRozeti mode={s.mode} />
               {s.tetik === "otomatik" && <Cip ton="bilgi" aciklama={OTOMATIK_TETIK_ACIKLAMA}>{OTOMATIK_TETIK_ROZETI}</Cip>}
               {musteriCi && (
