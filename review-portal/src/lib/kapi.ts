@@ -109,9 +109,10 @@ export function mergeUyarilari(s: KapiGirdisi): string[] {
   if (s.hat === "musteri_ci") return [];
   const bv = s.break_verify.durum;
   if (s.zayif_test || bv === "weak") {
-    return [
-      "Zayıf test: kampanya kuralı bilerek bozulan uygulamada da yeşil kaldı. Kasıtlı kırma yalnızca kampanya kuralını bozar; test kampanya dışı bir davranışı (ör. sepet adedi, minimum sipariş) doğruluyorsa bu beklenen bir sonuçtur.",
-    ];
+    return ["Zayıf test: testin alanına uygun kural bilerek bozulan uygulamada da yeşil kaldı (açık kabul gerekir)."];
+  }
+  if (bv === "not_applicable") {
+    return ["Kırarak doğrulama uygulanamaz (testin alanı için mutasyon yok): zayıf test değil, ama hata yakalama kanıtı da yok (açık kabul gerekir)."];
   }
   if (bv === "failed") return ["Kırarak doğrulama tamamlanamadı: testin hata yakaladığına dair kanıt yok."];
   if (bv === "not_started") return ["Kırarak doğrulama yapılmadı (merge öncesi önerilir; yeşil → kırmızı → yeşil)."];
@@ -126,6 +127,7 @@ export function mergeOnayNotu(s: KapiGirdisi): string | null {
   const bv = s.break_verify.durum;
   if (s.zayif_test || bv === "weak") return "Zayıf test olarak merge edildi (insan kabulü).";
   if (bv === "failed") return "Kırarak doğrulama tamamlanmadan merge edildi (insan kabulü).";
+  if (bv === "not_applicable") return "Kırarak doğrulama uygulanamadan (mutasyon yok) merge edildi (insan kabulü).";
   if (bv === "not_started") return "Kırarak doğrulama yapılmadan merge edildi (insan kabulü).";
   if (s.merge_kabul_gerekli?.length) return `Uyarı kabul edilerek merge edildi (insan kabulü): ${s.merge_kabul_gerekli.join(" ")}`;
   return null;

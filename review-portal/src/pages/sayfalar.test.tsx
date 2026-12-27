@@ -263,7 +263,7 @@ describe("ekranlar", () => {
     expect(within(zayif).getByText("PR açık")).toBeInTheDocument();
     // Kampanya kırılması sepet sayacını etkilemez: liste olguyu söyler, "AI zayıf test yazdı" demez.
     const isaret = within(zayif).getByText("Kırma etkilemedi");
-    expect(isaret).toHaveAttribute("title", expect.stringMatching(/Kampanya dışı davranışı .* beklenir/));
+    expect(isaret).toHaveAttribute("title", expect.stringMatching(/alana uygun kasıtlı kırma .* zayıf test/));
     expect(within(zayif).getByText("Kırma etkilemedi · kabul gerekli")).toBeInTheDocument();
     expect(within(zayif).queryByText(/zayıf test/i)).toBeNull();
   });

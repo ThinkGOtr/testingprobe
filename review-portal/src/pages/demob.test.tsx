@@ -7,6 +7,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Rotalar } from "../App";
 import { yapilandir } from "../api/http";
+import { kirmaUyarla } from "../api/uyumDemoB";
 import { ayar, mockVerisi } from "../api/mock/handlers";
 import { OturumProvider, varsayilanSayfa } from "../auth";
 import { BildirimProvider } from "../components/Bildirim";
@@ -129,6 +130,36 @@ describe("Kod üretimi: ekranlar (örnek veri)", () => {
     await waitFor(() => expect(screen.queryByText("Dal main'in gerisinde")).not.toBeInTheDocument());
   });
 
+  it("B22: uygun mutasyon yoksa 'uygulanamaz' — zayıf test işareti yok, mutasyon listesi görünür", async () => {
+    await oturumAc("muhendis");
+    const s = mockVerisi().scriptler.find((x) => x.id === "scr-2")!;
+    s.zayif_test = false;
+    s.break_verify = { durum: "not_applicable", asamalar: [], neden: "Kırarak doğrulama uygulanamaz: testin alanı için mutasyon yok." };
+    uygulama("/kod/scr-2?sekme=kirarak-dogrula");
+    const kutu = await screen.findByTestId("kirma-uygulanamaz");
+    expect(kutu).toHaveTextContent("zayıf test işareti değildir");
+    expect(screen.getByTestId("kirma-durum")).toHaveTextContent("Uygulanamaz");
+    expect(screen.queryByText(/Zayıf test:/)).not.toBeInTheDocument();
+  });
+
+  it("B22: kirmaUyarla not_applicable ve mutasyonları uyarlar", () => {
+    expect(kirmaUyarla({ durum: "not_applicable", neden: "yok", asamalar: [] }, false)).toEqual({
+      durum: "not_applicable",
+      asamalar: [],
+      neden: "yok",
+      mutasyonlar: [],
+    });
+    const bv = kirmaUyarla(
+      {
+        durum: "passed",
+        asamalar: [],
+        mutasyonlar: [{ kod: "giris_karsilama_adi", ad: "Giriş: karşılama adı yanlış", sonuc: "yakalandi" }, { ad: "kodsuz" }],
+      },
+      false,
+    );
+    expect(bv.mutasyonlar).toEqual([{ kod: "giris_karsilama_adi", ad: "Giriş: karşılama adı yanlış", sonuc: "yakalandi" }]);
+  });
+
   it("B23: dal geride işaretli değilken de açık PR'da 'Dalı main ile güncelle' core'a gider", async () => {
     await oturumAc("muhendis");
     const u = userEvent.setup();
@@ -153,12 +184,12 @@ describe("Kod üretimi: ekranlar (örnek veri)", () => {
     await oturumAc("muhendis");
     const u = userEvent.setup();
     uygulama("/kod/scr-1?sekme=kirarak-dogrula");
-    expect(await screen.findByText(/Zayıf test: kırılmış uygulamada da yeşil kaldı\./)).toBeInTheDocument();
+    expect(await screen.findByText(/Zayıf test: testin doğruladığı alana uygun kural bozulduğu hâlde kırılmış uygulamada da yeşil kaldı\./)).toBeInTheDocument();
     await sekmeAc("Pull request");
     const kapi = screen.getByTestId("merge-kapisi");
     expect(kapi).toHaveTextContent("açık ✓");
     // Mock core gibi `merge_kabul_gerekli` gönderir; portal metni aynen gösterir.
-    expect(screen.getByTestId("merge-uyarilari")).toHaveTextContent("Zayıf test: kampanya kuralı bilerek bozulan uygulamada da yeşil kaldı (açık kabul gerekir).");
+    expect(screen.getByTestId("merge-uyarilari")).toHaveTextContent("Zayıf test: testin alanına uygun kural bilerek bozulan uygulamada da yeşil kaldı (açık kabul gerekir).");
     const dugme = screen.getByRole("button", { name: "Merge et" });
     expect(dugme).toHaveAttribute("aria-disabled", "true");
     expect(dugme).toHaveAttribute("title", "Önce uyarıyı kabul edin");

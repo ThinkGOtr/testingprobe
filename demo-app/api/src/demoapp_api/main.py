@@ -279,8 +279,8 @@ def login(istek: GirisIstegi, response: Response, s: SessionDep) -> dict:
         # Zamanlama farkıyla kullanıcı varlığını sızdırmamak için yine özet hesaplanır.
         parola_hash(istek.parola, "__yok__")
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, HATALI_GIRIS)
-    if not parola_dogru(istek.parola, bayi.parola_hash):
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, HATALI_GIRIS)
+    if not parola_dogru(istek.parola, bayi.parola_hash):  # B22: mesaj bu bayide bozulabilir
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, _hatali_giris(s, bayi))
     token = yeni_token()
     s.add(
         Oturum(
@@ -297,7 +297,7 @@ def login(istek: GirisIstegi, response: Response, s: SessionDep) -> dict:
         samesite="lax",
         path="/",
     )
-    return {"kullanici_adi": bayi.kullanici_adi, "ad": bayi.ad}
+    return _oturum_govdesi(s, bayi)
 
 
 @app.post("/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -310,8 +310,8 @@ def logout(s: SessionDep, bayi_oturum: Annotated[str | None, Cookie()] = None) -
 
 
 @app.get("/auth/me")
-def me(bayi: BayiDep) -> dict:
-    return {"kullanici_adi": bayi.kullanici_adi, "ad": bayi.ad}
+def me(bayi: BayiDep, s: SessionDep) -> dict:
+    return _oturum_govdesi(s, bayi)
 
 
 @app.get("/auth/session")
@@ -324,7 +324,7 @@ def session_probe(s: SessionDep, bayi_oturum: Annotated[str | None, Cookie()] = 
     bayi, _ = _oturumdaki_bayi(s, bayi_oturum)
     if bayi is None:
         return {"oturum": None}
-    return {"oturum": {"kullanici_adi": bayi.kullanici_adi, "ad": bayi.ad}}
+    return {"oturum": _oturum_govdesi(s, bayi)}
 
 
 @app.get("/products")
@@ -535,3 +535,16 @@ def bayi_gorunumu(s: Session, bayi: Bayi) -> tuple[str | None, set[int]]:
 from demoapp_api.asistan import router as asistan_router  # noqa: E402
 
 app.include_router(asistan_router)
+
+
+# --------------------------------------------------------------------------- B22 (dosya sonunda:
+# golden kanıt satır numaraları kaymasın, `test_sabit_satirlar`)
+def _oturum_govdesi(s: Session, bayi: Bayi) -> dict:
+    """Oturum yanıtı; `ad` kırma mutasyonuyla (`giris_karsilama_adi`) bu bayide bozulabilir."""
+    ad = faults.gorunen_ad(aktif_hata(s, bayi), bayi.ad, bayi.kullanici_adi)
+    return {"kullanici_adi": bayi.kullanici_adi, "ad": ad}
+
+
+def _hatali_giris(s: Session, bayi: Bayi) -> str:
+    """Hatalı parola mesajı; kırma mutasyonuyla (`giris_hata_mesaji`) bu bayide değişir."""
+    return faults.hatali_giris_mesaji(aktif_hata(s, bayi), HATALI_GIRIS)

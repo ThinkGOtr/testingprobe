@@ -418,7 +418,7 @@ gönderilir ve akış kapanır. Portal bunu alınca yeniden bağlanmaz, giriş e
 | GET | `/code/languages?platform=` | `code.generate` | Algılanan dil + dil seçenekleri (011 §2.3, K-T3, K-T8); her çağrı forge'u okur, yalnız üretimi başlatan role açık |
 | POST | `/code/ci-setup` `{platform: android\|ios, dil: kotlin\|swift, onizle?, parametreler{varsayilan_dal, uygulama_koku, hazirlik_betigi, node_surumu, izlenen_kok, gradle_modulu, test_paketi, emulator_api, xcode_proje, sema, ui_test_hedefi, runs_on, simulator, yapilandirma}}` | `code.ci_setup` | 014 müşteri CI kurulum PR'ı: iş `codegen.kurulum_pr` (worker, GitHub App kurulumu), taban dal forge `base_branch` (`TP_FORGE_CHECK_REF`). 200 `durum` acildi \| mevcut (kurulum dalında açık PR; yenisi açılmaz) \| gereksiz \| onizleme; 202 sürüyor; 409 `kurulum_pr_basarisiz`; 422 `kurulum_parametre` + `hatalar[]`. Denetim `musteri_ci.kurulum_pr_{acildi,mevcut,basarisiz}` |
 | GET | `/scripts` · `/scripts/{id}` · `/scripts/{id}/screenshots/{n}` | `code.read` | Üretilen test + PR + adım görüntüleri |
-| POST | `/scripts/{id}/break-verify` | `code.break_verify` | Kırarak doğrula (BREAK_CAMPAIGN) |
+| POST | `/scripts/{id}/break-verify` | `code.break_verify` | Kırarak doğrula (alana uygun mutasyon: BREAK_CAMPAIGN ya da TP_FAULT; yoksa `not_applicable`) |
 | POST | `/prs/{number}/merge` | `code.merge` | İnsan onaylı merge; yeşil CI + korumalı dal (merge kapısı). PR yazarı kuralı yok (K3) |
 | POST | `/prs/{number}/review` `{karar: degisiklik_iste\|reddet, ret_nedeni, icerik_hash, head_sha, not?}` | `code.review` | Script review reddi; `ret_nedeni` sabit taksonomiden (422) |
 | POST | `/prs/{number}/update-branch` | `code.review` | Geride kalan bot PR dalını main'e taşır (202) |
@@ -629,8 +629,13 @@ eski kısıt `NOT VALID` olarak yalnızca yeni satırlara uygulanır.
   MCP `--isolated` olduğundan ayrı oturum ajanın sayfasını göremez); çağrı ve görüntü modele/
   `tool_call`'a girmez.
 - `POST /scripts/{id}/break-verify` (`code.break_verify`) → 202; sonuç `passed` (yeşil → kırmızı → yeşil),
-  `weak` (kırılmada yeşil kaldı: `zayif_test`; kampanyayla ilgisiz testlerde beklenir) ya da `failed`
-  (koşu tamamlanamadı). Zayıf test kapı değil işarettir (TEKNIK-TASARIM §2 adım 6): `passed`
+  `weak` (alana uygun mutasyonların hepsinde yeşil kaldı: `zayif_test`), `failed` (koşu tamamlanamadı)
+  ya da `not_applicable` (B22, migrasyon 0064). Mutasyon testin doğruladığı page object metotlarından
+  seçilir (`codegen/kirma.py`: `step_mapping.po_metodu`, yoksa kaynak): kampanya `BREAK_CAMPAIGN`,
+  fiyat / minimum sipariş / giriş demo uygulamanın bayi kapsamlı `TP_FAULT` kodları (giriş kodları
+  `faults.KIRMA_KATALOGU`'ndadır, ekilmiş hata koşusunda yoktur); en çok 3 kırık koşu, biri assertion
+  ile kırınca durulur. Uygun mutasyon yoksa iş açılmaz, yanıt `durum: "not_applicable"`; zayıf sayılmaz
+  ama kanıt da yoktur (merge `onay_notu` ister). `break_verify.mutasyonlar[{kod, ad, sonuc}]`. Zayıf test kapı değil işarettir (TEKNIK-TASARIM §2 adım 6): `passed`
   değilse merge isteği `onay_notu` (açık insan kabulü; `review.gerekce` + `codegen.merge_acknowledged`)
   ister; kırma sürerken merge reddedilir. Üç aşama ayrı koşulardır (`run.tetik='break_verify'`).
 - `POST /prs/{number}/merge {icerik_hash, head_sha}` (`code.merge`): insan onayı (review `merge`)

@@ -21,7 +21,9 @@ Akış (üretim başına bir script, bir PR; dal `tp/case-<case uuid>`, yeniden 
      Dal politikası: her üretim forge'da olmayan yeni bir dala, sembol tablosunun alındığı main
      commit'inden yazılır; önceki üretimin PR'ı kapatılır (forge kapatamıyorsa yorum yazılır ve
      `sync_prs` o PR'ı izlemeye devam eder). Aynı PR yeniden kullanılmaz.
-3. `start_break_verify` + `run_break_verify`: `BREAK_CAMPAIGN` ile kırmızı (değilse "zayıf test"),
+3. `start_break_verify` + `run_break_verify`: testin alanına uygun mutasyonla (`kirma.py`; kampanya
+   `BREAK_CAMPAIGN`, diğerleri `TP_FAULT`) kırmızı (değilse "zayıf test"; uygun mutasyon yoksa
+   `not_applicable` — zayıf sayılmaz),
    sonra kırılmasız yeşil; zaman çizelgesi `script.kirma_dogrulama` + `script_kontrol`.
 4. `request_merge` + `run_merge`: insan onayı (`review` merge, görülen içerik hash'i) + head sha
    bağı; worker `ForgePort.merge_pr(actor=<insan>, expected_head_sha=…)`; zorunlu kontroller
@@ -79,6 +81,7 @@ from tp_core.events.bus import publish_tx
 from tp_core.features.codegen import checks as kontroller
 from tp_core.features.codegen import depo as depolar
 from tp_core.features.codegen import dil_algila, diller
+from tp_core.features.codegen import kirma as kirma_secimi
 from tp_core.features.codegen import platform as platformlar
 from tp_core.features.codegen import render as render_modulu
 from tp_core.features.codegen.browser import (
@@ -2550,6 +2553,7 @@ def _kosu_kaydet(
     hata: str | None = None,
     platform: str = platformlar.WEB,
     dil: str | None = None,
+    fault: str | None = None,
 ) -> str | None:
     """Kontrol koşusunu `run` satırı olarak kaydeder (tetik `local_check` | `break_verify`) ve
     JUnit/JSON raporunu CI yoluyla aynı ayrıştırıcıdan `test_result`'a işler. `run.id` döner.
@@ -2576,7 +2580,9 @@ def _kosu_kaydet(
                 ortam={
                     "retries": 0,
                     "repeat_each": repeat_each,
-                    "break_campaign": kirma,
+                    "break_campaign": kirma and fault is None,
+                    # B22: kırma mutasyonu (`TP_FAULT`); kampanya kırılmasında None.
+                    **({"fault": fault} if fault else {}),
                     "isteyen": "system",
                     "ref": None,
                     "codegen_tur": tur,
@@ -2642,6 +2648,7 @@ def _kontrol(
     pr_no: int | None = None,
     platform: str = platformlar.WEB,
     dil: str | None = None,
+    fault: str | None = None,
 ) -> tuple[Siniflama, bool]:
     """toolchain-worker `/check` → (sınıf, atlandı mı). Sonuç `script_kontrol`'e ve `run`'a yazılır.
 
@@ -2664,15 +2671,17 @@ def _kontrol(
     report: Mapping[str, Any] | None = None
     baslama = datetime.now(UTC)
     try:
+        # B22: `fault` verilirse kırılma kampanya bayrağı yerine o mutasyonla (`TP_FAULT`) yapılır.
         report = client.check(
             sha,
             [test_file],
             repeat_each=repeat_each,
             retries=0,
-            break_campaign=kirma,
+            break_campaign=kirma and fault is None,
             run_id=toolchain_run_id,
             keep=True,
             **toolchain_hedefi(platform, dil),
+            **({"fault": fault} if fault else {}),
         )
         sinif = classify(report)
         sure = report.get("duration_ms")
@@ -2695,8 +2704,9 @@ def _kontrol(
     run_uuid = None
     if not atlandi:
         run_uuid = _kosu_kaydet(
-            sid, sha, tur, kirma, repeat_each, pr_no, report, baslama, sinif.hata, platform, dil
-        )
+            sid, sha, tur, kirma, repeat_each, pr_no, report, baslama, sinif.hata, platform, dil,
+            fault,
+        )  # fmt: skip
     kayit_sinifi = kirma_sinifi(sinif) if kirma else sinif
     with session_scope() as s:
         _basarisizi_esle(s, sid, kayit_sinifi.basarisiz)
@@ -3833,6 +3843,34 @@ def start_break_verify(session: Session, sid: uuid.UUID, user: Principal) -> dic
         if _job_bitti(session, is_id) is None:
             raise WorkflowError("Kırarak doğrulama zaten sürüyor")
         cg.break_durum = "failed"  # önceki iş worker dışında yarıda kaldı; yeniden başlatılır
+    # B22: testin doğruladığı alana uygun mutasyon yoksa kırarak doğrulama uygulanamaz: iş açılmaz,
+    # test "zayıf" sayılmaz (önceden tek mutasyon BREAK_CAMPAIGN'dı; giriş testi yeşil kalıp
+    # yanıltıcı "Zayıf test" rozeti alıyordu).
+    mutasyonlar = kirma_secimi.script_mutasyonlari(session, sid, sc.icerik)
+    if not mutasyonlar:
+        neden = _uygulanamaz_nedeni()
+        cg.break_durum = "not_applicable"
+        sc.zayif_test = False
+        sc.kirma_dogrulama = {
+            "durum": "not_applicable",
+            "head_sha": sc.head_sha,
+            "baslatan": user.kullanici_adi,
+            "neden": neden,
+            "mutasyonlar": [],
+            "asamalar": [],
+        }
+        audit_on_commit(
+            session,
+            user.kullanici_adi,
+            "codegen.break_verified",
+            f"script:{sid}",
+            {"durum": "not_applicable", "neden": neden, "head_sha": sc.head_sha},
+        )
+        _olay(
+            session, "codegen.break_verify",
+            {"script_id": sid, "durum": "not_applicable", "asama": None},
+        )  # fmt: skip
+        return {"job_id": None, "workflow_id": None, "durum": "not_applicable", "mesaj": neden}
     # Üç aşamanın üçü de bu doğrulamada, aynı commit'te koşar: bayraksız başlangıç (yeşil olmalı)
     # önceki yerel kontrolden ödünç alınmaz.
     cg.break_durum = "running"
@@ -3841,6 +3879,9 @@ def start_break_verify(session: Session, sid: uuid.UUID, user: Principal) -> dic
         "head_sha": sc.head_sha,
         "baslatan": user.kullanici_adi,
         "asamalar": [_asama("baseline"), _asama("broken"), _asama("restored")],
+        "mutasyonlar": [
+            {"kod": k, "ad": kirma_secimi.ad(k), "sonuc": "pending"} for k in mutasyonlar
+        ],
     }
     job_id = enqueue(
         session.connection(),
@@ -3854,15 +3895,37 @@ def start_break_verify(session: Session, sid: uuid.UUID, user: Principal) -> dic
         user.kullanici_adi,
         "codegen.break_verify_requested",
         f"script:{sid}",
-        {"head_sha": sc.head_sha, "job_id": job_id},
+        {"head_sha": sc.head_sha, "job_id": job_id, "mutasyonlar": mutasyonlar},
     )
     _olay(session, "codegen.break_verify", {"script_id": sid, "durum": "running", "asama": None})
+    adlar = ", ".join(kirma_secimi.ad(k) for k in mutasyonlar)
     return {
         "job_id": job_id,
         "workflow_id": None,
         "durum": "started",
-        "mesaj": "Kırarak doğrulama başlatıldı (BREAK_CAMPAIGN → kırmızı beklenir, sonra yeşil).",
+        "mesaj": f"Kırarak doğrulama başlatıldı ({adlar} → kırmızı beklenir, sonra yeşil).",
     }
+
+
+def _uygulanamaz_nedeni() -> str:
+    return (
+        "Kırarak doğrulama uygulanamaz: testin doğruladığı uygulama alanı için tanımlı mutasyon "
+        "yok (ör. yalnız sayfa/yönlendirme doğrulaması). Test zayıf sayılmaz; hata yakalama kanıtı "
+        "da yoktur."
+    )
+
+
+def _mutasyon_guncelle(sid: uuid.UUID, kod: str, sonuc: str) -> None:
+    with session_scope() as s:
+        sc = s.get(Script, sid, with_for_update=True)
+        if sc is None:
+            return
+        kd = dict(sc.kirma_dogrulama or {})
+        kd["mutasyonlar"] = [
+            {**m, "sonuc": sonuc} if m.get("kod") == kod else dict(m)
+            for m in kd.get("mutasyonlar") or []
+        ]
+        sc.kirma_dogrulama = kd
 
 
 def _bv_guncelle(sid: uuid.UUID, asama: str, sonuc: str, run_id: str | None) -> None:
@@ -3916,7 +3979,9 @@ def _kirma_karari(kirik: Siniflama, yesil: Siniflama, atlandi: bool) -> tuple[st
         kotu = yesil if yesil.sinif != "gecti" else kirik
         return "failed", f"Kırarak doğrulama tamamlanamadı: {kotu.aciklama}"
     if kirik.sinif == "gecti":
-        return "weak", "Uygulama kırıldığında test yeşil kaldı: zayıf test."
+        return "weak", (
+            "Uygulama (testin alanına uygun mutasyonla) kırıldığında test yeşil kaldı: zayıf test."
+        )
     if kirik.sinif == "defect_adayi" and kirik.kirmizi_ok is False:
         # Uygulama (Java) koşusu: test-runner'ın kırmızı denetimi (≥1 kırmızı, her kırmızı
         # assertion; KirmiziDenetimi) çekirdeğin sınıfıyla çelişiyorsa kanıt sayılmaz.
@@ -3944,6 +4009,12 @@ def _break_verify(ctx: JobContext, engine: Engine) -> dict[str, Any]:
         else:
             durum, neden = "", ""
             test_file = e2e_goreli(sc.dosya_yolu, sc.platform, sc.dil)
+        kayitli = [
+            str(m.get("kod"))
+            for m in (sc.kirma_dogrulama or {}).get("mutasyonlar") or []
+            if m.get("kod")
+        ]
+        mutasyonlar = kayitli or kirma_secimi.script_mutasyonlari(s, sid, sc.icerik)
         pr_no = sc.pr_no
         depo = sc.depo or ""
         platform = sc.platform or platformlar.WEB
@@ -3951,27 +4022,45 @@ def _break_verify(ctx: JobContext, engine: Engine) -> dict[str, Any]:
     if test_file:
         yerel_forge = _yerel_forge_mu(_forge_depo(depo, platform))
 
-        def kos(asama: str, tur: str, kirma: bool) -> tuple[Siniflama, bool]:
+        def kos(
+            asama: str, tur: str, kirma: bool, fault: str | None = None
+        ) -> tuple[Siniflama, bool]:
             # Aşama sonucu koşunun rengidir: kırık koşuda "failed" (kırmızı) beklenen kanıttır.
             _bv_guncelle(sid, asama, "running", None)
             sinif, atl = _kontrol(
                 engine, sid, head, test_file, tur, kirma=kirma, repeat_each=1,
-                yerel_forge=yerel_forge, pr_no=pr_no, platform=platform, dil=dil,
+                yerel_forge=yerel_forge, pr_no=pr_no, platform=platform, dil=dil, fault=fault,
             )  # fmt: skip
             _bv_guncelle(sid, asama, "passed" if sinif.sinif == "gecti" else "failed", sinif.run_id)
             return sinif, atl
 
-        taban, atl0 = kos("baseline", "break_baseline", False)
-        if atl0 or taban.sinif != "gecti":
-            durum = "failed"
-            neden = (
-                "Kırarak doğrulama tamamlanamadı: bayraksız başlangıç koşusu yeşil değil "
-                f"({taban.aciklama})"
-            )
+        if not mutasyonlar:
+            durum, neden = "not_applicable", _uygulanamaz_nedeni()
         else:
-            kirik, atl1 = kos("broken", "break_red", True)
-            yesil, atl2 = kos("restored", "break_green", False)
-            durum, neden = _kirma_karari(kirik, yesil, atl1 or atl2)
+            taban, atl0 = kos("baseline", "break_baseline", False)
+            if atl0 or taban.sinif != "gecti":
+                durum = "failed"
+                neden = (
+                    "Kırarak doğrulama tamamlanamadı: bayraksız başlangıç koşusu yeşil değil "
+                    f"({taban.aciklama})"
+                )
+            else:
+                # B22: alana uygun mutasyonlar sırayla; biri testi assertion ile kırınca durulur.
+                # Hepsinde yeşil kalırsa (ilgili kural bozulduğu hâlde) test zayıftır.
+                kirik, atl1 = Siniflama("ortam", "error", "kırık koşu yapılmadı"), True
+                for kod in mutasyonlar:
+                    bc, fault = kirma_secimi.toolchain_secenekleri(kod)
+                    kirik, atl1 = kos("broken", "break_red", True, None if bc else fault)
+                    yakaladi = kirik.sinif == "defect_adayi" and kirik.kirmizi_ok is not False
+                    _mutasyon_guncelle(
+                        sid, kod, "yakalandi" if yakaladi else (
+                            "yesil" if kirik.sinif == "gecti" else "hata"
+                        ),
+                    )  # fmt: skip
+                    if atl1 or kirik.sinif != "gecti":
+                        break
+                yesil, atl2 = kos("restored", "break_green", False)
+                durum, neden = _kirma_karari(kirik, yesil, atl1 or atl2)
     with session_scope() as s:
         sc, cg = _yukle(s, sid, lock=True)
         if sc.head_sha != head:
@@ -3985,6 +4074,8 @@ def _break_verify(ctx: JobContext, engine: Engine) -> dict[str, Any]:
         cg.break_durum = durum
         kd = dict(sc.kirma_dogrulama or {})
         kd.update(durum=durum, neden=neden)
+        if durum == "not_applicable":
+            kd["asamalar"] = []
         sc.kirma_dogrulama = kd
         sc.zayif_test = durum == "weak"
         audit_on_commit(
@@ -4036,7 +4127,13 @@ def merge_kabul_gerekceleri(sc: Script, cg: ScriptCodegen) -> list[str]:
     bv = cg.break_durum
     if bv == "weak" or sc.zayif_test:
         return [
-            "Zayıf test: kampanya kuralı bilerek bozulan uygulamada da yeşil kaldı (açık kabul gerekir)."
+            "Zayıf test: testin alanına uygun kural bilerek bozulan uygulamada da yeşil kaldı "
+            "(açık kabul gerekir)."
+        ]
+    if bv == "not_applicable":
+        return [
+            "Kırarak doğrulama uygulanamaz (testin alanı için mutasyon yok): zayıf test değil, ama "
+            "hata yakalama kanıtı da yok (açık kabul gerekir)."
         ]
     if bv == "failed":
         return ["Kırarak doğrulama tamamlanamadı: testin hata yakaladığına dair kanıt yok."]

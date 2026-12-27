@@ -554,3 +554,50 @@ def test_kampanya_tek_bedava_kurali_min_1_adet_bolu_6():
         assert (faults.bedava_adet(adet, "kampanya_tek_bedava") != faults.bedava_adet(adet)) == (
             adet >= 12
         )
+
+
+# ------------------------------------------------------------- B22: kırma mutasyonları (giriş)
+
+
+def test_kirma_mutasyonlari_ekilmis_hata_katalogunda_yok(client):
+    """Giriş mutasyonları yalnız kırarak doğrulama içindir: `/test/faults` (ekilmiş hata koşusu)
+    onları listelemez, ama `/test/break` kabul eder."""
+    kodlar = {h["kod"] for h in client.get("/test/faults", headers=TEST_HEADERS).json()["hatalar"]}
+    assert kodlar == set(ANALIZ_KODLARI)
+    assert {"giris_hata_mesaji", "giris_karsilama_adi"} == faults.KIRMA_KODLARI
+    assert not faults.KIRMA_KODLARI & faults.KODLAR
+    for kod in faults.KIRMA_KODLARI:
+        assert faults.gecerli(kod)
+        assert _hata(client, "bayi1", kod).status_code == 200
+
+
+def test_giris_hata_mesaji_yalniz_o_bayide(client):
+    yanlis = {"parola": "YanlisParola1"}
+    assert _hata(client, "bayi1", "giris_hata_mesaji").status_code == 200
+    r1 = client.post("/auth/login", json={"kullanici_adi": "bayi1", **yanlis})
+    assert r1.status_code == 401 and r1.json()["detail"] == "Giriş yapılamadı"
+    r2 = client.post("/auth/login", json={"kullanici_adi": "bayi2", **yanlis})
+    assert r2.json()["detail"] == "Kullanıcı adı veya parola hatalı"
+    # Doğru parolayla giriş etkilenmez.
+    assert giris(client, "bayi1").status_code == 200
+    _hata(client, "bayi1", None)
+    r3 = client.post("/auth/login", json={"kullanici_adi": "bayi1", **yanlis})
+    assert r3.json()["detail"] == "Kullanıcı adı veya parola hatalı"
+
+
+def test_giris_karsilama_adi_yalniz_o_bayide(client):
+    normal = giris(client, "bayi1").json()["ad"]
+    assert normal != "bayi1"
+    assert _hata(client, "bayi1", "giris_karsilama_adi").status_code == 200
+    client.cookies.clear()
+    assert giris(client, "bayi1").json() == {"kullanici_adi": "bayi1", "ad": "bayi1"}
+    assert client.get("/auth/me").json()["ad"] == "bayi1"
+    assert client.get("/auth/session").json()["oturum"]["ad"] == "bayi1"
+    client.cookies.clear()
+    assert giris(client, "bayi2").json()["ad"] != "bayi2"
+
+
+def test_giris_mutasyonu_test_modu_kapaninca_etkisiz(client, monkeypatch):
+    assert _hata(client, "bayi1", "giris_karsilama_adi").status_code == 200
+    monkeypatch.delenv("DEMOAPP_TEST_MODE")
+    assert giris(client, "bayi1").json()["ad"] != "bayi1"

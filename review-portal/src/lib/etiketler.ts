@@ -229,7 +229,7 @@ export function scriptUretiliyor(d: ScriptDurumu): boolean {
 
 /** Kırarak doğrulamada yeşil kalan (`weak` / `zayif_test`) testin liste ipucu. */
 export const ZAYIF_TEST_ACIKLAMA =
-  "Kasıtlı kampanya kırılması bu testi kırmızıya çevirmedi. Kampanya dışı davranışı (ör. sepet sayacı, minimum sipariş) doğrulayan testte beklenir; kampanya testinde zayıf test demektir. Merge engellenmez, açık insan kabulü ister.";
+  "Testin doğruladığı alana uygun kasıtlı kırma (ör. kampanya, fiyat, minimum sipariş, giriş) bu testi kırmızıya çevirmedi: zayıf test. Merge engellenmez, açık insan kabulü ister.";
 
 /**
  * Durumdan ayrı, türetilmiş script işareti: `pr_open` iken kırarak doğrulama sonucu.
@@ -242,7 +242,8 @@ export function scriptIsareti(s: {
   pr: { durum: string; ci: string | null } | null;
 }): { etiket: string; ton: Ton; aciklama?: string } | null {
   // Zayıf test bir işarettir, kapı değil (TEKNIK-TASARIM §2 adım 6): uyarı tonunda. Liste kopyası
-  // olguyu söyler ("kırma etkilemedi"): BREAK_CAMPAIGN yalnızca kampanyayı bozar; kampanya dışı
+  // olguyu söyler ("kırma etkilemedi"). B22: kırma testin alanına uygun mutasyonla yapılır; uygun
+  // mutasyon yoksa durum `not_applicable`dır (işaret yok, zayıf sayılmaz). Eski kayıtlarda kampanya dışı
   // testlerde (sepet sayacı, minimum sipariş) bu beklenir, "AI zayıf test yazdı" anlamına gelmez.
   if (s.zayif_test || s.break_verify.durum === "weak") return { etiket: "Kırma etkilemedi", ton: "uyari", aciklama: ZAYIF_TEST_ACIKLAMA };
   if (s.durum === "pr_open" && s.pr?.durum === "open" && s.pr.ci === "passed" && s.break_verify.durum === "passed") {

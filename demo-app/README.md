@@ -155,7 +155,10 @@ Birim ve entegrasyon testleri `api/tests/test_asistan.py` (model sahte istemciyl
     sonunda kapatır (token gerekir). Her iki modda aynı yol; API sürecine env geçirilmez.
   - `TP_FAULT=<kod>` (`^[a-z0-9_]{1,40}$`): aynı yerde `/test/break {hata: kod}` açılır, test
     sonunda `{hata: null}` ile kaldırılır (token gerekir). `BREAK_CAMPAIGN=1` ile birlikteyse
-    `TP_FAULT` geçerlidir. Java (`e2e-app`, `TestTabani`) aynı kuralı uygular.
+    `TP_FAULT` geçerlidir. Java (`e2e-app`, `TestTabani`) aynı kuralı uygular. Kod, ekilmiş hata
+    kataloğundan (`faults.KATALOG`) ya da yalnız kırarak doğrulama için tanımlı giriş
+    mutasyonlarından (`faults.KIRMA_KATALOGU`: `giris_hata_mesaji`, `giris_karsilama_adi`; B22)
+    olabilir; ikincisi `GET /test/faults`'ta listelenmez.
   `signedInTest` API ile oturum açar.
   Üretilen testler de bu fikstürleri kullanır (bkz. "Üretilen testler için sözleşme").
 - `dealers` (bayi seçimi, sabitleme ve kilit), `page-objects` (yukarıda), `login`, `cart`, `order`, `mobile` (390 px: sepet satırı tutarı ve "Kaldır" kaydırmasız görünür), `a11y` (`@axe-core/playwright`, ihlaller ek olarak; yalnızca

@@ -107,13 +107,48 @@ KATALOG: tuple[Hata, ...] = (
 
 KODLAR: frozenset[str] = frozenset(h.kod for h in KATALOG)
 
+
+# --------------------------------------------------------------------------- kırma mutasyonları
+# B22: yalnız "kırarak doğrula" (tek testi kırık uygulamada koşturma) için, uygulama alanına göre
+# seçilen ek mutasyonlar. Ekilmiş hata koşusunun kataloğunda (`KATALOG`, `GET /test/faults`,
+# `rules/hata-katalogu.yaml`) YOKTUR: o koşunun kapsam oranını değiştirmezler. Aynı uçla
+# (`POST /test/break {hata}`) bayi bazında açılır; `TP_FAULT=<kod>` ile koşucu fixture'ı uygular.
+GIRIS_HATA_MESAJI = "giris_hata_mesaji"
+GIRIS_KARSILAMA_ADI = "giris_karsilama_adi"
+HATALI_GIRIS_BOZUK = "Giriş yapılamadı"
+
+
+@dataclass(frozen=True)
+class KirmaMutasyonu:
+    kod: str
+    ad: str
+    aciklama: str
+
+
+KIRMA_KATALOGU: tuple[KirmaMutasyonu, ...] = (
+    KirmaMutasyonu(
+        GIRIS_HATA_MESAJI,
+        "Giriş: hatalı parola mesajı değişir",
+        f'Bu bayi hatalı parolayla girişte "{HATALI_GIRIS_BOZUK}" görür (doğrusu: "Kullanıcı '
+        'adı veya parola hatalı").',
+    ),
+    KirmaMutasyonu(
+        GIRIS_KARSILAMA_ADI,
+        "Giriş: karşılama adı yanlış",
+        "Girişten sonra bayi adı yerine kullanıcı adı gösterilir (oturum yanıtlarındaki `ad`).",
+    ),
+)
+
+KIRMA_KODLARI: frozenset[str] = frozenset(m.kod for m in KIRMA_KATALOGU)
+
 _MIN_SIPARIS = {MIN_SIPARIS_500: Decimal("500.00"), MIN_SIPARIS_1000: Decimal("1000.00")}
 _FIYAT = {FIYAT_P004_31: ("P-004", Decimal("31.00"))}
 _KAMPANYA_URUNU = {KAMPANYA_URUNU_P002: "P-002"}
 
 
 def gecerli(kod: str | None) -> bool:
-    return kod in KODLAR
+    """`/test/break` kabul eder mi: ekilmiş hata ya da kırma mutasyonu (B22)."""
+    return kod in KODLAR or kod in KIRMA_KODLARI
 
 
 def katalog_json() -> list[dict[str, str]]:
@@ -121,7 +156,8 @@ def katalog_json() -> list[dict[str, str]]:
 
 
 def bilinmeyen_kod_mesaji(kod: str) -> str:
-    return f"Bilinmeyen hata kodu: '{kod}'. Geçerli kodlar: {', '.join(h.kod for h in KATALOG)}"
+    kodlar = [h.kod for h in KATALOG] + [m.kod for m in KIRMA_KATALOGU]
+    return f"Bilinmeyen hata kodu: '{kod}'. Geçerli kodlar: {', '.join(kodlar)}"
 
 
 def satir_hatasi(satir) -> str | None:
@@ -173,3 +209,14 @@ def fiyat(hata: str | None, urun_kod: str, gercek: Decimal) -> Decimal:
 def kampanya_urunu(hata: str | None) -> str | None:
     """Kampanyalı ürün ezilmişse ürün kodu; değilse None (kampanya tablosu geçerlidir)."""
     return _KAMPANYA_URUNU.get(hata) if hata else None
+
+
+# --------------------------------------------------------------------------- kırma (giriş)
+def hatali_giris_mesaji(hata: str | None, normal: str) -> str:
+    """Hatalı parola yanıtının mesajı (normal: `main.HATALI_GIRIS`)."""
+    return HATALI_GIRIS_BOZUK if hata == GIRIS_HATA_MESAJI else normal
+
+
+def gorunen_ad(hata: str | None, ad: str, kullanici_adi: str) -> str:
+    """Oturum yanıtlarında bayinin görünen adı (normal: bayi adı)."""
+    return kullanici_adi if hata == GIRIS_KARSILAMA_ADI else ad

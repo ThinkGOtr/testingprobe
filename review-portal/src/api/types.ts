@@ -1295,9 +1295,21 @@ export interface MergeGirdisi {
 
 export type BreakAsamasi = "baseline" | "broken" | "restored";
 
+/** B22: kırarak doğrulamada denenen mutasyon (`break_campaign` ya da demo uygulama `TP_FAULT` kodu). */
+export interface KirmaMutasyonu {
+  kod: string;
+  ad: string;
+  sonuc: "pending" | "yakalandi" | "yesil" | "hata";
+}
+
 export interface BreakVerify {
-  /** `failed`: doğrulama tamamlanamadı (ör. bayraksız koşu kırmızı ya da ortam hatası). */
-  durum: "not_started" | "running" | "passed" | "weak" | "failed";
+  /**
+   * `failed`: doğrulama tamamlanamadı (ör. bayraksız koşu kırmızı ya da ortam hatası).
+   * `not_applicable` (B22): testin alanına uygun mutasyon yok — koşu yapılmaz, zayıf sayılmaz.
+   */
+  durum: "not_started" | "running" | "passed" | "weak" | "failed" | "not_applicable";
+  /** B22: alana göre seçilen mutasyonlar ve sonuçları (core gönderirse). */
+  mutasyonlar?: KirmaMutasyonu[];
   /** Tamamlanamadıysa ya da zayıfsa core'un nedeni. */
   neden?: string | null;
   asamalar: {

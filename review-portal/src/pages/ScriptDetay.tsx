@@ -44,6 +44,15 @@ const SONUC = {
  * yerel kontrol ve kırarak doğrulama koşuları toolchain etiketiyle (cg-…) kalır ve koşu kaydı/artefakt
  * ucu yoktur: etiket düz metin gösterilir (422 veren bağlantı üretilmez).
  */
+
+/** B22: mutasyon koşusunun sonucu (core `break_verify.mutasyonlar[].sonuc`). */
+const MUTASYON_SONUCU: Record<"pending" | "yakalandi" | "yesil" | "hata", string> = {
+  pending: "Bekliyor",
+  yakalandi: "Test kırıldı ✓",
+  yesil: "Yeşil kaldı",
+  hata: "Koşu hatası",
+};
+
 export function KosuBaglantisi({ id, etiket }: { id: string; etiket?: string }) {
   if (kosuKimligiMi(id)) {
     return (
@@ -956,7 +965,9 @@ export function ScriptDetay() {
           ? "Geçti: test hata yakalıyor."
           : s.break_verify.durum === "weak" || s.zayif_test
             ? "Zayıf test: kırılmış uygulamada yeşil kaldı."
-            : s.break_verify.durum === "failed"
+            : s.break_verify.durum === "not_applicable"
+              ? "Uygulanamaz: testin alanı için mutasyon yok (zayıf test değil)."
+              : s.break_verify.durum === "failed"
               ? "Tamamlanamadı; yeniden deneyin."
               : prBirlesti
                 ? "Yapılmadı (merge öncesi zorunlu değildi; kabul notu denetimde)."
@@ -1355,7 +1366,9 @@ export function ScriptDetay() {
           <strong>Durum:</strong> {kirmaDurumu}
         </p>
         <p className="soluk kucuk">
-          Koşunun bayisi için kampanya kuralı BREAK_CAMPAIGN ile bozulur (diğer bayiler ve ajan etkilenmez); test kırmızıya dönmezse "zayıf test" sayılır.
+          Koşunun bayisi için testin doğruladığı alana uygun kural bilerek bozulur (kampanya: BREAK_CAMPAIGN; giriş, fiyat, minimum sipariş: bayi
+          kapsamlı mutasyon — diğer bayiler ve ajan etkilenmez); test kırmızıya dönmezse "zayıf test" sayılır. Alana uygun mutasyon yoksa
+          sonuç "uygulanamaz"dır.
         </p>
         {canliOrtam && !prBirlesti && (
           <Uyari ton="uyari" baslik={ortamMetni("canliKapaliBaslik")} id="kirma-canli-neden">
@@ -1372,9 +1385,29 @@ export function ScriptDetay() {
         {s.break_verify.durum === "passed" && <Uyari ton="basari">Test hata yakalıyor ✓</Uyari>}
         {(s.zayif_test || s.break_verify.durum === "weak") && (
           <Uyari ton="uyari">
-            Zayıf test: kırılmış uygulamada da yeşil kaldı. BREAK_CAMPAIGN yalnızca kampanya kuralını bozar; kampanya dışı davranışı doğrulayan testte
-            bu beklenir. Merge engellenmez, kabul notu denetime yazılır.
+            Zayıf test: testin doğruladığı alana uygun kural bozulduğu hâlde kırılmış uygulamada da yeşil kaldı. Merge engellenmez, kabul notu
+            denetime yazılır.
           </Uyari>
+        )}
+        {s.break_verify.durum === "not_applicable" && !s.zayif_test && (
+          <div data-testid="kirma-uygulanamaz">
+            <Uyari ton="bilgi" baslik="Kırarak doğrulama uygulanamaz">
+              {s.break_verify.neden ?? "Testin doğruladığı uygulama alanı için tanımlı mutasyon yok."} Bu bir zayıf test işareti değildir ve
+              metriklerde zayıf sayılmaz; merge için açık kabul notu istenir.
+            </Uyari>
+          </div>
+        )}
+        {s.break_verify.mutasyonlar && s.break_verify.mutasyonlar.length > 0 && (
+          <ul className="duz-liste kucuk" aria-label="Denenen mutasyonlar" data-testid="kirma-mutasyonlar">
+            {s.break_verify.mutasyonlar.map((m) => (
+              <li key={m.kod}>
+                <Cip ton={m.sonuc === "yakalandi" ? "basari" : m.sonuc === "yesil" ? "uyari" : m.sonuc === "hata" ? "hata" : "notr"} boyut="kucuk">
+                  {MUTASYON_SONUCU[m.sonuc]}
+                </Cip>{" "}
+                {m.ad}
+              </li>
+            ))}
+          </ul>
         )}
         {s.break_verify.durum === "failed" && (
           <Uyari ton="uyari">

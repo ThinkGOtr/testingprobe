@@ -14,6 +14,7 @@ import type {
   AjanAdimi,
   BreakAsamasi,
   BreakVerify,
+  KirmaMutasyonu,
   CheckDurumu,
   DilEngeli,
   DilSecenegi,
@@ -235,6 +236,10 @@ export function kirmaUyarla(x: unknown, zayif: boolean): BreakVerify {
   }
   const ham = metin(ilk(b, "durum", "sonuc", "status")).toLowerCase();
   let durum: BreakVerify["durum"] = "not_started";
+  if (ham === "not_applicable" && !zayif) {
+    // B22: uygun mutasyon yok — aşama yok, zayıf değil.
+    return { durum: "not_applicable", asamalar: [], neden: metinYaDaNull(b.neden), mutasyonlar: mutasyonlarUyarla(b.mutasyonlar) };
+  }
   if (zayif || ["weak", "zayif", "zayıf", "zayif_test"].includes(ham)) durum = "weak";
   else if (["passed", "yakaliyor", "caught", "ok", "gecti"].includes(ham)) durum = "passed";
   else if (["running", "calisiyor", "kosuyor", "queued", "started"].includes(ham)) durum = "running";
@@ -244,7 +249,21 @@ export function kirmaUyarla(x: unknown, zayif: boolean): BreakVerify {
     const [b0, b1, b2] = asamalar;
     durum = b0.sonuc === "passed" && b1.sonuc === "failed" && b2.sonuc === "passed" ? "passed" : b1.sonuc === "passed" ? "weak" : "not_started";
   }
-  return { durum, asamalar, neden: metinYaDaNull(b.neden) };
+  const mutasyonlar = mutasyonlarUyarla(b.mutasyonlar);
+  return { durum, asamalar, neden: metinYaDaNull(b.neden), ...(mutasyonlar.length ? { mutasyonlar } : {}) };
+}
+
+const MUTASYON_SONUCLARI = new Set(["pending", "yakalandi", "yesil", "hata"]);
+
+/** B22: core `break_verify.mutasyonlar` (`{kod, ad, sonuc}`); bozuk öğe atlanır. */
+function mutasyonlarUyarla(ham: unknown): KirmaMutasyonu[] {
+  return dizi(ham)
+    .filter((m) => metin(m.kod))
+    .map((m) => ({
+      kod: metin(m.kod),
+      ad: metin(m.ad) || metin(m.kod),
+      sonuc: (MUTASYON_SONUCLARI.has(metin(m.sonuc)) ? metin(m.sonuc) : "pending") as KirmaMutasyonu["sonuc"],
+    }));
 }
 
 // ------------------------------------------------------------------ Ajan adımları ve eşleme
