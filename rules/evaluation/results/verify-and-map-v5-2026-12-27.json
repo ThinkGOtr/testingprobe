@@ -1,0 +1,586 @@
+{
+  "bundle": "verify-and-map",
+  "version": 5,
+  "date": "2026-12-27",
+  "model": "claude-sonnet-5-5",
+  "provider": "anthropic",
+  "mode": "live",
+  "passed": 9,
+  "total": 9,
+  "runs": 1,
+  "cases": [
+    {
+      "id": "tpd-1-c3",
+      "ok": true,
+      "failures": [],
+      "output": {
+        "step_mapping": [
+          {
+            "step_id": "S1",
+            "po": "LoginPage",
+            "method": "goto",
+            "args": [],
+            "verified": true,
+            "evidence_ref": "/giris açıldı; textbox 'Kullanıcı adı' (login-username) ve giriş formu görüldü"
+          },
+          {
+            "step_id": "S2",
+            "po": "LoginPage",
+            "method": "login",
+            "args": [
+              "bayi1",
+              "Demo123!"
+            ],
+            "verified": true,
+            "evidence_ref": "login-username, login-password dolduruldu, button 'Giriş yap' (login-submit) ile /katalog açıldı; oturum 'Doğrulama Bayi' (doğrulama bayisi)"
+          },
+          {
+            "step_id": "S3",
+            "po": "CatalogPage",
+            "method": "addToCart",
+            "args": [
+              "P-001",
+              6
+            ],
+            "verified": true,
+            "evidence_ref": "qty-input-P-001 = 6, product-card-P-001 içinde add-to-cart tıklandı; '6 adet sepete eklendi.' ve sepet sayacı 6"
+          },
+          {
+            "step_id": "S4",
+            "po": "CatalogPage",
+            "method": "openCart",
+            "args": [],
+            "verified": true,
+            "evidence_ref": "link 'Sepet' (nav-cart) tıklandı, URL /sepet; P-001 adet 6, bedava 1, ara toplam 150,00 TL, indirim −25,00 TL, toplam 125,00 TL"
+          }
+        ],
+        "expects": [
+          {
+            "po": "CartPage",
+            "method": "expectLineQuantity",
+            "args": [
+              "P-001",
+              6
+            ]
+          },
+          {
+            "po": "CartPage",
+            "method": "expectFreeQuantity",
+            "args": [
+              "P-001",
+              1
+            ]
+          },
+          {
+            "po": "CartPage",
+            "method": "expectSubtotal",
+            "args": [
+              "150,00 TL"
+            ]
+          },
+          {
+            "po": "CartPage",
+            "method": "expectDiscount",
+            "args": [
+              "25,00 TL"
+            ]
+          },
+          {
+            "po": "CartPage",
+            "method": "expectTotal",
+            "args": [
+              "125,00 TL"
+            ]
+          }
+        ],
+        "missing_methods": []
+      },
+      "mode": "live",
+      "error": null,
+      "cost_usd": 0.105506,
+      "sure_ms": 18371
+    },
+    {
+      "id": "tpd-4-c1",
+      "ok": true,
+      "failures": [],
+      "output": {
+        "step_mapping": [
+          {
+            "step_id": "S1",
+            "po": "LoginPage",
+            "method": "goto",
+            "args": [],
+            "verified": true,
+            "evidence_ref": "/giris açıldı; textbox 'Kullanıcı adı' (login-username), textbox 'Parola' (login-password) ve button 'Giriş yap' (login-submit) görüldü"
+          },
+          {
+            "step_id": "S2",
+            "po": "LoginPage",
+            "method": "login",
+            "args": [
+              "bayi1",
+              "Demo123!"
+            ],
+            "verified": true,
+            "evidence_ref": "login-username/login-password dolduruldu, button 'Giriş yap' basıldı; URL /katalog; gözlenen bayi adı: 'Doğrulama Bayi' (doğrulama bayisi) · beklenen: 'Merkez Bayi'"
+          }
+        ],
+        "expects": [
+          {
+            "po": "LoginPage",
+            "method": "expectLoggedIn",
+            "args": [
+              "Merkez Bayi"
+            ]
+          }
+        ],
+        "missing_methods": []
+      },
+      "mode": "live",
+      "error": null,
+      "cost_usd": 0.062762,
+      "sure_ms": 12935
+    },
+    {
+      "id": "tpd-4-c2",
+      "ok": true,
+      "failures": [],
+      "output": {
+        "step_mapping": [
+          {
+            "step_id": "S1",
+            "po": "LoginPage",
+            "method": "goto",
+            "args": [],
+            "verified": true,
+            "evidence_ref": "/giris sayfası açıldı; 'Bayi girişi' başlığı, textbox 'Kullanıcı adı', 'Parola' ve button 'Giriş yap' görüntülendi"
+          },
+          {
+            "step_id": "S2",
+            "po": "LoginPage",
+            "method": "login",
+            "args": [
+              "bayi1",
+              "Yanlis123!"
+            ],
+            "verified": true,
+            "evidence_ref": "login-username/login-password dolduruldu, login-submit basıldı; URL /giris kaldı, alert 'Kullanıcı adı veya parola hatalı' (testId login-error) görüldü"
+          }
+        ],
+        "expects": [
+          {
+            "po": "LoginPage",
+            "method": "expectLoginError",
+            "args": [
+              "Kullanıcı adı veya parola hatalı"
+            ]
+          },
+          {
+            "po": "LoginPage",
+            "method": "expectOnLoginPage",
+            "args": []
+          }
+        ],
+        "missing_methods": []
+      },
+      "mode": "live",
+      "error": null,
+      "cost_usd": 0.063801,
+      "sure_ms": 13924
+    },
+    {
+      "id": "tpd-1-c3-python",
+      "ok": true,
+      "failures": [],
+      "output": {
+        "step_mapping": [
+          {
+            "step_id": "S1",
+            "po": "LoginPage",
+            "method": "goto",
+            "args": [],
+            "verified": true,
+            "evidence_ref": "/giris açıldı, giriş formu (login-username) görüldü"
+          },
+          {
+            "step_id": "S2",
+            "po": "LoginPage",
+            "method": "login",
+            "args": [
+              "bayi1",
+              "Demo123!"
+            ],
+            "verified": true,
+            "evidence_ref": "login-submit sonrası /katalog açıldı; oturum 'Doğrulama Bayi' (doğrulama bayisi, case'teki ad farklı beklenen)"
+          },
+          {
+            "step_id": "S3",
+            "po": "CatalogPage",
+            "method": "add_to_cart",
+            "args": [
+              "P-001",
+              6
+            ],
+            "verified": true,
+            "evidence_ref": "qty-input-P-001 = 6, product-card-P-001 add-to-cart tıklandı, 'sepete eklendi' görüldü, sayaç 6"
+          },
+          {
+            "step_id": "S4",
+            "po": "CatalogPage",
+            "method": "open_cart",
+            "args": [],
+            "verified": true,
+            "evidence_ref": "nav-cart tıklandı, URL /sepet; P-001 adet 6, bedava 1, ara toplam 150,00 TL, indirim −25,00 TL, genel toplam 125,00 TL"
+          }
+        ],
+        "expects": [
+          {
+            "po": "CartPage",
+            "method": "expect_line_quantity",
+            "args": [
+              "P-001",
+              6
+            ]
+          },
+          {
+            "po": "CartPage",
+            "method": "expect_free_quantity",
+            "args": [
+              "P-001",
+              1
+            ]
+          },
+          {
+            "po": "CartPage",
+            "method": "expect_subtotal",
+            "args": [
+              "150,00 TL"
+            ]
+          },
+          {
+            "po": "CartPage",
+            "method": "expect_discount",
+            "args": [
+              "25,00 TL"
+            ]
+          },
+          {
+            "po": "CartPage",
+            "method": "expect_total",
+            "args": [
+              "125,00 TL"
+            ]
+          }
+        ],
+        "missing_methods": []
+      },
+      "mode": "live",
+      "error": null,
+      "cost_usd": 0.089796,
+      "sure_ms": 20811
+    },
+    {
+      "id": "tpd-4-c1-python",
+      "ok": true,
+      "failures": [],
+      "output": {
+        "step_mapping": [
+          {
+            "step_id": "S1",
+            "po": "LoginPage",
+            "method": "goto",
+            "args": [],
+            "verified": true,
+            "evidence_ref": "Giriş sayfası /giris açıldı; kullanıcı adı, parola alanları ve 'Giriş yap' butonu mevcut"
+          },
+          {
+            "step_id": "S2",
+            "po": "LoginPage",
+            "method": "login",
+            "args": [
+              "bayi1",
+              "Demo123!"
+            ],
+            "verified": true,
+            "evidence_ref": "login-username/login-password dolduruldu, 'Giriş yap' (login-submit) sonrası /katalog açıldı; gözlenen bayi adı: 'Doğrulama Bayi' (doğrulama bayisi) · beklenen: 'Merkez Bayi'"
+          }
+        ],
+        "expects": [
+          {
+            "po": "LoginPage",
+            "method": "expect_logged_in",
+            "args": [
+              "Merkez Bayi"
+            ]
+          }
+        ],
+        "missing_methods": []
+      },
+      "mode": "live",
+      "error": null,
+      "cost_usd": 0.044647,
+      "sure_ms": 11673
+    },
+    {
+      "id": "tpd-4-c2-python",
+      "ok": true,
+      "failures": [],
+      "output": {
+        "step_mapping": [
+          {
+            "step_id": "S1",
+            "po": "LoginPage",
+            "method": "goto",
+            "args": [],
+            "verified": true,
+            "evidence_ref": "Uygulama /giris adresine yönlendi; 'Bayi girişi' başlığı, Kullanıcı adı ve Parola alanları ile 'Giriş yap' butonu görüldü"
+          },
+          {
+            "step_id": "S2",
+            "po": "LoginPage",
+            "method": "login",
+            "args": [
+              "bayi1",
+              "Yanlis123!"
+            ],
+            "verified": true,
+            "evidence_ref": "textbox 'Kullanıcı adı' (login-username) ve 'Parola' dolduruldu, button 'Giriş yap' (login-submit) basıldı; URL /giris kaldı, alert 'Kullanıcı adı veya parola hatalı' görüldü"
+          }
+        ],
+        "expects": [
+          {
+            "po": "LoginPage",
+            "method": "expect_login_error",
+            "args": [
+              "Kullanıcı adı veya parola hatalı"
+            ]
+          },
+          {
+            "po": "LoginPage",
+            "method": "expect_on_login_page",
+            "args": []
+          }
+        ],
+        "missing_methods": []
+      },
+      "mode": "live",
+      "error": null,
+      "cost_usd": 0.043825,
+      "sure_ms": 10325
+    },
+    {
+      "id": "tpd-1-c3-csharp",
+      "ok": true,
+      "failures": [],
+      "output": {
+        "step_mapping": [
+          {
+            "step_id": "S1",
+            "po": "LoginPage",
+            "method": "GotoAsync",
+            "args": [],
+            "verified": true,
+            "evidence_ref": "/giris açıldı; login-username alanı ve giriş formu görüldü"
+          },
+          {
+            "step_id": "S2",
+            "po": "LoginPage",
+            "method": "LoginAsync",
+            "args": [
+              "bayi1",
+              "Demo123!"
+            ],
+            "verified": true,
+            "evidence_ref": "login-username, login-password dolduruldu, login-submit ile /katalog açıldı; sepet sayacı 0 (oturum adı doğrulama bayisi: Doğrulama Bayi)"
+          },
+          {
+            "step_id": "S3",
+            "po": "CatalogPage",
+            "method": "AddToCartAsync",
+            "args": [
+              "P-001",
+              6
+            ],
+            "verified": true,
+            "evidence_ref": "qty-input-P-001 = 6, product-card-P-001 add-to-cart tıklandı, '6 adet sepete eklendi.' görüldü, sayaç 6"
+          },
+          {
+            "step_id": "S4",
+            "po": "CatalogPage",
+            "method": "OpenCartAsync",
+            "args": [],
+            "verified": true,
+            "evidence_ref": "nav-cart bağlantısı tıklandı, URL /sepet; P-001 adet 6, bedava 1, ara toplam 150,00 TL, indirim 25,00 TL, toplam 125,00 TL"
+          }
+        ],
+        "expects": [
+          {
+            "po": "CartPage",
+            "method": "ExpectCartCountAsync",
+            "args": [
+              6
+            ]
+          },
+          {
+            "po": "CartPage",
+            "method": "ExpectLineQuantityAsync",
+            "args": [
+              "P-001",
+              6
+            ]
+          },
+          {
+            "po": "CartPage",
+            "method": "ExpectFreeQuantityAsync",
+            "args": [
+              "P-001",
+              1
+            ]
+          },
+          {
+            "po": "CartPage",
+            "method": "ExpectSubtotalAsync",
+            "args": [
+              "150,00 TL"
+            ]
+          },
+          {
+            "po": "CartPage",
+            "method": "ExpectDiscountAsync",
+            "args": [
+              "25,00 TL"
+            ]
+          },
+          {
+            "po": "CartPage",
+            "method": "ExpectTotalAsync",
+            "args": [
+              "125,00 TL"
+            ]
+          }
+        ],
+        "missing_methods": []
+      },
+      "mode": "live",
+      "error": null,
+      "cost_usd": 0.108156,
+      "sure_ms": 21627
+    },
+    {
+      "id": "tpd-4-c1-csharp",
+      "ok": true,
+      "failures": [],
+      "output": {
+        "step_mapping": [
+          {
+            "step_id": "S1",
+            "po": "LoginPage",
+            "method": "GotoAsync",
+            "args": [],
+            "verified": true,
+            "evidence_ref": "Giriş sayfası /giris açıldı; testId login-username, login-password, login-submit alanları görüldü ve doğrulandı"
+          },
+          {
+            "step_id": "S2",
+            "po": "LoginPage",
+            "method": "LoginAsync",
+            "args": [
+              "bayi1",
+              "Demo123!"
+            ],
+            "verified": true,
+            "evidence_ref": "login-username ve login-password dolduruldu, login-submit tıklandı; URL /katalog oldu. Oturumdaki bayi adı 'Doğrulama Bayi' (doğrulama bayisi, case'teki 'Merkez Bayi' ile farkı beklenen)"
+          }
+        ],
+        "expects": [
+          {
+            "po": "LoginPage",
+            "method": "ExpectLoggedInAsync",
+            "args": [
+              "Merkez Bayi"
+            ]
+          }
+        ],
+        "missing_methods": []
+      },
+      "mode": "live",
+      "error": null,
+      "cost_usd": 0.05988,
+      "sure_ms": 11810
+    },
+    {
+      "id": "tpd-4-c2-csharp",
+      "ok": true,
+      "failures": [],
+      "output": {
+        "step_mapping": [
+          {
+            "step_id": "S1",
+            "po": "LoginPage",
+            "method": "GotoAsync",
+            "args": [],
+            "verified": true,
+            "evidence_ref": "/giris açıldı; Kullanıcı adı, Parola alanları ve 'Giriş yap' butonu görüntülendi"
+          },
+          {
+            "step_id": "S2",
+            "po": "LoginPage",
+            "method": "LoginAsync",
+            "args": [
+              "bayi1",
+              "Yanlis123!"
+            ],
+            "verified": true,
+            "evidence_ref": "login-username, login-password dolduruldu, login-submit basıldı; URL /giris kaldı, alert 'Kullanıcı adı veya parola hatalı' görüldü"
+          }
+        ],
+        "expects": [
+          {
+            "po": "LoginPage",
+            "method": "ExpectLoginErrorAsync",
+            "args": [
+              "Kullanıcı adı veya parola hatalı"
+            ]
+          },
+          {
+            "po": "LoginPage",
+            "method": "ExpectOnLoginPageAsync",
+            "args": []
+          }
+        ],
+        "missing_methods": []
+      },
+      "mode": "live",
+      "error": null,
+      "cost_usd": 0.060512,
+      "sure_ms": 11950
+    }
+  ],
+  "tamamlandi": true,
+  "set_vaka_sayisi": 9,
+  "kosu_sayisi": 9,
+  "maliyet_usd": 0.638885,
+  "butce_usd": 8.0,
+  "calisma_alani_basligi": true,
+  "guardrails_version": 1,
+  "kayit_adaylari": null,
+  "cagri_kaydi": "verify-and-map-v5-2026-12-27.calls.jsonl",
+  "cagri_sayisi": 74,
+  "cagri_defteri": "exports/eval-live/ai_call.jsonl",
+  "amac": "verify_and_map",
+  "via_flow": false,
+  "output_check": true,
+  "icerik_hash": null,
+  "olcumler": null,
+  "dagilim": {
+    "maliyet_usd": {
+      "medyan": 0.062762,
+      "p90": 0.108156
+    },
+    "sure_ms": {
+      "medyan": 12935,
+      "p90": 21627
+    }
+  }
+}
