@@ -370,6 +370,8 @@ class ReplayKeyInfo:
 
 
 SnapshotPredicate = Callable[[str, str], bool]  # (araç adı, sonuç metni) -> snapshot mı
+# B15: () -> (gizli değer → test verisi anahtarı, bilinen tüm gizli değerler)
+GizliVeriSaglayici = Callable[[], tuple[Mapping[str, str], Collection[str]]]
 
 
 def default_is_snapshot(tool: str, text: str) -> bool:
@@ -478,6 +480,7 @@ class Gateway:
         secret_values: Collection[str] = (),
         replay_fallback: bool = False,
         guard: GatewayGuard | None = None,
+        gizli_veri: GizliVeriSaglayici | None = None,
     ) -> None:
         if mode in ("live", "record") and provider is None:
             raise ProviderNotConfigured(f"'{mode}' modu için sağlayıcı gerekli")
@@ -515,6 +518,10 @@ class Gateway:
         # doğrudan kurulan geçitler). Kancalar `_prior` ve REPLAY kısa devrelerinden SONRA çalışır:
         # replay anahtarı, `input_hash` ve replay kaydı guard kararından etkilenmez.
         self.guard = guard
+        # B15: projenin gizli test verisi (değer → anahtar eşlemi, tüm bilinen değerler). `ai_call`
+        # satırının girdi/çıktısı kaydedilmeden önce değer `{veri:<anahtar>}` atfına (kalan geçiş
+        # `•••`) çevrilir; idempotent yeniden kullanımda atıf değere geri çözülür. None → yok.
+        self.gizli_veri = gizli_veri
         self._sessions: dict[UUID, MaskingSession] = {}
         self._bundles: dict[tuple[str, str, str], Bundle] = {}
         self._evaluations: dict[str, dict[str, Any]] = {}
@@ -672,8 +679,40 @@ class Gateway:
             row[_CALLER_EK] = dict(ek)
         return row
 
+    def _gizli(self) -> tuple[dict[str, str], list[str]]:
+        """B15: (değer → anahtar, bilinen değerler); sağlayıcı yoksa ya da düşerse boş."""
+        if self.gizli_veri is None:
+            return {}, []
+        try:
+            eslem, degerler = self.gizli_veri()
+        except Exception as exc:  # kayıt çağrıyı düşürmez; uyarı loglanır
+            log.warning("gizli test verisi okunamadı (%s): ai_call maskesiz kalabilir", exc)
+            return {}, []
+        return dict(eslem), [d for d in degerler if isinstance(d, str) and d]
+
+    def _gizle_satir(self, row: dict[str, Any]) -> None:
+        eslem, degerler = self._gizli()
+        if not eslem and not degerler:
+            return
+        from tp_core.features.testveri.atif import gizle_tum
+
+        for alan in ("maskeli_girdi", "cikti", "hata", "kural_hatalari", "sema_hatalari"):
+            if row.get(alan) is not None:
+                row[alan] = gizle_tum(row[alan], eslem, degerler)
+
+    def _gizli_geri(self, cikti: Any) -> Any:
+        """İdempotent yeniden kullanım: kayıttaki gizli atıfları değere çözer."""
+        eslem, _ = self._gizli()
+        if not eslem:
+            return cikti
+        from tp_core.features.testveri.atif import gizli_atiflari_coz
+
+        return gizli_atiflari_coz(cikti, {anahtar: deger for deger, anahtar in eslem.items()})
+
     def _record(self, row: dict[str, Any]) -> UUID:
-        """İç satırı `ai_call` kolonlarına çevirir; kolonu olmayan alanlar `ek`e gider."""
+        """İç satırı `ai_call` kolonlarına çevirir; kolonu olmayan alanlar `ek`e gider. B15:
+        girdi/çıktı projenin gizli test verisinden arındırılır (`_gizle_satir`)."""
+        self._gizle_satir(row)
         extras = {k: row.pop(k) for k in _EXTRA_KEYS if k in row}
         caller_ek = row.pop(_CALLER_EK, None)
         row["mod"] = row.pop("replay")
@@ -912,7 +951,13 @@ class Gateway:
         prior = self._prior(call_id)
         done = _completed_call(prior, purpose)
         if done is not None:
-            return _call_result_from(done, prior, session)
+            sonuc = _call_result_from(done, prior, session)
+            return sonuc.model_copy(
+                update={
+                    "output": self._gizli_geri(sonuc.output),
+                    "ilk_cikti": self._gizli_geri(sonuc.ilk_cikti),
+                }
+            )
         root_id = call_id if call_id is not None and not _has_id(prior, call_id) else None
 
         if self.mode == "replay":
@@ -1394,7 +1439,7 @@ class Gateway:
         if done is not None:
             output, mode = done
             return AgentResult(
-                output=session.unmask(output),
+                output=self._gizli_geri(session.unmask(output)),
                 steps=[],
                 call_ids=[r["id"] for r in prior],
                 mode=mode,

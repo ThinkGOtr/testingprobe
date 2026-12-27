@@ -241,6 +241,15 @@
      "line": 65
     },
     {
+     "name": "DogrulaAcik",
+     "params": [],
+     "returns": "void",
+     "kind": "expect",
+     "async": false,
+     "doc": "Katalog ekran\u0131n\u0131n a\u00e7\u0131k oldu\u011funu do\u011frular (\u00fcr\u00fcn listesi g\u00f6r\u00fcn\u00fcr).",
+     "line": 68
+    },
+    {
      "name": "DogrulaUrunFiyati",
      "params": [
       {
@@ -258,7 +267,7 @@
      "kind": "expect",
      "async": false,
      "doc": "\u00dcr\u00fcn kart\u0131ndaki fiyat\u0131n verilen tutar oldu\u011funu do\u011frular (\u00f6r.",
-     "line": 68
+     "line": 71
     },
     {
      "name": "DogrulaKampanya",
@@ -278,7 +287,7 @@
      "kind": "expect",
      "async": false,
      "doc": "\u00dcr\u00fcn kart\u0131nda verilen kampanya ad\u0131n\u0131n g\u00f6r\u00fcnd\u00fc\u011f\u00fcn\u00fc do\u011frular (\u00f6r.",
-     "line": 72
+     "line": 75
     },
     {
      "name": "DogrulaSepetSayaci",
@@ -293,7 +302,7 @@
      "kind": "expect",
      "async": false,
      "doc": "\u00dcst men\u00fcdeki sepet sayac\u0131n\u0131n verilen adet oldu\u011funu do\u011frular.",
-     "line": 75
+     "line": 78
     }
    ],
    "locators": {

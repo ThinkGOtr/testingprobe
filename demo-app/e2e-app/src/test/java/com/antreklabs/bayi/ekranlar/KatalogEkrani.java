@@ -65,6 +65,11 @@ public class KatalogEkrani extends Ekran {
     gorunurOlmali(kart(urunKodu));
   }
 
+  /** Katalog ekranının açık olduğunu doğrular (ürün listesi görünür). */
+  public void dogrulaAcik() {
+    gorunurOlmali(Kimlikler.Katalog.URUN_LISTESI);
+  }
+
   /** Ürün kartındaki fiyatın verilen tutar olduğunu doğrular (ör. "25,00 TL"). */
   public void dogrulaUrunFiyati(String urunKodu, String fiyat) {
     metinOlmali(Kimlik.ekli(Kimlikler.Katalog.URUN_FIYATI_ONEK, urunKodu), fiyat);

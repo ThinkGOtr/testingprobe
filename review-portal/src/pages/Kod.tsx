@@ -480,6 +480,18 @@ export function Kod() {
                                 <Link to={neden.eylem.yol}>{neden.eylem.etiket} →</Link>
                               </>
                             )}
+                            {neden.onerilenImzalar.length > 0 && (
+                              <span className="kod-onerilen-imza" data-testid="kod-onerilen-imza">
+                                {" "}
+                                <span className="soluk">Önerilen metot:</span>{" "}
+                                {neden.onerilenImzalar.map((imza, i) => (
+                                  <span key={`${i}-${imza}`}>
+                                    {i > 0 && ", "}
+                                    <code className="mono">{imza}</code>
+                                  </span>
+                                ))}
+                              </span>
+                            )}
                           </div>
                         )}
                         {/* Dosya yolu ikincil bilgi: yalnız dosya adı, tam yol ipucunda. */}

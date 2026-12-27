@@ -56,6 +56,11 @@ class CatalogPage:
         self._page.get_by_test_id(NAV["cart"]["testId"]).click()
         expect(self._page).to_have_url(re.compile(re.escape(PATHS["cart"]) + "$"))
 
+    def expect_opened(self) -> None:
+        """Katalog sayfasının açık olduğunu doğrular (adres /katalog ve ürün listesi görünür)."""
+        expect(self._page).to_have_url(re.compile(re.escape(PATHS["catalog"]) + "$"))
+        expect(self._page.get_by_test_id(CATALOG["productList"]["testId"])).to_be_visible()
+
     def expect_product_visible(self, product_code: str) -> None:
         """Ürün kartının katalogda göründüğünü doğrular."""
         expect(self._card(product_code)).to_be_visible()

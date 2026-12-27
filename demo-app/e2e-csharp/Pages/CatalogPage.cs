@@ -60,6 +60,13 @@ public class CatalogPage : Ekran
         await DogrulaYolAsync(CartYolu);
     }
 
+    /// <summary>Katalog sayfasının açık olduğunu doğrular (adres /katalog ve ürün listesi görünür).</summary>
+    public async Task ExpectOpenedAsync()
+    {
+        await DogrulaYolAsync(CatalogYolu);
+        await DogrulaAsync(() => Expect(Kimlik(Catalog.PRODUCT_LIST)).ToBeVisibleAsync());
+    }
+
     /// <summary>Ürün kartının katalogda göründüğünü doğrular.</summary>
     public async Task ExpectProductVisibleAsync(string productCode)
     {

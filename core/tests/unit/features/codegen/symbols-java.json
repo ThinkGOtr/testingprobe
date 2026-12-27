@@ -239,6 +239,15 @@
      "line": 64
     },
     {
+     "name": "dogrulaAcik",
+     "params": [],
+     "returns": "void",
+     "kind": "expect",
+     "async": false,
+     "doc": "Katalog ekranının açık olduğunu doğrular (ürün listesi görünür).",
+     "line": 69
+    },
+    {
      "name": "dogrulaUrunFiyati",
      "params": [
       {
@@ -256,7 +265,7 @@
      "kind": "expect",
      "async": false,
      "doc": "Ürün kartındaki fiyatın verilen tutar olduğunu doğrular (ör.",
-     "line": 69
+     "line": 74
     },
     {
      "name": "dogrulaKampanya",
@@ -276,7 +285,7 @@
      "kind": "expect",
      "async": false,
      "doc": "Ürün kartında verilen kampanya adının göründüğünü doğrular (ör.",
-     "line": 74
+     "line": 79
     },
     {
      "name": "dogrulaSepetSayaci",
@@ -291,7 +300,7 @@
      "kind": "expect",
      "async": false,
      "doc": "Üst menüdeki sepet sayacının verilen adet olduğunu doğrular.",
-     "line": 79
+     "line": 84
     }
    ],
    "locators": {

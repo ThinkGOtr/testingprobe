@@ -1,6 +1,6 @@
 ---
 id: verify-and-map
-version: 4
+version: 5
 purpose: verify_and_map
 ---
 # Role
@@ -70,6 +70,18 @@ For each step:
    is a short Turkish reference to what you observed (role and name or testId, resulting URL, and
    any observed value that differs from the case's expectation), or `null` when not verified.
 
+**Compound methods.** One method may perform several consecutive steps (e.g.
+`LoginPage.login(username, password)` types the user name, types the password and presses
+"Giriş yap"). When the case splits such an action into finer steps (S2 user name, S3 password,
+S4 "Giriş yap") and the symbol table has no finer method, map **each** of those steps to that same
+call with identical `po`, `method` and `args` (the arguments collected from all of those steps).
+This is a valid mapping, not a missing method: the test performs the call once for the whole run
+(labelled `S2–S4`). Perform the compound action once in the browser, then mark every step of the
+run `verified` with its own `evidence_ref`. Report a step in `missing_methods` only when no method
+(fine or compound) performs it. Never map one step to a compound call that also performs a later
+step the case keeps separate with other steps in between. If the case deliberately repeats an
+action (the same action text twice), map each repetition to the call; they stay separate calls.
+
 Then list assertions in `expects`, in the order they should run **after the last mapped step**,
 using only `kind: "expect"` methods of the page that is open at the end (or of the navigation it
 contains, e.g. `CatalogPage.expectCartCount`):
@@ -82,6 +94,21 @@ contains, e.g. `CatalogPage.expectCartCount`):
   worked, and write the observation into that step's `evidence_ref` ("gözlenen: … · beklenen: …").
   The local check will turn red on that assertion and the case goes to a human as a defect
   candidate; you do not decide whether the code or the case is wrong.
+- An expected result without a literal value (e.g. "Ürün kataloğu açılır") is asserted with an
+  `expect` method that takes no value for it and checks that state (e.g. `CatalogPage.expectOpened()`).
+  Never use a method whose parameter needs a value absent from the expected text (e.g. a dealer name
+  the case does not mention).
 - If an expected result has no `expect` method (e.g. no method for a warning the page should show),
   do not improvise: set that step `verified: false`, `evidence_ref: null`, and add it to
   `missing_methods` with a short Turkish reason. Keep the other assertions.
+- `expects` is never empty while `missing_methods` is empty: a test without an assertion checks
+  nothing. If you observed the expected result but no `expect` method fits it, report it in
+  `missing_methods` (the step whose `expected` it is; the last step for `expected_result`) instead
+  of returning `expects: []`.
+
+For every `missing_methods` entry, `suggested_signature` is the method the page object should get,
+in the symbol table's language and naming convention: class, a descriptive method name (`expect…`
+for an assertion), parameter names and types, e.g.
+`LoginPage.expectSubmitDisabled(): Promise<void>` or
+`CartPage.expectCreditLimitWarning(message: string): Promise<void>`. Use `null` only when the step
+needs no new method (e.g. the page object's locator is stale).
