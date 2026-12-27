@@ -16,8 +16,13 @@ kontrollerden geçmiş** adım → page object eşlemesiyle render eder; model T
   verir.
 - Bileşik çağrı (B24, tüm diller): ardışık adımlar aynı çağrıya (aynı page object, metot ve
   argümanlar) eşlenmişse (ör. S2 kullanıcı adı, S3 parola, S4 Giriş yap → `login(u, p)`) çağrı
-  bir kez basılır, adım yorumu `S2–S4 — …` olur (`render.adim_gruplari`). Eylem + veri metni aynı
-  adımlar (bilinçli tekrar) ayrı çağrı kalır. Eşleme hash'i ham eşlemeden hesaplanır.
+  bir kez basılır, adım yorumu `S2–S4 — …` olur (ardışık değilse `S2, S5`; `render.adim_gruplari`).
+  Kural dar ve deterministiktir: bir adım gruba yalnız argümanlardan henüz katkılanmamış birini
+  getiriyorsa (adım verisi/eylem metninde geçiyorsa) ya da grubun tek tetik adımıysa (veri yok,
+  argüman katkısı yok, grupta en az iki katkılı adım var) katılır. Farklı yazılmış bilinçli tekrar
+  (ör. "Sepete ekle" + "Bir adet daha ekle", aynı argüman) ayrı çağrı kalır; emin değilse ayrı.
+  Başlıktaki eşleme hash'i render girdisinin `step_mapping`/`expects` alanlarından (normalize ad,
+  gizli veri `{veri:…}` atıfıyla) hesaplanır; gruplama hash'i değiştirmez.
 - Golden çıktılar: `core/tests/unit/features/codegen/golden/` (`test_render.py`). Şablonu
   bilinçli değiştirdiğinizde `TP_UPDATE_GOLDEN=1 uv run pytest
   tests/unit/features/codegen/test_render.py` ile yenileyin ve farkı inceleyin; şablon hash'i

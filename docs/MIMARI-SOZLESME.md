@@ -202,7 +202,7 @@ satırın başka projeye taşınması (tetikleyici kapatılarak) iki zinciri bir
 **Faz 3 tablolar:** 0009 `script_codegen` (script başına üretim kaydı: case/onaylı hash,
 `story_key`, `sira_no`, eşleme `eslesme` (B15: gizli test verisi değeri `{veri:<anahtar>}` atfıyla;
 `ilk_eslesme`, `dogrulama` ve `step_mapping.argumanlar`/`kanit_ref` de aynı; eski kayıtlar
-`python -m tp_core.features.codegen.gizli_temizlik --pid <pid> [--apply]`), `uretim_modu`,
+`python -m tp_core.features.codegen.gizli_temizlik --pid <pid> [--apply] [--ai-call]`; varsayılan kuru koşu, `--apply` değersiz özetli `codegen.gizli_temizlik` audit olayı yazar; `ai_call` append-only ve çapalı olduğundan yalnız sayılır — yeni satırlarda gateway yazmadan önce maskeler, replay kayıtları maskelenmez), `uretim_modu`,
 `ai_call_ids`, `bundle_hash`, `engel_turu`/`engel_nedeni` (liste yanıtında `engel.onerilen_imzalar`:
 eksik metot bulgularının önerilen imzaları, B14), `kirma_dogrulama`, PR alanları), `script_adim` (ajan adımları:
 `sira`, `tur`, `arac`, `arguman` (parola maskeli), `ozet` (sarmalsız kısa özet), `izinli`,

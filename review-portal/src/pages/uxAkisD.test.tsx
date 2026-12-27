@@ -159,8 +159,8 @@ describe("IA-13 Kod üretimi: dikkat nedeni ve grup", () => {
     expect(
       dikkatNedeni(script({ durum: "blocked", engel: { tur: "unknown_method", neden: null, onerilen_imzalar: [imza] } }))!.onerilenImzalar,
     ).toEqual([]);
-    // Uyarlayıcı: core `engel.onerilen_imzalar` metin listesi; metin olmayanlar atılır.
-    const uyarlanan = scriptUyarla({ id: "s9", durum: "blocked", engel: { tur: "missing_method", neden: "x", onerilen_imzalar: [imza, 3, null] } });
+    // Uyarlayıcı: core `engel.onerilen_imzalar` metin listesi; metin olmayanlar ve tekrarlar atılır.
+    const uyarlanan = scriptUyarla({ id: "s9", durum: "blocked", engel: { tur: "missing_method", neden: "x", onerilen_imzalar: [imza, 3, null, imza] } });
     expect(uyarlanan.engel).toEqual({ tur: "missing_method", neden: "x", onerilen_imzalar: [imza] });
   });
 });

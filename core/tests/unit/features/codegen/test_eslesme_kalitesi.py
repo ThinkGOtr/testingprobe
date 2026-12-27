@@ -23,7 +23,7 @@ from typing import Any
 import jsonschema
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, select, text
 
 from tp_core.features.codegen import checks, render, views
 from tp_core.features.codegen.checks import check_mapping
@@ -61,6 +61,8 @@ def test_eksik_metot_bulgusu_onerilen_imzayi_tasir() -> None:
     b = next(x for x in check_mapping(out, case, symbols()).bulgular)
     assert "onerilen_imza" not in b.as_dict()
     assert checks.onerilen_imza("x" * 500) == "x" * checks.ONERILEN_IMZA_TAVANI
+    # Görünmez biçim karakterleri (BOM, word joiner, U+2061–2064, U+180E) de silinir.
+    assert checks.onerilen_imza("A\ufeff.b\u2060(\u2063)\u180e: void") == "A .b ( ) : void"
     assert checks.onerilen_imza("  ") is None and checks.onerilen_imza(3) is None
 
 
@@ -167,6 +169,36 @@ def test_atifli_esleme_degeri_atfa_cevirir() -> None:
     assert m["step_mapping"][1]["args"][1] == GIZLI  # girdi değişmez
 
 
+def test_atifli_esleme_yalniz_metin_alanlarinda_kisa_sir_kelime_sinirli() -> None:
+    """Review tur 1 N1: 4 karakterlik sır ("ekle" / "1234") `po`, `method`, `tur` adlarını ve
+    bitişik metni bozmaz; yalnız `args` / `evidence_ref` / `reason` / `mesaj` içinde, kelime
+    sınırında maskelenir."""
+    m = {
+        "step_mapping": [
+            {
+                "step_id": "S1",
+                "po": "CatalogPage",
+                "method": "addToCartekle",
+                "args": ["ekle", "SKU-12345", "1234"],
+                "verified": True,
+                "evidence_ref": "PIN 1234 girildi; SKU-12345 görüldü",
+            }
+        ],
+        "expects": [],
+        "missing_methods": [{"step_id": "S2", "reason": "1234 doğrulaması yok"}],
+    }
+    a = render.atifli_esleme(m, {"1234": "ortak.pin"}, ["1234", "ekle"])
+    adim = a["step_mapping"][0]
+    assert (adim["po"], adim["method"], adim["step_id"]) == ("CatalogPage", "addToCartekle", "S1")
+    assert adim["args"] == ["•••", "SKU-12345", "{veri:ortak.pin}"]
+    assert adim["evidence_ref"] == "PIN {veri:ortak.pin} girildi; SKU-12345 görüldü"
+    assert a["missing_methods"][0]["reason"] == "{veri:ortak.pin} doğrulaması yok"
+    bulgular = render.atifli_esleme(
+        [{"tur": "ekle", "mesaj": "S1: ekle eksik", "step_id": "S1"}], {}, ["ekle"]
+    )
+    assert bulgular == [{"tur": "ekle", "mesaj": "S1: ••• eksik", "step_id": "S1"}]
+
+
 def test_baslik_esleme_hashi_kayittaki_bicimin_hashi() -> None:
     from .test_render_dil import girdi
 
@@ -225,6 +257,19 @@ def test_eslesme_kaydi_gizli_degeri_saklamaz(
         assert login.argumanlar == ["bayi1", ATIF]
     # Başlıktaki eşleme hash'i kayıttaki (atıflı) eşlemenin hash'idir.
     assert f"Eşleme hash: {render.mapping_hash(cg.eslesme)}" in (sc.icerik or "")
+    # Review tur 1 Ö2: geçidin ai_call kaydı (girdi: çözülmüş case; çıktı: eşleme) değeri taşımaz.
+    with session_scope() as s:
+        satir = s.execute(
+            text(
+                "SELECT count(*) FROM ai_call WHERE workflow_id = :w AND "
+                "(maskeli_girdi::text LIKE :d OR cikti::text LIKE :d)"
+            ),
+            {"w": cg.workflow_id, "d": f"%{GIZLI}%"},
+        ).scalar_one()
+        toplam = s.execute(
+            text("SELECT count(*) FROM ai_call WHERE workflow_id = :w"), {"w": cg.workflow_id}
+        ).scalar_one()
+    assert toplam > 0 and satir == 0
     # Okuma tarafı: script ayrıntısı atfı gösterir, değeri değil.
     d = api.get(f"/scripts/{sid}").json()
     assert GIZLI not in json.dumps(d["eslemeler"], ensure_ascii=False)
@@ -237,6 +282,7 @@ def test_gizli_temizlik_eski_kayitlari_duzeltir_idempotent(
     codegen: Any,
     hazir: dict[str, Any],
 ) -> None:
+    from tp_core.audit.recorder import record_ai_call
     from tp_core.features.codegen import gizli_temizlik
     from tp_core.models import StepMapping, session_scope
     from tp_core.models.codegen_feature import ScriptCodegen
@@ -254,10 +300,24 @@ def test_gizli_temizlik_eski_kayitlari_duzeltir_idempotent(
         cg.ilk_eslesme = json.loads(json.dumps(cg.ilk_eslesme).replace(ATIF, GIZLI))
         for m in s.scalars(select(StepMapping).where(StepMapping.script_id == sid)):
             m.argumanlar = [GIZLI if a == ATIF else a for a in m.argumanlar]
+        # Eski (maskesiz) ai_call satırı: yalnız sayılır, yazılmaz (append-only, çapalı).
+        record_ai_call(
+            s.connection(),
+            {
+                "id": uuid.uuid4(),
+                "amac": "verify_and_map",
+                "saglayici": "test",
+                "model": "test",
+                "mod": "live",
+                "cikti": {"args": ["bayi1", GIZLI]},
+            },
+        )
     with session_scope() as s:
-        plan = gizli_temizlik.temizle(s, "pid").ozet()
+        plan = gizli_temizlik.temizle(s, "pid", ai_call=True).ozet()
     assert plan["script_codegen"] == {"eslesme": 1, "ilk_eslesme": 1}
     assert plan["step_mapping"] == 1 and plan["uygulandi"] is False
+    assert plan["ai_call"] == 1 and any("append-only" in u for u in plan["uyari"])
+    assert GIZLI not in json.dumps(plan, ensure_ascii=False)
     with session_scope() as s:
         assert GIZLI in json.dumps(s.get(ScriptCodegen, sid).eslesme)  # dry-run yazmaz
         gizli_temizlik.temizle(s, "pid", uygula=True)
@@ -265,4 +325,23 @@ def test_gizli_temizlik_eski_kayitlari_duzeltir_idempotent(
         cg = s.get(ScriptCodegen, sid)
         assert GIZLI not in json.dumps(cg.eslesme) and ATIF in json.dumps(cg.eslesme)
         ikinci = gizli_temizlik.temizle(s, "pid", uygula=True).ozet()
+        olay = s.execute(
+            text(
+                "SELECT ozet FROM audit_event WHERE eylem = 'codegen.gizli_temizlik' "
+                "ORDER BY id LIMIT 1"
+            )
+        ).scalar_one()
     assert ikinci["script_codegen"] == {} and ikinci["step_mapping"] == 0
+    assert olay["step_mapping"] == 1 and GIZLI not in json.dumps(olay, ensure_ascii=False)
+
+
+def test_gizli_temizlik_cozulemeyen_gizli_kayit_uyarisi(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review tur 1 N5: gizli kayıt sayısı çözülen değer sayısından büyükse uyarı."""
+    from tp_core.features.codegen import gizli_temizlik
+    from tp_core.features.testveri import service as testveri
+
+    monkeypatch.setattr(testveri, "gizli_eslemi", lambda s: {})
+    monkeypatch.setattr(testveri, "gizli_degerler", lambda s: [])
+    monkeypatch.setattr(testveri, "gizli_anahtarlar", lambda s: {"ortak.demo_parola", "ortak.pin"})
+    ozet = gizli_temizlik.temizle(object(), "pid").ozet()  # type: ignore[arg-type]
+    assert ozet["gizli_kayit_sayisi"] == 2 and "2 gizli test verisi" in ozet["uyari"][0]

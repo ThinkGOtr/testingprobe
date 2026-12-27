@@ -1718,12 +1718,10 @@ def _insana(
 def _atifli(s: Session, obj: Any) -> Any:
     """B15: eşleme kaydı (`script_codegen.eslesme` / `ilk_eslesme`, `step_mapping`, doğrulama
     bulguları) gizli test verisi değerini düz taşımaz: değer `{veri:<anahtar>}` atfına, atfa
-    dönemeyen kalan geçiş `•••` olur (`render.atifli_esleme`; üretilen kod değeri ortamdan okur).
-    Başlıktaki eşleme hash'i aynı biçimden hesaplanır (`render.girdi_mapping_hash`)."""
-    sarili = render_modulu.atifli_esleme(
-        {"_": obj}, testveri.gizli_eslemi(s), testveri.gizli_degerler(s)
-    )
-    return sarili["_"]
+    dönemeyen kalan geçiş `•••` olur (`render.atifli_esleme`: yalnız `args`, `evidence_ref`,
+    `reason`, `mesaj` gibi serbest metin alanları; üretilen kod değeri ortamdan okur). Başlıktaki
+    eşleme hash'i `step_mapping` tablosundaki biçimden hesaplanır (`render.girdi_mapping_hash`)."""
+    return render_modulu.atifli_esleme(obj, testveri.gizli_eslemi(s), testveri.gizli_degerler(s))
 
 
 def _symbols_text(table: kontroller.SymbolTable) -> str:
@@ -2445,7 +2443,7 @@ def _store_mapping(
     argümanlar ve kanıt metni atıflı saklanır (gizli test verisi değeri düz değil; `_atifli`)."""
     with session_scope() as s:
         output = _atifli(s, dict(output))
-        kaynaklar = _atifli(s, list(sonuc.kaynaklar))
+        kaynaklar = _atifli(s, {"evidence_ref": list(sonuc.kaynaklar)})["evidence_ref"]
         s.execute(
             text("DELETE FROM step_mapping WHERE project_id = :pid AND script_id = :s"),
             pid_param(s=sid),

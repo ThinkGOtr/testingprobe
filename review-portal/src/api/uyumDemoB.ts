@@ -447,7 +447,7 @@ export function scriptUyarla(s: Ham): Script {
     break_verify: kirmaUyarla(ilk(s, "break_verify", "kirma_dogrulama"), zayif),
     engel:
       nesneMi(s.engel) && typeof s.engel.tur === "string"
-        ? { tur: s.engel.tur, neden: metinYaDaNull(s.engel.neden), onerilen_imzalar: dizgeler(s.engel.onerilen_imzalar).slice(0, 10) }
+        ? { tur: s.engel.tur, neden: metinYaDaNull(s.engel.neden), onerilen_imzalar: [...new Set(dizgeler(s.engel.onerilen_imzalar))].slice(0, 10) }
         : null,
     yerel_sinif: SINIF[sinifHam] ?? yk?.sinif ?? null,
     failure_id: metinYaDaNull(kimlik(s.failure_id)),

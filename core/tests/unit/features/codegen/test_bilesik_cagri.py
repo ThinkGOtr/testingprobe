@@ -2,9 +2,10 @@
 
 PR #85: S2 (kullanıcı adı gir), S3 (parola gir), S4 (Giriş yap) üçü de `LoginPage.login(u, p)`'ye
 eşlendi; şablon her adım için ayrı satır bastı (3 kez giriş). Kural (`render.adim_gruplari`):
-ardışık adımlar aynı çağrıya (po + metot + argümanlar) eşlenmişse çağrı bir kez basılır, etiket
-`S2–S4 — …` olur. Eylem + veri metni aynı olan adımlar (bilinçli tekrar) iki kez basılır. Kural
-tüm hedef dillerde aynıdır; eşleme hash'i ham eşlemeden hesaplanır.
+ardışık adımlar aynı çağrıya (po + metot + argümanlar) eşlenmiş ve adımlar argümanları topluyor
+(ya da son adım verisiz tetik) ise çağrı bir kez basılır, etiket `S2–S4 — …` olur. Kendi verisiyle
+aynı argümanı yineleyen adım (bilinçli tekrar) ayrı çağrıdır. Kural tüm hedef dillerde aynıdır;
+eşleme hash'i grupları değil eşleme satırlarını kullanır.
 """
 
 from __future__ import annotations
@@ -151,36 +152,70 @@ def test_bilincli_tekrar_iki_kez_basilir() -> None:
     assert "S3–S4" not in c
 
 
-def test_adim_gruplari_kurallari() -> None:
+def _m(sid: str, met: str, *args: Any) -> dict[str, Any]:
+    return {"step_id": sid, "po": "P", "method": met, "args": list(args)}
+
+
+def _grupla(eslemeler: list[dict[str, Any]], adimlar: dict[str, dict[str, Any]]) -> list:
+    g = render.adim_gruplari(eslemeler, adimlar, (), lambda i: (i["method"], tuple(i["args"])))
+    return [(x["label"], x["calls"]) for x in g]
+
+
+def test_tpd134_c4_ince_adimlar_tek_giris() -> None:
+    """TPD-134-C4: kullanıcı adı gir (kullanıcı adı), parola gir (parola), Giriş yap'a bas
+    (verisiz) → `login(u, p)` TEK çağrı; sonraki ikinci "Giriş yap'a bas" ayrı çağrıdır."""
     adimlar = {
-        "S1": {"action": "A"},
-        "S2": {"action": "B"},
-        "S3": {"action": "C"},
-        "S4": {"action": "C"},
+        "S2": {"action": "Kullanıcı adını gir", "data": "bayi1"},
+        "S3": {"action": "Parolayı gir", "data": "Demo123!"},
+        "S4": {"action": "Giriş yap'a bas", "data": None},
+        "S5": {"action": "Giriş yap'a bas", "data": None},
     }
-    m = lambda sid, met, *a: {"step_id": sid, "po": "P", "method": met, "args": list(a)}  # noqa: E731
-    gruplar = render.adim_gruplari(
-        [m("S1", "x", 1), m("S2", "x", 1), m("S3", "x", 2), m("S4", "x", 2)],
-        adimlar,
-        (),
-        lambda item: (item["method"], tuple(item["args"])),
-    )
-    # S1–S2 aynı çağrı + farklı eylem → tek; S3 farklı argüman → yeni; S4 aynı eylem → tekrar.
-    assert [(g["label"], g["calls"]) for g in gruplar] == [
-        ("S1–S2 — A; B", [("x", (1,))]),
-        ("S3 — C", [("x", (2,))]),
-        ("S4 — C", [("x", (2,))]),
+    es = [_m(s, "login", "bayi1", "Demo123!") for s in ("S2", "S3", "S4")]
+    assert _grupla(es, adimlar) == [
+        (
+            "S2–S4 — Kullanıcı adını gir; Parolayı gir; Giriş yap'a bas",
+            [("login", ("bayi1", "Demo123!"))],
+        )
     ]
+    gruplar = _grupla([*es, _m("S5", "login", "bayi1", "Demo123!")], adimlar)
+    assert [label.split(" — ")[0] for label, _ in gruplar] == ["S2–S4", "S5"]
+
+
+def test_farkli_yazilmis_bilincli_tekrar_ayri_kalir() -> None:
+    """Kendi verisi olup aynı argümanı yineleyen adım ve tek adımda tamamlanmış çağrıdan sonra
+    verisiz tekrar: ikisi de ayrı çağrı (review tur 1 Ö1)."""
+    sepet = {
+        "S3": {"action": "Sepete ekle", "data": "P-004 × 1"},
+        "S4": {"action": "Bir adet daha ekle", "data": "P-004 × 1"},
+    }
+    es = [_m("S3", "addToCart", "P-004", 1), _m("S4", "addToCart", "P-004", 1)]
+    assert len(_grupla(es, sepet)) == 2
+    giris = {
+        "S2": {"action": "Giriş yap", "data": "bayi1 / Demo123!"},
+        "S3": {"action": "Tekrar giriş yap", "data": None},
+    }
+    es = [_m("S2", "login", "bayi1", "Demo123!"), _m("S3", "login", "bayi1", "Demo123!")]
+    assert len(_grupla(es, giris)) == 2
+    # Argümansız ardışık çağrılar (toplanacak veri yok) birleşmez.
+    bos = {"S1": {"action": "Aç"}, "S2": {"action": "Yine aç"}}
+    assert len(_grupla([_m("S1", "goto"), _m("S2", "goto")], bos)) == 2
     # Farklı argümanlı ardışık çağrılar birleşmez.
-    gruplar = render.adim_gruplari(
-        [m("S1", "x", 1), m("S2", "x", 9)], adimlar, (), lambda item: item["args"]
-    )
-    assert len(gruplar) == 2
+    iki = {"S1": {"action": "a", "data": "x"}, "S2": {"action": "b", "data": "y"}}
+    assert len(_grupla([_m("S1", "f", "x"), _m("S2", "f", "y")], iki)) == 2
+
+
+def test_aralik_etiketi() -> None:
+    assert render._aralik(["S2"]) == "S2"
+    assert render._aralik(["S2", "S3", "S4"]) == "S2–S4"
+    assert render._aralik(["S2", "S5"]) == "S2, S5"
 
 
 def test_etiket_gizli_degeri_maskeler() -> None:
-    adimlar = {"S1": {"action": "Kullanıcı bayi1"}, "S2": {"action": "Parola Gizli123! gir"}}
-    m = lambda sid: {"step_id": sid, "po": "P", "method": "login", "args": ["a", "b"]}  # noqa: E731
+    adimlar = {
+        "S1": {"action": "Kullanıcı bayi1", "data": "bayi1"},
+        "S2": {"action": "Parola Gizli123! gir", "data": "Gizli123!"},
+    }
+    m = lambda sid: _m(sid, "login", "bayi1", "Gizli123!")  # noqa: E731
     g = render.adim_gruplari([m("S1"), m("S2")], adimlar, ("Gizli123!",), lambda i: i)
     assert len(g) == 1
     assert "Gizli123!" not in g[0]["label"]

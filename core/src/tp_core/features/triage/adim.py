@@ -13,7 +13,8 @@ inceltme yok, bugünkü davranış):
 2. **Üretilen testin satırı** — `failure.test_location.line` (Playwright) ya da test sınıfı
    çerçevesinin satırı (Java/Surefire) üretilen testin kaynağında (`script.icerik`, şablon:
    `rules/templates/`) bir çağrı satırı olmalıdır:
-   - `// S<n> — …` adım grubundaki eylem çağrısı → `steps[i].expected`;
+   - `// S<n> — …` adım grubundaki eylem çağrısı → `steps[i].expected` (B24 bileşik çağrı
+     `// S2–S4 — …` / `// S2, S5 — …`: grubun son adımı);
    - `// Beklenen sonuç` bloğundaki doğrulama (codegen `step_mapping` `expects`): argümanlarından
      hatanın beklenen değerine eşit olanlar; codegen kontrolü her beklenen değerin case'in
      `expected` / `expected_result` metninde geçmesini ister (`codegen.checks.check_mapping`),
@@ -40,7 +41,9 @@ _ADIM_ALANI = re.compile(r"^steps\[(?P<i>\d{1,3})\]\.")
 _ADIM_BASLIGI = re.compile(r"^\s*(?P<sid>S\d{1,3})(?:\s*[—–:\-.]|\s|$)")
 _TS_CAGRI = re.compile(r"^\s*await\s+[A-Za-z_$][\w$]*\.[A-Za-z_$][\w$]*\((?P<args>.*)\);\s*$")
 _JAVA_CAGRI = re.compile(r"^\s*[A-Za-z_]\w*\(\)\.[A-Za-z_]\w*\((?P<args>.*)\);\s*$")
-_ADIM_YORUMU = re.compile(r"^\s*//\s*(?P<sid>\S+)\s+—(?:\s|$)")
+# Adım yorumu: `// S4 — …`; B24 bileşik çağrı `// S2–S4 — …` ya da `// S2, S5 — …` (son adım).
+_ADIM_YORUMU = re.compile(r"^\s*//\s*(?P<sid>S\d{1,3}(?:\s*(?:–|-|,)\s*S\d{1,3})*|\S+)\s+—(?:\s|$)")
+_SID = re.compile(r"S\d{1,3}")
 _BEKLENEN_YORUMU = re.compile(r"^\s*//\s*Beklenen sonuç\b")
 _JAVA_SAYI = re.compile(r"^[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?[LlDdFf]?$")
 MAX_KAYNAK_SATIRI = 5000
@@ -191,7 +194,9 @@ def _satir_bloku(satirlar: Sequence[str], idx: int) -> tuple[str, str | None] | 
             return "beklenen", None
         m = _ADIM_YORUMU.match(s)
         if m:
-            return "adim", m.group("sid")
+            # Aralıkta (B24 bileşik çağrı) çağrının hatası grubun SON adımına aittir.
+            sidler = _SID.findall(m.group("sid"))
+            return "adim", sidler[-1] if sidler else m.group("sid")
     return None
 
 

@@ -444,7 +444,7 @@ export function Kod() {
                                 {" "}
                                 <span className="soluk">Önerilen metot:</span>{" "}
                                 {neden.onerilenImzalar.map((imza, i) => (
-                                  <span key={imza}>
+                                  <span key={`${i}-${imza}`}>
                                     {i > 0 && ", "}
                                     <code className="mono">{imza}</code>
                                   </span>
