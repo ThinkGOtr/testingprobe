@@ -74,9 +74,36 @@ def test_repo_yoksa_yoklama_failed_olmaz_kosu_bir_kez_kapanir(engine, repo_yok) 
     assert service.github_poll(engine, rid, 1)["durum"] == "atlandi"
 
 
-def test_gec_kalan_gece_isi_denetim_kaydi_birakir(
-    engine, repo_yok, caplog: pytest.LogCaptureFixture
+def test_github_kipi_repo_dolu_override_yok_gece_kosusu_acilir(
+    engine, repo_yok, proje_ayar
 ) -> None:
+    """Gerçek kontrol (sahte forge/GitHub istemcisi yok): `GITHUB_REPO` dolu → koşu açılır."""
+    proje_ayar(GITHUB_REPO="org/demo")
+    assert "forge" not in services._overrides and "github" not in services._overrides
+    assert services.repo_bagli() is True
+    with services.override(now=lambda: PLAN + timedelta(seconds=5)):
+        sonuc = service.nightly_job(engine, TARIH)
+    assert sonuc["yeni"] is True and sonuc["run_id"]
+    with Session(engine) as s:
+        run = s.get(Run, sonuc["run_id"])
+        assert (run.kaynak, run.tetik) == ("github", "nightly")
+
+
+def test_repo_yoksa_gec_kalan_iste_denetim_gurultusu_yok(engine, repo_yok) -> None:
+    """Depo kontrolü gecikme kontrolünden önce: deposuz projede her gece kayıt üretilmez."""
+    with services.override(now=lambda: PLAN + timedelta(hours=13)):
+        assert service.nightly_job(engine, TARIH)["atlandi"] == "repo_yok"
+    with engine.connect() as c:
+        n = c.execute(
+            text("SELECT count(*) FROM audit_event WHERE eylem = 'ci.nightly_skipped'")
+        ).scalar_one()
+    assert n == 0
+
+
+def test_gec_kalan_gece_isi_denetim_kaydi_birakir(
+    engine, repo_yok, proje_ayar, caplog: pytest.LogCaptureFixture
+) -> None:
+    proje_ayar(GITHUB_REPO="org/demo")
     with services.override(now=lambda: PLAN + timedelta(hours=13, minutes=47)):
         sonuc = service.nightly_job(engine, TARIH)
     assert sonuc["atlandi"] == "gec_kaldi"

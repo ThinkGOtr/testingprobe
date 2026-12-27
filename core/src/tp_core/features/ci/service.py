@@ -2525,6 +2525,21 @@ def nightly_job(engine: Engine, tarih: str) -> dict[str, Any]:
     # günün işi kalıcıdır (idempotent anahtar `ci.nightly:<tarih>`; tekrar planlama çift açmaz).
     with engine.begin() as conn:
         plan_nightly(conn, services.now() + timedelta(minutes=1))
+    # B21: GitHub kipinde varsayılan deposu bağlı olmayan projede koşu açılmaz (her gece
+    # "GITHUB_REPO gerekli" ile `error` koşu üretiyordu). Zincir yukarıda planlandı: depo
+    # bağlanınca ertesi gece koşar. Ayrı depolu platform koşuları kendi depolarıyla sürer.
+    # Gecikme denetiminden önce: deposuz projede her gece `ci.nightly_skipped` gürültüsü olmasın.
+    if not services.repo_bagli():
+        log.info("gece koşusu atlandı: %s — projede GitHub deposu bağlı değil", tarih)
+        platformlar_ = _platform_gece_kosulari(
+            engine, isteyen="system:gece", anahtar_koku=f"nightly:{tarih}"
+        )
+        return {
+            "run_id": None,
+            "yeni": False,
+            "atlandi": "repo_yok",
+            **({"platform_kosulari": platformlar_} if platformlar_ else {}),
+        }
     # Worker uzun süre kapalı kaldıysa kaçırılmış günün işi saatler sonra koşar (canlı: 13 Kas işi
     # 22:54'te). Gecenin koşusu gündüz başlamasın: geç kalan gün atlanır (ertesi gün planlı).
     plan = _gece_plan_zamani(tarih)
@@ -2544,20 +2559,6 @@ def nightly_job(engine: Engine, tarih: str) -> dict[str, Any]:
             "yeni": False,
             "atlandi": "gec_kaldi",
             "gecikme_s": int(gecikme.total_seconds()),
-        }
-    # B21: GitHub kipinde varsayılan deposu bağlı olmayan projede koşu açılmaz (her gece
-    # "GITHUB_REPO gerekli" ile `error` koşu üretiyordu). Zincir yukarıda planlandı: depo
-    # bağlanınca ertesi gece koşar. Ayrı depolu platform koşuları kendi depolarıyla sürer.
-    if not services.repo_bagli():
-        log.info("gece koşusu atlandı: %s — projede GitHub deposu bağlı değil", tarih)
-        platformlar_ = _platform_gece_kosulari(
-            engine, isteyen="system:gece", anahtar_koku=f"nightly:{tarih}"
-        )
-        return {
-            "run_id": None,
-            "yeni": False,
-            "atlandi": "repo_yok",
-            **({"platform_kosulari": platformlar_} if platformlar_ else {}),
         }
     with Session(engine, expire_on_commit=False) as session, session.begin():
         # GitHub kipinde koşu `workflow_dispatch` (`tetik=nightly`, `istek_id=<run_id>`) ile

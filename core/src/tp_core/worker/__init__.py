@@ -754,6 +754,10 @@ def main() -> None:
     from tp_core.home_config import durum as home_durum
 
     home_durum.baslat("core-worker")
+    # B19: worker bağlantılarında lock_timeout + TCP keepalive (API/migrate etkilenmez).
+    from tp_core.db import worker_baglantisi_kur
+
+    worker_baglantisi_kur()
     yuklenen = discover()
     if yuklenen:
         log.info("özellik işleyici modülleri: %s", ", ".join(yuklenen))
