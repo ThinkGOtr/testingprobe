@@ -9,7 +9,7 @@ import { bazKaynagiUyarla, manuelBazUyarla } from "../api/uyumFaz5";
 import { useCaseKisitli, useIzin, useKisiAdi, useOturum } from "../auth";
 import { AcikSorularPaneli } from "../components/AcikSorular";
 import { BAZ_KAYNAGI } from "../components/BazDegerKarti";
-import { ACIK_SORULAR_ID, CASE_KARARLARI_ID, CaseDurumSeridi, DENETIM_ID, useCaseListesineGit, yayinAcikMi } from "../components/CaseDurumSeridi";
+import { ACIK_SORULAR_ID, CASE_KARARLARI_ID, CaseDurumSeridi, DENETIM_ID, kararBekleyenMetni, useCaseListesineGit, yayinAcikMi } from "../components/CaseDurumSeridi";
 import { AcMetinleri, caseCapasi, GORULDU_KURALI, goruntulemeAnahtari, goruntulenenKumesi, goruntulemeyiUnut, otomatikKodMetni } from "../components/CaseKarti";
 import { CaseListesi } from "../components/CaseListesi";
 import { DerinlestirmePaneli } from "../components/DerinlestirmePaneli";
@@ -1224,7 +1224,7 @@ export function CaseReview({ yeniRotasi = false }: { yeniRotasi?: boolean } = {}
           rozetler={
             caseler.veri && !kisitli ? (
               <>
-                <Cip ton={kararBekleyen > 0 ? "uyari" : "basari"}>{kararBekleyen > 0 ? `${kararBekleyen} karar bekliyor` : "Karar bekleyen yok"}</Cip>
+                <Cip ton={kararBekleyen > 0 ? "uyari" : "basari"}>{kararBekleyenMetni(ozet.bekleyen, ozet.hazir)}</Cip>
                 {aiOlculmedi && <ReplayRozeti mode={mod} />}
               </>
             ) : undefined
