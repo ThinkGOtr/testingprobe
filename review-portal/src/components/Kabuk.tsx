@@ -528,7 +528,9 @@ function KabukIcerik() {
                 : "Bu ekrandaki verinin bir kısmı core'da henüz olmadığı için örnek veriden geliyor; sayılar ve oranlar ölçüm değildir."}
             </div>
           )}
-          {projeDurumu?.rolYok ? <ProjeRolYok /> : <Outlet />}
+          {/* B35: rol değişince (yeni rol hesabı → yeni kullanıcı kimliği) aynı ekran kalırsa sayfa yeniden kurulur ve
+              verisini yeni rolle okur. */}
+          {projeDurumu?.rolYok ? <ProjeRolYok /> : <Outlet key={kullaniciId ?? ""} />}
         </main>
       </div>
     </div>
