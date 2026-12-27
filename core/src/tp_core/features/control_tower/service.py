@@ -23,7 +23,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, func, not_, or_, select, true
+from sqlalchemy import func, not_, or_, select, true
 from sqlalchemy.orm import Session
 
 from tp_core.config import get_settings
@@ -32,6 +32,7 @@ from tp_core.features.ci import services as ci_services
 from tp_core.features.codegen import platform as platformlar
 from tp_core.features.codegen import views as cg_views
 from tp_core.features.control_tower import asistan
+from tp_core.features.triage import defect_durumu
 from tp_core.integrations.forge_demo import AUDIT_BREAK
 from tp_core.models import (
     AiCall,
@@ -92,13 +93,7 @@ def _n(ad: str, varsayilan: int) -> int:
 
 
 def _kirma_degil() -> Any:
-    return and_(
-        Run.tetik != "break_verify",
-        or_(
-            Run.ortam["break_campaign"].astext.is_(None),
-            Run.ortam["break_campaign"].astext != "true",
-        ),
-    )
+    return defect_durumu.kirma_degil()
 
 
 def _demo_kirma_shalari() -> Any:
@@ -437,34 +432,9 @@ def _son_sonuc(
 
 
 def _defect_ele_alindi(session: Session, script_id: uuid.UUID, failure_id: Any) -> bool:
-    """Defect adayı insan kararıyla kapandı mı. Karar adayın **en son** triage kaydına (kırma koşusu
-    dışı; `failure_ek.script_id` ya da `script.failure_id`) göre verilir: o kaydın bug taslağı
-    yayınlandıysa (Jira'da bug — `acik_bug`'a geçer; Jira'dan silinmiş yayın sayılmaz, `_acik_bug`
-    ile aynı süzgeç) ya da reddedildiyse (dismissed: "bug değil") aday kapanmıştır. Taslak yoksa,
-    karar bekliyorsa ya da daha yeni bir kayıt kararsızsa aday açıktır (Kontrol Kulesi gözlemi
-    2026-12-26: Jira'ya bağlanmış eski TPD-1 adayı "açık defect adayı" olarak kalıyordu)."""
-    from tp_core.models.triage_feature import FailureEk
-
-    kosul = Failure.id.in_(select(FailureEk.failure_id).where(FailureEk.script_id == script_id))
-    if failure_id is not None:
-        kosul = or_(kosul, Failure.id == failure_id)
-    son = session.scalars(
-        select(Failure.id)
-        .join(Run, Run.id == Failure.run_id)
-        .where(kosul, _kirma_degil())
-        .order_by(Failure.olusturma.desc(), Failure.id.desc())
-        .limit(1)
-    ).first()
-    if son is None:
-        return False
-    for durum, yayin in session.execute(
-        select(BugDraft.durum, BugDraftEk.yayin)
-        .outerjoin(BugDraftEk, BugDraftEk.bug_draft_id == BugDraft.id)
-        .where(BugDraft.failure_id == son, BugDraft.durum.in_(("published", "dismissed")))
-    ).all():
-        if durum == "dismissed" or not (yayin or {}).get("jira_silindi"):
-            return True
-    return False
+    """Defect adayı insan kararıyla kapandı mı: tek kural `triage.defect_durumu` (tur 3: Kule notu,
+    platform tablosu, script listesi ve "Açık defect adayı" kutusu aynı kuralı kullanır)."""
+    return defect_durumu.defect_ele_alindi(session, script_id, failure_id)
 
 
 def _acik_defect_adayi(session: Session, case_ids: list[uuid.UUID]) -> int:
@@ -659,7 +629,7 @@ def script_olculeri(session: Session) -> dict[str, Any]:
         ):
             ilk_sinif.setdefault(sid, sinif)
 
-    p1_pay = p1_payda = p1_defect = 0
+    p1_pay = p1_payda = p1_defect = p1_defect_acik = 0
     ds_pay = ds_payda = 0
     rv_pay = rv_payda = bekleyen = ortam = defect = eksik_metot = replay_miss = 0
     for liste in birimler.values():
@@ -669,6 +639,14 @@ def script_olculeri(session: Session) -> dict[str, Any]:
                 ilk_engel == "defect_candidate" and not ilk.pass_at_1
             ):
                 p1_defect += 1
+                # Tur 3: "insan triage'ı bekler" yalnız açık aday için (Kule kutusuyla aynı kural).
+                if any(
+                    s.durum == "blocked"
+                    and e == "defect_candidate"
+                    and not _defect_ele_alindi(session, s.id, s.failure_id)
+                    for s, _, e in liste
+                ):
+                    p1_defect_acik += 1
             else:
                 p1_payda += 1
                 p1_pay += int(bool(ilk.pass_at_1))
@@ -717,6 +695,7 @@ def script_olculeri(session: Session) -> dict[str, Any]:
         "pass_at_1": _oran(p1_pay, p1_payda),
         "pass_at_1_sayisi": p1_payda,
         "pass_at_1_defect_adayi": p1_defect,
+        "pass_at_1_defect_adayi_acik": p1_defect_acik,
         "duzeltme_sonrasi": _oran(ds_pay, ds_payda),
         "duzeltme_sonrasi_sayisi": ds_payda,
     }
@@ -860,9 +839,13 @@ def ai_katkisi(session: Session) -> tuple[dict[str, Any], list[dict[str, Any]], 
         if oran is not None and n < KUCUK_ORNEKLEM:
             uyarilar.append(f"{ad} yalnızca n={n} örnekten: küçük örneklem, kesin değil.")
     if so["pass_at_1_defect_adayi"]:
+        # Tur 3: triage'ı kapanmış (bug yayınlandı/bağlandı ya da "bug değil") aday paydada yine
+        # sayılmaz ama "insan triage'ı bekler" denmez; açık sayı Kule kutusuyla aynı kuraldan.
+        acik = so["pass_at_1_defect_adayi_acik"]
+        bekler = f"{acik} tanesi insan triage'ı bekler" if acik else "triage kararı verildi"
         uyarilar.append(
             f"pass@1 paydası dışında {so['pass_at_1_defect_adayi']} defect adayı: test doğru, "
-            "uygulama beklenenden farklı (AI hatası sayılmaz; insan triage'ı bekler)."
+            f"uygulama beklenenden farklı (AI hatası sayılmaz; {bekler})."
         )
     if cagri and replay == cagri:
         uyarilar.append(

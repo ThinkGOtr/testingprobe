@@ -22,6 +22,17 @@ function ilkDurum(): AyarlarYaniti {
         etiket: "Otomasyon",
         alanlar: [
           { anahtar: "tp.ci.nightly_hour", etiket: "Gece koşusu saati", tur: "int", duzenlenebilir: true, deger: 2, yardim: "0–23 arası saat." },
+          // B26: otomasyon ayarı etkili değerle (Otomasyon ekranı) salt okunur gelir.
+          {
+            anahtar: "tp.jira.trigger_enabled",
+            etiket: "Jira durum tetiği",
+            tur: "bool",
+            duzenlenebilir: false,
+            deger: false,
+            kaynak: "otomasyon",
+            yonetim_yolu: "/otomasyon",
+            yardim: "Etkili değer Otomasyon ekranındaki ayardır; burada salt okunur gösterilir ve Otomasyon ekranından değiştirilir. AI Probe'daki aynı adlı kayıt Testing Probe tarafından kullanılmaz.",
+          },
         ],
       },
       {

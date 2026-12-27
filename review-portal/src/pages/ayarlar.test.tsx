@@ -10,7 +10,7 @@ import { mockIstek } from "../api/mock/handlers";
 import { OturumProvider } from "../auth";
 import { BildirimProvider } from "../components/Bildirim";
 import { oturumAc } from "../test/yardimci";
-import { BEKLEYEN_METNI, BILINMEYEN_JIRA_KULLANICISI, ORTAK_BASLIK, gonderilecekDeger, okunurDeger } from "./Ayarlar";
+import { BEKLEYEN_METNI, BILINMEYEN_JIRA_KULLANICISI, ORTAK_BASLIK, OTOMASYON_BAGLANTISI, gonderilecekDeger, okunurDeger } from "./Ayarlar";
 
 function uygulama() {
   return render(
@@ -68,6 +68,24 @@ describe("Ayarlar", () => {
     await userEvent.clear(gece);
     await userEvent.type(gece, "4");
     const grup = screen.getByTestId("grup-automation");
+    await userEvent.click(within(grup).getByRole("button", { name: "Kaydet" }));
+    await waitFor(() => expect(cagrilar.some((c) => c.method === "PUT" && c.path === "/settings")).toBe(true));
+    const put = cagrilar.find((c) => c.method === "PUT" && c.path === "/settings")!;
+    expect(put.govde).toEqual({ values: { "tp.ci.nightly_hour": 4 }, secrets: {} });
+  });
+
+  it("B26: otomasyon ayarı etkili değerle salt okunur, Otomasyon ekranına yönlendirir ve gönderilmez", async () => {
+    const cagrilar = izle();
+    await oturumAc("muhendis");
+    uygulama();
+    const tetik = await screen.findByRole("switch", { name: "Jira durum tetiği" });
+    expect(tetik).not.toBeChecked();
+    expect(tetik).toBeDisabled();
+    const grup = screen.getByTestId("grup-automation");
+    expect(within(grup).getByRole("link", { name: OTOMASYON_BAGLANTISI })).toHaveAttribute("href", "/otomasyon");
+    const gece = screen.getByLabelText("Gece koşusu saati");
+    await userEvent.clear(gece);
+    await userEvent.type(gece, "4");
     await userEvent.click(within(grup).getByRole("button", { name: "Kaydet" }));
     await waitFor(() => expect(cagrilar.some((c) => c.method === "PUT" && c.path === "/settings")).toBe(true));
     const put = cagrilar.find((c) => c.method === "PUT" && c.path === "/settings")!;

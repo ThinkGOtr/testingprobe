@@ -1327,3 +1327,113 @@ def test_rota_rolleri_baglamin_kural_dizininden_okunur(tmp_path: Path) -> None:
     # Dışarıdan verilen süzgeç önceliklidir (testler/çağıranlar için).
     yok = SonIslemBaglami(rol="po", rules_dir=kok, rota_rolleri=lambda _r: frozenset({"admin"}))
     assert isle(cikti, yok)["yonlendirmeler"] == []
+
+
+# ------------------------------------------------------------------ sayım tutarlılığı (B28)
+
+
+def _liste_havuzu(
+    oturum: MaskingSession, toplam: int, satirlar: list[str], **ek: Any
+) -> KanitHavuzu:
+    from tp_core.features.assistant.tools.probe import liste_meta
+
+    metin = "\n".join([f"requirement listesi: {toplam} kayıt", *satirlar])
+    meta = liste_meta("requirement", toplam, len(satirlar), **ek)
+    havuz, _ = _havuz_ile(oturum, ("probe_list", AracSonucu(metin, meta=meta)))
+    return havuz
+
+
+def _sayim_cevabi(metin: str, alinti: str) -> dict[str, Any]:
+    return {
+        "cevap_bloklari": [{"tur": "paragraf", "metin": metin}],
+        "guven": "yuksek",
+        "kaynaklar": [{"tur": "probe_verisi", "ref": "k1", "alinti": alinti}],
+    }
+
+
+B28_SATIRLAR = [
+    "- 1 | pending_po | TPD-2 · Sepet | /gereksinimler/1",
+    "- 2 | pending_po | TPD-3 · Kampanya | /gereksinimler/2",
+    "- 3 | pending_po | TPD-4 · Ödeme | /gereksinimler/3",
+]
+
+
+def test_b28_eksik_sayim_dogrulandi_rozeti_almaz() -> None:
+    """B28: alıntılanan satır (TPD-2) kanıtta var diye "1 gereksinim" cevabı doğrulanmış sayılmaz;
+    liste toplamı 3 iken rozet "Kısmen"e iner ve not eklenir."""
+    oturum = _oturum(maske=False)
+    havuz = _liste_havuzu(oturum, 3, B28_SATIRLAR)
+    out = isle(
+        _sayim_cevabi("Bu durumda yalnızca bir gereksinim var: TPD-2.", "TPD-2 · Sepet"),
+        SonIslemBaglami(havuz=havuz, oturum=oturum, urune_ozgu=True),
+    )
+    assert out["kaynaklar"][0]["dogrulandi"] is True
+    assert out["guven_gosterimi"] == sonislem.KISMEN
+    assert sonislem.NOT_SAYIM_UYUSMAZ.format(toplam=3) in out["notlar"]
+
+
+def test_b28_dogru_sayim_dogrulandi_kalir() -> None:
+    oturum = _oturum(maske=False)
+    havuz = _liste_havuzu(oturum, 3, B28_SATIRLAR)
+    out = isle(
+        _sayim_cevabi("Bu durumda 3 gereksinim var: TPD-2, TPD-3, TPD-4.", "TPD-2 · Sepet"),
+        SonIslemBaglami(havuz=havuz, oturum=oturum, urune_ozgu=True),
+    )
+    assert out["guven_gosterimi"] == sonislem.DOGRULANDI
+    assert not any("toplamla" in n for n in out["notlar"])
+
+
+def test_b28_kismi_listede_gosterilen_satir_sayisi_gecerli_sayim_degil() -> None:
+    """Limitle kesilen listede (toplam 3, gösterilen 1) "1 gereksinim" doğrulanmaz; tam listede
+    durum dağılımına uyan sayım (ör. "2 onaylı gereksinim") geçerlidir."""
+    oturum = _oturum(maske=False)
+    kismi = _liste_havuzu(oturum, 3, B28_SATIRLAR[:1], durum_sayilari={"pending_po": 1})
+    out = isle(
+        _sayim_cevabi("1 gereksinim var: TPD-2.", "TPD-2 · Sepet"),
+        SonIslemBaglami(havuz=kismi, oturum=oturum, urune_ozgu=True),
+    )
+    assert out["guven_gosterimi"] == sonislem.KISMEN
+
+    tam = _liste_havuzu(oturum, 3, B28_SATIRLAR, durum_sayilari={"approved": 2, "pending_po": 1})
+    out = isle(
+        _sayim_cevabi("2 onaylı gereksinim var.", "TPD-2 · Sepet"),
+        SonIslemBaglami(havuz=tam, oturum=oturum, urune_ozgu=True),
+    )
+    assert out["guven_gosterimi"] == sonislem.DOGRULANDI
+
+
+def test_b28_sayim_iddiasi_yoksa_ya_da_liste_kaniti_yoksa_dokunulmaz() -> None:
+    oturum = _oturum(maske=False)
+    havuz = _liste_havuzu(oturum, 3, B28_SATIRLAR)
+    out = isle(
+        _sayim_cevabi("TPD-2 gereksinimi PO onayı bekliyor.", "TPD-2 · Sepet"),
+        SonIslemBaglami(havuz=havuz, oturum=oturum, urune_ozgu=True),
+    )
+    assert out["guven_gosterimi"] == sonislem.DOGRULANDI
+    # Liste aracı çağrılmadıysa (yalnız detay kanıtı) sayı karşılaştırılmaz.
+    havuz2, _ = _havuz_ile(oturum, ("probe_get", AracSonucu("requirement TPD-2\ndurum: x")))
+    out = isle(
+        _sayim_cevabi("1 gereksinim inceleniyor.", "requirement TPD-2"),
+        SonIslemBaglami(havuz=havuz2, oturum=oturum, urune_ozgu=True),
+    )
+    assert out["guven_gosterimi"] == sonislem.DOGRULANDI
+
+
+@pytest.mark.parametrize(
+    ("metin", "beklenen"),
+    [
+        ("Yalnızca bir gereksinim var: TPD-2.", {1}),
+        ("Şu durumda 3 gereksinim var: TPD-2, TPD-3, TPD-4.", {3}),
+        ("Tek bir story bekliyor.", {1}),
+        ("Gereksinim sayısı: 3", {3}),
+        ("Toplam 4 kayıt.", {4}),
+        ("2 iş bekliyor.", {2}),
+        ("TPD-2 gereksinimi bekliyor.", set()),
+        ("Bir gereksinim için case üretilir.", set()),
+        ("7/7 case onaylı.", set()),
+        ("3 işlem yapıldı.", set()),
+        ("1. gereksinim", set()),
+    ],
+)
+def test_sayim_iddialari(metin: str, beklenen: set[int]) -> None:
+    assert sonislem.sayim_iddialari(metin) == beklenen

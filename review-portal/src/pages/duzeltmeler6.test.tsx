@@ -13,7 +13,8 @@ import { BildirimProvider } from "../components/Bildirim";
 import { guncelAdim, demoAdimlari, jiraSimMi, kirmaTaslagiMi, modOzeti, type YolGirdisi } from "../lib/yolHaritasi";
 import { oturumAc } from "../test/yardimci";
 import { onarimPrHatalardan } from "./DemoKontrolleri";
-import { KirmaZaman } from "./ScriptDetay";
+import { asamaAdi, KirmaZaman } from "./ScriptDetay";
+import { scriptUyarla } from "../api/uyumDemoB";
 
 function uygulama(yol: string) {
   return render(
@@ -283,5 +284,42 @@ describe("defect adayında kırarak doğrulama aşamaları", () => {
   it("normal script'te başlamamış aşama 'Bekliyor' kalır", () => {
     render(<KirmaZaman bv={bvBos} />);
     expect(screen.getAllByText("Bekliyor")).toHaveLength(3);
+  });
+});
+
+describe("B27: kırarak doğrula orta adım etiketi seçilen mutasyonu gösterir", () => {
+  const asama = (ad: "baseline" | "broken" | "restored", sonuc: "pending" | "passed" | "failed", ek = {}) => ({ ad, sonuc, run_id: null, zaman: null, ...ek });
+
+  it("core aşamaya kaydettiği mutasyon adı yazılır; BREAK_CAMPAIGN sabit metni kalmaz", () => {
+    const bv: Script["break_verify"] = {
+      durum: "passed",
+      asamalar: [asama("baseline", "passed"), asama("broken", "failed", { mutasyon: "giris_karsilama_adi", mutasyon_ad: "Giriş: karşılama adı yanlış" }), asama("restored", "passed")],
+      mutasyonlar: [{ kod: "giris_karsilama_adi", ad: "Giriş: karşılama adı yanlış", sonuc: "yakalandi" }],
+    };
+    render(<KirmaZaman bv={bv} />);
+    expect(screen.getByText("Mutasyon: Giriş: karşılama adı yanlış (kırmızı olmalı)")).toBeInTheDocument();
+    expect(screen.queryByText(/BREAK_CAMPAIGN=1/)).toBeNull();
+  });
+
+  it("eski kayıt (aşamada mutasyon yok): tek mutasyon ya da son denenen mutasyondan; bilgi yoksa eski etiket", () => {
+    const tek = { mutasyonlar: [{ kod: "min_siparis_500", ad: "Minimum sipariş tutarı 500,00 TL", sonuc: "pending" as const }] };
+    expect(asamaAdi(asama("broken", "pending"), tek)).toBe("Mutasyon: Minimum sipariş tutarı 500,00 TL (kırmızı olmalı)");
+    const iki = {
+      mutasyonlar: [
+        { kod: "fiyat_p004_31", ad: "P-004 fiyatı 31,00 TL okunur", sonuc: "yesil" as const },
+        { kod: "break_campaign", ad: "Kampanya: bedava adet verilmez (BREAK_CAMPAIGN)", sonuc: "yakalandi" as const },
+      ],
+    };
+    expect(asamaAdi(asama("broken", "failed"), iki)).toBe("Mutasyon: Kampanya: bedava adet verilmez (BREAK_CAMPAIGN) (kırmızı olmalı)");
+    const bekleyen = { mutasyonlar: iki.mutasyonlar.map((m) => ({ ...m, sonuc: "pending" as const })) };
+    expect(asamaAdi(asama("broken", "pending"), bekleyen)).toBe("Mutasyon: sırayla 2 aday (kırmızı olmalı)");
+    expect(asamaAdi(asama("broken", "pending"), {})).toBe("BREAK_CAMPAIGN=1 (kırmızı olmalı)");
+    expect(asamaAdi(asama("baseline", "passed"), iki)).toBe("Bayraksız (yeşil olmalı)");
+  });
+
+  it("uyarlayıcı core aşama alanlarını taşır", () => {
+    const s = scriptUyarla({ id: "x", durum: "pr_open", break_verify: { durum: "running", asamalar: [{ ad: "broken", sonuc: "running", mutasyon: "min_siparis_1000", mutasyon_ad: "Minimum sipariş tutarı 1.000,00 TL" }] } });
+    const kirik = s.break_verify.asamalar.find((a) => a.ad === "broken")!;
+    expect(kirik.mutasyon_ad).toBe("Minimum sipariş tutarı 1.000,00 TL");
   });
 });

@@ -10,7 +10,9 @@ Sözleşme:
   `coz(esle(m, k), k) == m` (replay girdileri ve kod üretimindeki kaynak kontrolü bunu bekler).
 - Case içeriğinde yalnız şu alanlar eşlenir/çözülür: `preconditions[]`, `steps[].action`,
   `steps[].data`, `steps[].expected`, `expected_result` (başlıkta açık değer kalır; K22: gizli
-  değer başlık dahil her metin alanında atfa döner, bkz. aşağı; çözüm yalnız bu alanlarda).
+  değer başlık dahil her metin alanında atfa döner, bkz. aşağı). Çözüm (`case_coz`) ve atıf
+  toplama (`case_atiflari`) bu alanlara ek olarak v3 veri alanlarını (`test_data[].value`,
+  `teardown[]`) da kapsar (B26b; başlık/etiket atfı çözülmez).
 - K18 (013 §9; 2026-11-18 genelleştirme): `case_esle` katalogdaki TÜM grupları eşler (demo dışı
   projelerin veritabanı kaynaklarından gelen gruplar dahil); tek istisna `ESLENMEYEN_GRUPLAR`
   (`etiket.*`: arayüz etiketleri — "Sepete ekle", "Katalog" gibi metinler adım eyleminde arayüz
@@ -187,10 +189,32 @@ def case_esle(
     return case_gizli_esle(out, gizli_eslem(katalog, gizli_anahtarlar, takma))
 
 
+def _cozum_alanlari(case: Mapping[str, Any], f: Callable[[str], str]) -> dict[str, Any]:
+    """Çözüm / atıf toplama alanları: eşleme alanları (`_alanlari_donustur`) + v3 veri alanları
+    `test_data[].value` ve `teardown[]`.
+
+    B26b: K22 gizli değeri tüm metin alanlarında atfa çevirir; v3 case parolayı adımda değil
+    `test_data[].value`'da taşıyabilir (adım veriye adıyla atıf yapar). Çözüm bu alanı atlarsa
+    doğrulama ajanı atfı (`{veri:ortak.demo_parola}`) ham metin olarak yazar. Eşleme
+    (`case_esle`) bu alanlara genişletilmez: saklanan içerik ve hash'ler değişmez; değişmez
+    `coz(esle(m, k), k) == m` korunur."""
+    out = _alanlari_donustur(case, f)
+    if isinstance(out.get("test_data"), list):
+        veriler = []
+        for v in out["test_data"]:
+            if isinstance(v, Mapping) and isinstance(v.get("value"), str):
+                v = {**v, "value": f(v["value"])}
+            veriler.append(v)
+        out["test_data"] = veriler
+    if isinstance(out.get("teardown"), list):
+        out["teardown"] = [f(t) if isinstance(t, str) else t for t in out["teardown"]]
+    return out
+
+
 def case_coz(
     case: Mapping[str, Any], degerler: Mapping[str, str], *, bilinmeyen: str = "hata"
 ) -> dict[str, Any]:
-    return _alanlari_donustur(case, lambda m: coz(m, degerler, bilinmeyen=bilinmeyen))
+    return _cozum_alanlari(case, lambda m: coz(m, degerler, bilinmeyen=bilinmeyen))
 
 
 def case_atiflari(case: Mapping[str, Any]) -> list[str]:
@@ -200,7 +224,7 @@ def case_atiflari(case: Mapping[str, Any]) -> list[str]:
         toplanan.extend(atiflar(m))
         return m
 
-    _alanlari_donustur(case, _topla)
+    _cozum_alanlari(case, _topla)
     return list(dict.fromkeys(toplanan))
 
 

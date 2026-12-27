@@ -32,6 +32,20 @@ import { useOrtamlar } from "../components/Ortam";
 import { ortamMetni } from "../lib/ortam";
 
 const ASAMA_ADI = { baseline: "Bayraksız (yeşil olmalı)", broken: "BREAK_CAMPAIGN=1 (kırmızı olmalı)", restored: "Bayrak kaldırıldı (yeşil olmalı)" } as const;
+
+/**
+ * B27: aşama etiketi. Kırık aşama seçilen mutasyonu yazar: core aşamaya koştuğu mutasyonu kaydeder
+ * (`mutasyon_ad`); eski kayıtta mutasyon listesinden çıkarılır (sırayla denenir, testi kıran mutasyonda
+ * durulur: son denenen ya da sıradaki). Mutasyon bilgisi yoksa (B22 öncesi) tek mutasyon BREAK_CAMPAIGN'dı.
+ */
+export function asamaAdi(a: BreakVerify["asamalar"][number], bv: Pick<BreakVerify, "mutasyonlar">): string {
+  if (a.ad !== "broken") return ASAMA_ADI[a.ad];
+  const ml = bv.mutasyonlar ?? [];
+  const denenen = [...ml].reverse().find((m) => m.sonuc !== "pending");
+  const ad = a.mutasyon_ad ?? ml.find((m) => m.kod === a.mutasyon)?.ad ?? (ml.length === 1 ? ml[0].ad : denenen?.ad);
+  if (ad) return `Mutasyon: ${ad} (kırmızı olmalı)`;
+  return ml.length > 1 ? `Mutasyon: sırayla ${ml.length} aday (kırmızı olmalı)` : ASAMA_ADI.broken;
+}
 const SONUC = {
   pending: { etiket: "Bekliyor", ikon: "○" },
   running: { etiket: "Koşuyor", ikon: "◌" },
@@ -92,7 +106,7 @@ export function KirmaZaman({ bv, uygulanmaz = false, yapilmadi = false }: { bv: 
                 –
               </span>
               <div>
-                <div className="kirma-ad">{ASAMA_ADI[a.ad]}</div>
+                <div className="kirma-ad">{asamaAdi(a, bv)}</div>
                 <div className="kucuk soluk">Uygulanmaz (defect adayı)</div>
               </div>
             </li>
@@ -106,7 +120,7 @@ export function KirmaZaman({ bv, uygulanmaz = false, yapilmadi = false }: { bv: 
                 –
               </span>
               <div>
-                <div className="kirma-ad">{ASAMA_ADI[a.ad]}</div>
+                <div className="kirma-ad">{asamaAdi(a, bv)}</div>
                 <div className="kucuk soluk">Yapılmadı</div>
               </div>
             </li>
@@ -126,7 +140,7 @@ export function KirmaZaman({ bv, uygulanmaz = false, yapilmadi = false }: { bv: 
               {uyari ? "⚠" : SONUC[a.sonuc].ikon}
             </span>
             <div>
-              <div className="kirma-ad">{ASAMA_ADI[a.ad]}</div>
+              <div className="kirma-ad">{asamaAdi(a, bv)}</div>
               <div className="kucuk">
                 {sonucsuz ? (
                   <span className="uyari-metin">

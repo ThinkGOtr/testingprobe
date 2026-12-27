@@ -238,6 +238,35 @@ def yaz(session: Session, anahtar: str, deger: Any, aktor: str) -> Any:
     return yeni
 
 
+# ------------------------------------------------------------- Home kayıt eşlemesi (B26)
+
+# Home ayar kaydında (`settings/registry/tp.yaml`, `legacy_db: otomasyon_ayari[...]`) bu ayarların
+# `tp.*` karşılıkları da tanımlı ve Ayarlar ekranında (`GET /settings`) görünüyor. TP bu Home
+# değerlerini HİÇBİR YERDE okumaz: etkili değer yalnız `otomasyon_ayari` tablosudur (worker, tetik,
+# otomatik kod). Tek doğruluk kaynağı ilkesiyle Ayarlar ekranı bu anahtarlarda Home değerini değil
+# buradaki etkili değeri gösterir, düzenlemeyi Otomasyon ekranına bırakır; `PUT /settings` bu
+# anahtarları reddeder (Home'a etkisiz, yanıltıcı değer yazılmaz).
+HOME_ANAHTARLARI: dict[str, tuple[str, str]] = {
+    "tp.automation.auto_codegen": (OTOMATIK_KOD, "acik"),
+    "tp.jira.trigger_enabled": (JIRA_TETIK, "acik"),
+    "tp.jira.trigger_status": (JIRA_TETIK, "durum"),
+    "tp.jira.trigger_interval_s": (JIRA_TETIK, "aralik_s"),
+    "tp.jira.trigger_auto_case": (JIRA_TETIK, "otomatik_case"),
+}
+OTOMASYON_EKRANI = "/otomasyon"
+
+
+def home_karsiliklari(session: Session) -> dict[str, Any]:
+    """`HOME_ANAHTARLARI` tam anahtarı → etkili değer (`otomasyon_ayari`, yoksa varsayılan)."""
+    okunan: dict[str, Any] = {}
+    out: dict[str, Any] = {}
+    for tam, (anahtar, alan) in HOME_ANAHTARLARI.items():
+        if anahtar not in okunan:
+            okunan[anahtar] = asdict(oku(session, anahtar))
+        out[tam] = okunan[anahtar][alan]
+    return out
+
+
 # ------------------------------------------------------------- demo ortamı (K20, K23)
 
 # Demo provası (Demo-B) kodu "Kod üret" düğmesiyle yürütür; kayıtlı model yanıtları bu akışa

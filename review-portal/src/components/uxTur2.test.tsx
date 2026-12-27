@@ -271,6 +271,21 @@ describe("B8: durum şeridinde açık soru öğesi", () => {
     sar(<CaseDurumSeridi caseler={liste} denetim={null} yayinYolu="/y" />);
     expect(screen.getByTestId("serit-acik-sorular")).toHaveTextContent("1 PO yanıtı geldi");
   });
+
+  it("B3 (tur 3): serbest metinde yayın öğesi 'uygulanamaz' der, /yayin bağlantısı değildir; Jira'lıda bağlantı kalır", async () => {
+    await oturumAc("analist");
+    jiraStorysiVer();
+    const liste = await api.caseler(V3_GEREKSINIM_ID);
+    const { unmount } = sar(<CaseDurumSeridi caseler={liste} denetim={null} yayinYolu="/y" yayinUygulanamaz />);
+    const oge = screen.getByTestId("serit-yayin");
+    expect(oge).toHaveTextContent("Yayın: uygulanamaz (Jira story'si yok)");
+    expect(oge.tagName).toBe("SPAN");
+    expect(oge.closest("li")).toHaveClass("durum-seridi-notr");
+    expect(screen.queryByRole("link", { name: /Yayın/ })).toBeNull();
+    unmount();
+    sar(<CaseDurumSeridi caseler={liste} denetim={null} yayinYolu="/y" />);
+    expect(screen.getByRole("link", { name: "Yayın: açık" })).toHaveAttribute("href", "/y");
+  });
 });
 
 describe("B9–B13: Kontrol Kulesi case kalitesi", () => {

@@ -490,18 +490,24 @@ def test_urun_sahibi_anahtarlari_ayarlar_ekraninda_duzenlenebilir(
 
     monkeypatch.setattr(ayarlar_api, "_oturum_baglami", lambda o: BAGLAM)
     home_kipi.sema = _urun_sahibi_sema()
+    from tp_core.features.otomasyon.ayarlar import HOME_ANAHTARLARI
+
     _giris(api, make_user("engineer"))
     v = api.get("/settings").json()
     alanlar = {a["anahtar"]: a for g in v["gruplar"] for a in g["alanlar"]}
     for tam, tur, _ornek, secenek in URUN_SAHIBI:
         assert tam in alanlar, tam
-        assert alanlar[tam]["duzenlenebilir"] is True, tam
+        # B26: Jira tetiği anahtarları Otomasyon ekranında düzenlenir (yine TP'de düzenlenebilir).
+        beklenen = tam not in HOME_ANAHTARLARI
+        assert alanlar[tam]["duzenlenebilir"] is beklenen, tam
         assert alanlar[tam]["tur"] == tur, tam
+        if not beklenen:
+            assert alanlar[tam]["yonetim_yolu"] == "/otomasyon", tam
         if secenek and tur == "list":
             assert alanlar[tam]["coklu_secenekler"] == secenek, tam
     assert not any(k["alanlar"] and k["bolum"] == "tp" for k in v["ortak"])
     home_kipi.patch_govde = {"changed": [a for a, *_ in URUN_SAHIBI], "warnings": []}
-    degerler = {a: ornek for a, _t, ornek, _s in URUN_SAHIBI}
+    degerler = {a: ornek for a, _t, ornek, _s in URUN_SAHIBI if a not in HOME_ANAHTARLARI}
     r = api.put("/settings", json={"values": degerler})
     assert r.status_code == 200, r.text
     ((_m, _p, _b, govde),) = home_kipi.yollar("/v1/config")
@@ -701,3 +707,90 @@ def test_jira_hesap_kimligi_bicimi() -> None:
     assert JIRA_HESAP_KIMLIGI.match("5b10a2844c20165700ede21g") is None  # 'g' onaltılık değil
     assert JIRA_HESAP_KIMLIGI.match("5b10a2844c20165700ede21f")
     assert JIRA_HESAP_KIMLIGI.match("po@sim.local") is None
+
+
+# ------------------------------------------------- B26: otomasyon ayarlarında tek doğruluk kaynağı
+
+OTOMASYON_HOME_ANAHTARLARI: tuple[tuple[str, str, Any], ...] = (
+    ("tp.automation.auto_codegen", "bool", True),
+    ("tp.jira.trigger_enabled", "bool", True),
+    ("tp.jira.trigger_status", "string", "QA To Do"),
+    ("tp.jira.trigger_interval_s", "int", 60),
+    ("tp.jira.trigger_auto_case", "bool", True),
+)
+
+
+def _otomasyon_semasi(home_kipi: AyarHome) -> None:
+    """Canlıdaki gibi: Home kaydında otomasyon anahtarları açık/60 sn (Home değeri)."""
+    for tam, tur, deger in OTOMASYON_HOME_ANAHTARLARI:
+        home_kipi.sema["keys"].append(
+            {"full_key": tam, "type": tur, "group": "automation", "label": {"tr": tam},
+             "editable_in_product": True, "default": deger}
+        )  # fmt: skip
+        home_kipi.taban.yanit["values"][tam] = deger
+    home_kipi.taban.yanit["etag"] = "v-otomasyon"
+    durum.yenile()
+
+
+def test_b26_settings_otomasyon_alanlari_etkili_degeri_gosterir(
+    home_kipi: AyarHome, api: TestClient, make_user: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B26: Ayarlar ekranı Home değerini (açık, 60 sn) değil `/automation-settings`in etkili
+    değerini (kapalı, 30 sn) gösterir; alanlar salt okunur ve Otomasyon ekranına yönlendirir."""
+    from tp_core.features.otomasyon import ayarlar as oto
+
+    monkeypatch.setattr(oto, "jira_sim_mi", lambda: False)
+    _otomasyon_semasi(home_kipi)
+    _giris(api, make_user("engineer"))
+    r = api.put("/automation-settings/otomatik_kod_uretimi", json={"acik": False})
+    assert r.status_code == 200, r.text
+    r = api.put("/automation-settings/jira_tetik",
+                json={"acik": False, "aralik_s": 30, "otomatik_case": False})  # fmt: skip
+    assert r.status_code == 200, r.text
+    gercek = api.get("/automation-settings").json()
+    v = api.get("/settings").json()
+    alanlar = {a["anahtar"]: a for g in v["gruplar"] for a in g["alanlar"]}
+    assert alanlar["tp.automation.auto_codegen"]["deger"] is gercek["otomatik_kod_uretimi"]["acik"]
+    assert alanlar["tp.automation.auto_codegen"]["deger"] is False
+    assert alanlar["tp.jira.trigger_enabled"]["deger"] is False
+    assert alanlar["tp.jira.trigger_interval_s"]["deger"] == gercek["jira_tetik"]["aralik_s"] == 30
+    assert alanlar["tp.jira.trigger_auto_case"]["deger"] is False
+    assert alanlar["tp.jira.trigger_status"]["deger"] == "QA To Do"
+    for tam, *_ in OTOMASYON_HOME_ANAHTARLARI:
+        assert alanlar[tam]["duzenlenebilir"] is False, tam
+        assert alanlar[tam]["kaynak"] == "otomasyon", tam
+        assert alanlar[tam]["yonetim_yolu"] == "/otomasyon", tam
+    # Diğer tp.* alanları Home'dan gelmeye devam eder.
+    assert alanlar["tp.ci.nightly_hour"]["duzenlenebilir"] is True
+
+
+def test_b26_satir_yokken_urun_varsayilani_gosterilir(
+    home_kipi: AyarHome, api: TestClient, make_user: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Satır yoksa etkili değer TP varsayılanıdır (gerçek Jira'da tetik kapalı, K14), Home değil."""
+    from tp_core.features.otomasyon import ayarlar as oto
+
+    monkeypatch.setattr(oto, "jira_sim_mi", lambda: False)
+    _otomasyon_semasi(home_kipi)
+    _giris(api, make_user("viewer"))
+    alanlar = {a["anahtar"]: a for g in api.get("/settings").json()["gruplar"]
+               for a in g["alanlar"]}  # fmt: skip
+    assert alanlar["tp.jira.trigger_enabled"]["deger"] is False  # Home: True
+
+
+def test_b26_put_settings_otomasyon_anahtarini_reddeder(
+    home_kipi: AyarHome, api: TestClient, make_user: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B26: Ayarlar'dan kaydetme Home'a etkisiz değer yazmaz; 409 + Otomasyon ekranı."""
+    from tp_core.features.ayarlar import api as ayarlar_api
+
+    monkeypatch.setattr(ayarlar_api, "_oturum_baglami", lambda o: BAGLAM)
+    _otomasyon_semasi(home_kipi)
+    _giris(api, make_user("engineer"))
+    r = api.put("/settings", json={"values": {"tp.jira.trigger_enabled": True,
+                                              "tp.ci.nightly_hour": 3}})  # fmt: skip
+    assert r.status_code == 409, r.text
+    assert r.json()["kod"] == "otomasyon_ekrani"
+    assert r.json()["anahtarlar"] == ["tp.jira.trigger_enabled"]
+    assert r.json()["yonetim_yolu"] == "/otomasyon"
+    assert home_kipi.yollar("/v1/config") == []

@@ -1283,7 +1283,7 @@ export function CaseReview({ yeniRotasi = false }: { yeniRotasi?: boolean } = {}
       }
       serit={
         !kisitli && caseVar && guncelListe.length > 0 ? (
-          <CaseDurumSeridi caseler={guncelListe} denetim={denetim.veri} yayinYolu={yayinYolu} acikSorular={acikSorular?.sorular} />
+          <CaseDurumSeridi caseler={guncelListe} denetim={denetim.veri} yayinYolu={yayinYolu} acikSorular={acikSorular?.sorular} yayinUygulanamaz={serbestMetin} />
         ) : undefined
       }
       ust={

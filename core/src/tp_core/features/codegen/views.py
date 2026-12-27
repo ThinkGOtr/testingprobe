@@ -583,6 +583,10 @@ def serialize(
         "durum": sc.durum,
         # Faz 4: defect adayı script'in triage sonucu (portal "Triage sonucuna git").
         "failure_id": _triage_failure_id(session, sc),
+        # Tur 3 (Kule): defect adayı insan kararıyla kapandı mı (bug yayınlandı/bağlandı ve
+        # Jira'da silinmedi ya da "bug değil"). Kule kutusu, platform tablosu ve Dikkat
+        # gerekenler aynı kural (`triage.defect_durumu`); aday olmayan script'te false.
+        "defect_kapali": _defect_kapali(session, sc, cg, yk),
         "pr": _pr(session, sc, cg),
         "pass_at_1": sc.pass_at_1,
         "zayif_test": sc.zayif_test,
@@ -914,6 +918,17 @@ def pr_response(session: Session, number: int, scripts: Sequence[Script]) -> dic
         if cg is not None:
             return _pr(session, sc, cg)
     return None
+
+
+def _defect_kapali(session: Session, sc: Script, cg: ScriptCodegen, yk: Mapping[str, Any]) -> bool:
+    """Defect adayı (engel `defect_candidate` ya da yerel kontrol `defect_adayi`; portal
+    `kodDikkat.defectMi` ile aynı) ve son triage kaydı insan kararıyla kapanmış."""
+    from tp_core.features.triage import defect_durumu
+
+    aday = cg.engel_turu == "defect_candidate" or (
+        not yk.get("atlandi") and yk.get("sinif") == "defect_adayi"
+    )
+    return aday and defect_durumu.defect_ele_alindi(session, sc.id, sc.failure_id)
 
 
 def _triage_failure_id(session: Session, sc: Script) -> str | None:

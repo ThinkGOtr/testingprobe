@@ -18,7 +18,15 @@ export interface DikkatNedeni {
   onerilenImzalar: string[];
 }
 
-const defectMi = (s: Pick<Script, "yerel_sinif" | "engel">) => s.yerel_sinif === "defect_adayi" || s.engel?.tur === "defect_candidate";
+/** Script defect adayı mı (engel ya da yerel kontrol sınıfı); triage kararından bağımsız. */
+export const defectMi = (s: Pick<Script, "yerel_sinif" | "engel">) => s.yerel_sinif === "defect_adayi" || s.engel?.tur === "defect_candidate";
+
+/**
+ * Tur 3 (Kule): açık (insan kararı bekleyen) defect adayı. Kapanış kuralı core'dadır (`defect_kapali`:
+ * son triage kaydının bug taslağı yayınlandı/bağlandı ya da "bug değil"); Kontrol Kulesi'nin "Açık defect
+ * adayı" kutusu, platform tablosu ve Kod üretimi › Dikkat gerekenler bu tek yardımcıyı kullanır.
+ */
+export const acikDefectMi = (s: Pick<Script, "yerel_sinif" | "engel" | "defect_kapali">) => defectMi(s) && !s.defect_kapali;
 
 /** Ayrıntılı nedenin ilk cümlesi (en çok 140 karakter). */
 export function ilkCumle(metin: string | null | undefined): string | null {
@@ -32,6 +40,15 @@ export function ilkCumle(metin: string | null | undefined): string | null {
 /** Script dikkat ister mi: insana düştü, başarısız, defect adayı, REPLAY-MISS, doğrulanmamış ya da veri değişti. */
 export function dikkatNedeni(s: Script, veriDegisti = false): DikkatNedeni | null {
   const scriptYolu = `/kod/${encodeURIComponent(s.id)}`;
+  // Tur 3: triage'ı kapanmış defect adayı dikkat istemez; satır "Eski" grubunda bu nedenle durur (scriptGrubu).
+  if (defectMi(s) && s.defect_kapali) {
+    return {
+      metin: "Defect adayı: triage kararı verildi (bug Jira'da ya da \"bug değil\")",
+      ayrinti: null,
+      eylem: s.failure_id ? { tur: "baglanti", etiket: "Triage sonucunu aç", yol: `/hatalar/${encodeURIComponent(s.failure_id)}` } : null,
+      onerilenImzalar: [],
+    };
+  }
   if (defectMi(s)) {
     const metin = "Defect adayı: test, onaylı case'in beklenen değerinde kırmızı (hata büyük olasılıkla üründe)";
     return {
@@ -91,7 +108,9 @@ const GUN_MS = 86_400_000;
  * eylem isteyen nedenler yaşlanmaz (dikkatte kalır).
  */
 export function eskiHataMi(s: Script, tumu: readonly Script[], simdi: number = Date.now()): boolean {
-  if ((s.durum !== "blocked" && s.durum !== "failed") || defectMi(s)) return false;
+  // Tur 3: triage'ı kapanmış defect adayı (bug Jira'da ya da "bug değil") eski kayıttır; açık aday yaşlanmaz.
+  if (defectMi(s)) return !!s.defect_kapali && (s.durum === "blocked" || s.durum === "failed");
+  if (s.durum !== "blocked" && s.durum !== "failed") return false;
   const olusturma = Date.parse(s.olusturma);
   if (Number.isNaN(olusturma)) return false;
   const platform = s.platform ?? "web";
@@ -107,6 +126,8 @@ export function eskiHataMi(s: Script, tumu: readonly Script[], simdi: number = D
  * en sonda.
  */
 export function scriptGrubu(s: Script, veriDegisti = false, eski = false): ScriptGrubu {
+  // Tur 3: triage'ı kapanmış defect adayı dikkat gerekenlerde durmaz (Kule "Açık defect adayı" ile aynı kural).
+  if (defectMi(s) && s.defect_kapali) return s.durum === "merged" || s.durum === "closed" ? "birlesen" : "eski";
   if (eski) return "eski";
   if (dikkatNedeni(s, veriDegisti)) return "dikkat";
   if (s.durum === "merged" || s.durum === "closed") return "birlesen";

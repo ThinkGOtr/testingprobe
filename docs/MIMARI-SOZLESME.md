@@ -208,7 +208,10 @@ eksik metot bulgularının önerilen imzaları, B14), `kirma_dogrulama`, PR alan
 `sira`, `tur`, `arac`, `arguman` (parola maskeli), `ozet` (sarmalsız kısa özet), `izinli`,
 `ekran_goruntusu`), `script_kontrol` (yerel kontrol / kırma koşuları ve sınıfı). Durum makinesinde
 `defect_candidate` durumu yoktur: defect adayı = `script.durum='blocked'` +
-`script_codegen.engel_turu='defect_candidate'` (portal `yerel_sinif='defect_adayi'`). Grup: case
+`script_codegen.engel_turu='defect_candidate'` (portal `yerel_sinif='defect_adayi'`). Adayın kapanması
+tek kural `triage.defect_durumu.defect_ele_alindi` (son triage kaydının bug taslağı yayınlandı/bağlandı ve
+Jira'da silinmedi ya da `dismissed`); liste/detay yanıtında `defect_kapali`, Kontrol Kulesi açık defect
+adayı ve pass@1 notu aynı kuraldan (tur 3). Grup: case
 başına bir script ve bir PR (dal `tp/case-<case uuid>[-n]`, dosya
 `e2e/tests/generated/<story>-c<sira>-<uuid8>.spec.ts`). **Yeniden üretim politikası (Faz 3
 entegrasyonu): her üretim yeni dal + yeni PR'dır.** Dal sembol tablosunun alındığı main sha'sından

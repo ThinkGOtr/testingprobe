@@ -394,6 +394,21 @@ function gecir<D extends string>(makine: MakineAdi, nesne: { durum: D }, ...yol:
 
 const bekle = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * core `triage.defect_durumu.defect_ele_alindi` aynası (tur 3): defect adayının en son triage kaydının
+ * (kırma koşusu dışı) bug taslağı yayınlandı (yeni ya da bağlandı) veya reddedildiyse aday kapalıdır.
+ */
+function defectKapaliMi(s: { id: string; failure_id?: string | null; yerel_sinif: string | null; engel: { tur: string } | null }): boolean {
+  if (s.yerel_sinif !== "defect_adayi" && s.engel?.tur !== "defect_candidate") return false;
+  const kirma = new Set(veri.kosular.filter((k) => k.tetik === "break_verify" || k.break_campaign === true).map((k) => k.id));
+  const son = veri.hatalar
+    .filter((h) => (h.script_id === s.id || h.id === s.failure_id) && !kirma.has(h.run_id))
+    .sort((a, b) => b.zaman.localeCompare(a.zaman))[0];
+  if (!son || son.oneri?.tur !== "bug_draft") return false;
+  const taslakId = son.oneri.bug_draft_id;
+  return veri.bugTaslaklari.some((b) => b.id === taslakId && (b.durum === "published" || b.durum === "dismissed"));
+}
+
 function denetimEkle(eylem: string, nesne: string, ozet: string, aktor?: string): void {
   veri.denetim.push({ aktor: aktor ?? oturum()?.kullanici_adi ?? "sistem", eylem, nesne, ozet, zaman: simdi() });
 }
@@ -2428,7 +2443,7 @@ function kontrolKulesi(ortam: string | null = null): KontrolKulesi & AsistanliKu
             const son = veri.scriptler
               .filter((s) => s.case_ids.includes(c.id))
               .sort((a, b) => b.olusturma.localeCompare(a.olusturma))[0];
-            return son?.durum === "blocked" && son.engel?.tur === "defect_candidate";
+            return son?.durum === "blocked" && son.engel?.tur === "defect_candidate" && !defectKapaliMi(son);
           }).length,
         };
       }),
@@ -2951,7 +2966,7 @@ const ROTALAR: Rota[] = [
       const tum = mockSenaryosu("uzun-gecmis") ? [...uzunGecmisListesi(), ...veri.scriptler] : veri.scriptler;
       return tum.slice(0, 200).map((s) => {
         const { kod: _k, adimlar: _a, yerel_kontrol: _y, ...ozet } = s;
-        return ozet;
+        return { ...ozet, defect_kapali: defectKapaliMi(s) };
       });
     },
   ],
@@ -2962,7 +2977,7 @@ const ROTALAR: Rota[] = [
       izinGerekli("code.read");
       musteriCiOrnekleriniEkle();
       const s = bul(veri.scriptler, decodeURIComponent(m[1]), "Script");
-      return { ...s, merge_kabul_gerekli: mergeKabulGerekli(s) };
+      return { ...s, merge_kabul_gerekli: mergeKabulGerekli(s), defect_kapali: defectKapaliMi(s) };
     },
   ],
   ["POST", /^\/scripts\/([^/]+)\/break-verify$/, (m) => kirarakDogrula(decodeURIComponent(m[1]))],

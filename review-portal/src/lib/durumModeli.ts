@@ -25,9 +25,15 @@ const SIRADAKI: Record<GereksinimDurumu, [number, string, Rol | null]> = {
 };
 
 /** Gereksinimin sıradaki adımı ve kimi beklediği (core alanı öncelikli). */
-export function siradakiAdim(g: Pick<Gereksinim, "durum" | "ac_missing" | "siradaki">): SiradakiAdim {
+export function siradakiAdim(g: Pick<Gereksinim, "durum" | "ac_missing" | "siradaki"> & Partial<Pick<Gereksinim, "sayaclar" | "kaynak">>): SiradakiAdim {
   if (g.siradaki && g.siradaki.ad) return g.siradaki;
-  const [adim_no, ad, rol] = SIRADAKI[g.durum] ?? [1, "Ön inceleme", "analyst"];
+  let [adim_no, ad, rol] = SIRADAKI[g.durum] ?? [1, "Ön inceleme", "analyst"];
+  // B30 (core `siradaki_adim` aynası): tüm güncel case'ler onaylıysa "Case kararı" denmez; Jira'da sıradaki iş
+  // yayın (adım 4'ün son işi), serbest metinde yayın yok, kod üretimi (adım 5). Core karar bekleyeni sayar;
+  // burada sayaçtan yaklaşık: onaylı = toplam > 0.
+  if (g.durum === "cases_ready" && g.sayaclar && g.sayaclar.case_toplam > 0 && g.sayaclar.case_onayli === g.sayaclar.case_toplam) {
+    [adim_no, ad, rol] = g.kaynak === "free_text" ? [5, "Kod üretimi", "engineer"] : [4, "Case yayını", "tester"];
+  }
   return {
     adim_no,
     ad: g.durum === "new" && g.ac_missing ? "Kabul kriteri eksik · PO'ya sor" : ad,
