@@ -310,3 +310,39 @@ def test_liste_tur_siradaki_ve_onceki_tur_urunleri(
     d = api.get(f"/requirements/{rid}").json()
     assert d["tur"] == 2 and d["onceki_tur"]["case_yayinda"] == 2
     assert d["siradaki"]["rol"] == "analyst" and d["sayaclar"]["case_toplam"] == 0
+
+
+@pytest.mark.parametrize("jira_key", ["TPD-4", None])
+def test_b30_tum_caseler_onayliyken_siradaki_case_karari_degil(
+    api: TestClient, engine: Engine, make_user, make_requirement, fake_gateway, monkeypatch,
+    jira_key: str | None,
+) -> None:
+    """B30 (tur 3): 7/7 onaylı TPD-134 listede "Case kararı ve yayın · Test Uzmanı (4/14)"
+    diyordu. Karar bekleyen varken eski adım; tümü onaylıysa Jira'da "Case yayını" (adım 4),
+    serbest metinde yayın yok: "Kod üretimi · Otomasyon Mühendisi" (adım 5)."""
+    monkeypatch.setenv("TP_DENETIM_KAPISI", "off")
+    ciktilar = [case_icerik(), case_icerik(title="Hatalı parola", ref="AC2")]
+    fake_gateway([text_response(uretim_cikti(ciktilar))])
+    rid = make_requirement(jira_key)
+    testci, analist = make_user("tester"), make_user("analyst")
+    login(api, testci)
+    assert api.post(f"/requirements/{rid}/generate-cases").status_code == 202
+    run_jobs(engine)
+    a, b = latest_cases(api, rid)
+    onayla(api, a, testci, analist)
+    login(api, testci)
+    g = _liste_ogesi(api, rid)
+    assert g["durum"] == "cases_ready"
+    assert g["siradaki"]["ad"] == "Case kararı ve yayın" and g["siradaki"]["adim_no"] == 4
+    onayla(api, b, testci, analist)
+    login(api, testci)
+    beklenen = (
+        {"adim_no": 4, "ad": "Case yayını", "rol": "tester", "rol_etiketi": "Test Uzmanı"}
+        if jira_key
+        else {
+            "adim_no": 5, "ad": "Kod üretimi", "rol": "engineer",
+            "rol_etiketi": "Otomasyon Mühendisi",
+        }
+    )  # fmt: skip
+    assert _liste_ogesi(api, rid)["siradaki"] == beklenen
+    assert api.get(f"/requirements/{rid}").json()["siradaki"] == beklenen
