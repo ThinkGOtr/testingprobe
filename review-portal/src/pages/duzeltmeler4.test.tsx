@@ -429,3 +429,42 @@ describe("Kod üretimi listesi", () => {
     await waitFor(() => expect(cagrilar.find((c) => c.url === "/code/generate")?.govde).toEqual({ case_ids: ["c-7"], platform: "web" }));
   });
 });
+
+describe("B36: script detayında 'Yeniden üret'", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const ESKI = "22222222-2222-4222-8222-222222222222";
+  const YENI = "44444444-4444-4444-8444-444444444444";
+  const bloklu = coreScript({ id: ESKI, durum: "blocked", pr: null, case_ids: ["c-7"], baslik: "C7 testi", dil: "java", dil_kaynagi: "secildi" });
+  const yeniKayit = coreScript({ id: YENI, durum: "pending", pr: null, case_ids: ["c-7"], baslik: "C7 testi (yeni)" });
+
+  it("listedeki eylemle aynı istek (elle seçilen dil taşınır); başarıda bildirim ve yeni kayda geçiş", async () => {
+    yapilandir({ mockZorunlu: false, mockOtomatik: false, yetenekKesfi: true });
+    const cagrilar: Cagri[] = [];
+    const yanit = { job_id: "j1", durum: "queued", mesaj: "Yeniden üretim kuyruğa alındı.", sonuclar: [{ case_id: "c-7", durum: "basladi", neden: null, script_id: YENI }] };
+    vi.stubGlobal(
+      "fetch",
+      sahteCore("engineer", { [`/scripts/${ESKI}`]: bloklu, [`/scripts/${YENI}`]: yeniKayit, "/cases": [], "POST /code/generate": yanit }, cagrilar),
+    );
+    const u = userEvent.setup();
+    uygulama(`/kod/${ESKI}`);
+    const dugme = await screen.findByRole("button", { name: "Yeniden üret" });
+    expect(dugme).toHaveAttribute("title", "Aynı onaylı case için kodu yeniden üretir; bu kayıt kapatılır.");
+    await u.click(dugme);
+    await waitFor(() => expect(cagrilar.find((c) => c.url === "/code/generate")?.govde).toEqual({ case_ids: ["c-7"], platform: "web", dil: "java" }));
+    expect(await screen.findByText("Yeniden üretim kuyruğa alındı.")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "C7 testi (yeni)" })).toBeInTheDocument();
+  });
+
+  it("code.generate izni olmayan rolde düğme yok; yeniden üretilemeyen kayıtta (PR açık) da yok", async () => {
+    yapilandir({ mockZorunlu: false, mockOtomatik: false, yetenekKesfi: true });
+    vi.stubGlobal("fetch", sahteCore("analyst", { [`/scripts/${ESKI}`]: bloklu, "/cases": [] }));
+    const { unmount } = uygulama(`/kod/${ESKI}`);
+    expect(await screen.findByRole("heading", { name: "C7 testi" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Yeniden üret" })).toBeNull();
+    unmount();
+    vi.stubGlobal("fetch", sahteCore("engineer", { "/scripts/11111111-1111-4111-8111-111111111111": coreScript(), "/cases": [] }));
+    uygulama("/kod/11111111-1111-4111-8111-111111111111");
+    expect(await screen.findByRole("heading", { name: "Sepete ekleyince sepet adedi artar" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Yeniden üret" })).toBeNull();
+  });
+});
