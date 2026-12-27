@@ -79,6 +79,44 @@ export function veriDegistiGecerli(s: Script, tum: readonly Script[]): boolean {
   return !!s.veri_degisti && s.durum !== "closed" && !SUREN_DURUMLAR.has(s.durum) && !dahaYeniScriptVar(s, tum);
 }
 
+/**
+ * B36: "Yeniden üret" eylemi uygun mu — Kod listesi ve script detayı aynı kuralı kullanır. Engelli/başarısız
+ * ya da test verisi değişmiş güncel kayıt; case'i olan, platformu projede açık; defect adayı değil (testi doğru,
+ * karar triage'da). Yetki (`code.generate`) ayrıca düğmede (`IslemDugmesi`) denetlenir.
+ */
+export function yenidenUretilebilir(s: Script, tum: readonly Script[], acikPlatformlar: readonly Platform[]): boolean {
+  return (
+    (s.durum === "blocked" || s.durum === "failed" || veriDegistiGecerli(s, tum)) &&
+    s.case_ids.length > 0 &&
+    s.platform !== null &&
+    // Projede kapanan platformun kaydı yeniden üretilmez (core 409 `ozellik_kapali`).
+    acikPlatformlar.includes(scriptPlatformu(s) as Platform) &&
+    !(s.yerel_sinif === "defect_adayi" || s.engel?.tur === "defect_candidate")
+  );
+}
+
+/** "Yeniden üret" düğmesinin açıklaması (liste ve detayda aynı). */
+export function yenidenUretAciklamasi(s: Pick<Script, "durum">): string {
+  return s.durum === "blocked" || s.durum === "failed"
+    ? "Aynı onaylı case için kodu yeniden üretir; bu kayıt kapatılır."
+    : s.durum === "unverified"
+      ? "Kodu güncel test verisiyle yeniden üretir (doğrulanmamış dil; PR açılmaz)."
+      : s.durum === "merged"
+        ? "Kodu güncel test verisiyle yeniden üretir; birleşmiş kayıt değişmez, yeni PR açılır."
+        : "Kodu güncel test verisiyle yeniden üretir; bu kayıt ve açık PR'ı kapatılır, yenisi açılır.";
+}
+
+/**
+ * Yeniden üretim isteği (`POST /code/generate`, liste ve detayda aynı): dil yalnız kullanıcı onu elle seçtiyse
+ * (`dil_kaynagi="secildi"`) ve core dil ucunu sunuyorsa (`dilVar`) taşınır; algılanan ya da varsayılan dilde
+ * `dil` gönderilmez, core yeniden algılar ve kaynak `algilandi` kalır. Dil değiştirmek ayrı karar: script detayında.
+ */
+export function yenidenUretIstegi(sc: Script, dilVar = true) {
+  const p = scriptPlatformu(sc) as Platform;
+  const dil = dilVar && sc.dil && sc.dil_kaynagi === "secildi" ? sc.dil : null;
+  return dil ? api.kodUret(sc.case_ids, p, dil) : api.kodUret(sc.case_ids, p);
+}
+
 /** Değeri değişen anahtarların kısa metni (değer/özet gösterilmez). */
 export const veriDegisenMetni = (s: Pick<Script, "veri_degisen">) =>
   s.veri_degisen && s.veri_degisen.length > 0 ? `Değeri değişen test verisi: ${s.veri_degisen.join(", ")}` : "Üretimde kullanılan test verisinin değeri katalogda değişti.";
@@ -194,13 +232,7 @@ export function Kod() {
   const [birlesenAcikSecim, setBirlesenAcik] = useState<boolean | null>(null);
   const birlesenAcik = birlesenAcikSecim ?? (kapatilanlar || gruplar.every((x) => x.g === "birlesen"));
   const gorunen = gorunenHam;
-  const yenidenUretilebilirMi = (s: (typeof tumScriptler)[number]) =>
-    (s.durum === "blocked" || s.durum === "failed" || veriDegistiGecerli(s, tumScriptler)) &&
-    s.case_ids.length > 0 &&
-    s.platform !== null &&
-    // Projede kapanan platformun kaydı yeniden üretilmez (core 409 `ozellik_kapali`).
-    acikPlatformlar.includes(scriptPlatformu(s) as Platform) &&
-    !(s.yerel_sinif === "defect_adayi" || s.engel?.tur === "defect_candidate");
+  const yenidenUretilebilirMi = (s: (typeof tumScriptler)[number]) => yenidenUretilebilir(s, tumScriptler, acikPlatformlar);
   // T-12: görünen hiçbir satırda eylem yoksa Eylem sütunu çizilmez (boş, dikey ayırıcılı şerit kalmasın).
   const eylemSutunu = gruplar.some(({ g, ogeler }) => grupAcik(g) && ogeler.some(yenidenUretilebilirMi));
   // Kod üretim kuyruğu: herhangi bir açık platformda kodu üretilmemiş onaylı case var mı (seçici pano yalnız o zaman açık).
@@ -218,13 +250,10 @@ export function Kod() {
     if (dilVerisi && y) dilAlaniYaz(dilAnahtari, Math.round(y * 100) / 100);
   }, [dilVerisi, dilAnahtari]);
 
-  // Yeniden üretim: dil yalnız kullanıcı onu elle seçtiyse (`dil_kaynagi="secildi"`) taşınır; algılanan ya da
-  // varsayılan dilde `dil` gönderilmez, core yeniden algılar ve kaynak `algilandi` kalır (dil kaynağı
-  // `secildi`'ye kaymaz). Dil değiştirmek ayrı karar: script detayında. 011 öncesi core'da gövde bugünküyle aynıdır.
-  const yenidenUret = async (sc: Script, p: Platform) => {
-    const dil = dilVerisi && sc.dil && sc.dil_kaynagi === "secildi" ? sc.dil : null;
+  // Yeniden üretim (`yenidenUretIstegi`): 011 öncesi core'da (dil ucu yok) gövde bugünküyle aynıdır.
+  const yenidenUret = async (sc: Script) => {
     setAtlananlar([]);
-    const s = await islem.calistir(() => (dil ? api.kodUret(sc.case_ids, p, dil) : api.kodUret(sc.case_ids, p)));
+    const s = await islem.calistir(() => yenidenUretIstegi(sc, !!dilVerisi));
     if (s) {
       setAtlananlar(baslamayanlar(s));
       bildir(uretimBildirimi(s, "Yeniden üretim başladı; eski kayıt kapatılır."));
@@ -596,16 +625,8 @@ export function Kod() {
                               izin="code.generate"
                               tur="ikincil"
                               calisiyor={islem.calisiyor}
-                              title={
-                                s.durum === "blocked" || s.durum === "failed"
-                                  ? "Aynı onaylı case için kodu yeniden üretir; bu kayıt kapatılır."
-                                  : s.durum === "unverified"
-                                    ? "Kodu güncel test verisiyle yeniden üretir (doğrulanmamış dil; PR açılmaz)."
-                                    : s.durum === "merged"
-                                      ? "Kodu güncel test verisiyle yeniden üretir; birleşmiş kayıt değişmez, yeni PR açılır."
-                                      : "Kodu güncel test verisiyle yeniden üretir; bu kayıt ve açık PR'ı kapatılır, yenisi açılır."
-                              }
-                              onClick={() => yenidenUret(s, s.platform === undefined ? "web" : (s.platform as Platform))}
+                              title={yenidenUretAciklamasi(s)}
+                              onClick={() => yenidenUret(s)}
                             >
                               Yeniden üret
                             </IslemDugmesi>
