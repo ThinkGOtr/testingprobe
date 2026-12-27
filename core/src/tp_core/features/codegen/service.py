@@ -1846,6 +1846,8 @@ class AjanKosusu:
     # Başarılı `browser_generate_locator` / `app_generate_locator` çağrıları: (sıra, element
     # açıklaması, dönen çıktı, hedefin canlı snapshot karşılığı).
     locatorlar: list[tuple[int, str, str, LocatorHedefi | None]] = field(default_factory=list)
+    # Parola alanına yazan (izinli) çağrıların sırası: giriş sayfası koruması (B26b) için.
+    parola_yazimlari: list[int] = field(default_factory=list)
 
 
 # Doğrulama ajanı tek bayi (TP_AGENT_DEALER) ve tek Playwright MCP tarayıcısı kullanır: sepet
@@ -2181,6 +2183,73 @@ def canli_dogrulama_kaniti(
     return None
 
 
+# Giriş metotları: tüm şablonların `LOGIN_METOTLARI` birleşimi (TS/Java/C#/Kotlin/Swift `login`,
+# `girisYap`; Python `giris_yap`).
+GIRIS_METOTLARI = render_modulu.LOGIN_METOTLARI | frozenset({"giris_yap"})
+# Bilinçli başarısız giriş (negatif case): eşlenmiş adım ya da doğrulama metodunun adı giriş
+# hatası / giriş sayfasında kalmayı söylüyor (`expectLoginError`, `expectOnLoginPage`, …).
+_NEGATIF_GIRIS = re.compile(
+    r"error|hata|fail|invalid|ge[cç]ersiz|reddedil|denied|onlogin(page)?|giri[sş]sayfa", re.I
+)
+# Giriş sayfası nesnesinin oturum açıldığını doğrulayan metodu (`expectLoggedIn`) muafiyet değil.
+_BASARILI_GIRIS = re.compile(r"logged_?in|signed_?in|giri[sş]_?yap[iı]ld|oturum_?a[cç]", re.I)
+
+
+def _yol(url: str) -> str:
+    """Karşılaştırma yolu: sorgu/parça ve sondaki `/` atılır (`/giris?x=1` → `/giris`)."""
+    yol = url.split("#", 1)[0].split("?", 1)[0].rstrip("/")
+    return yol or "/"
+
+
+def giris_sayfasinda_kaldi(
+    output: Mapping[str, Any],
+    adimlar: Sequence[tuple[int, str, bool, AracSonucu | None]],
+    parola_yazimlari: Sequence[int],
+) -> str | None:
+    """B26b: giriş adımı `verified=true` ama tarayıcı giriş sayfasından hiç çıkmadıysa Türkçe neden.
+
+    Giriş sayfası sabit yazılmaz: ajanın parola alanına yazdığı (son, başarılı) çağrının sayfa
+    adresidir. O çağrıdan sonraki tüm başarılı tarayıcı sonuçları adres taşıyor ve hepsi hâlâ o
+    yoldaysa giriş başarısız olmuştur; "doğrulandı" beyanı kabul edilmez. Yanlış alarmı önlemek için
+    yalnız tüm sinyaller net olduğunda tetiklenir; şu durumlarda None döner: doğrulanmış giriş
+    adımı yok, parola yazımı / adres bilgisi yok, parola yazımından sonra adresli sonuç yok, ajan
+    giriş sayfasından en az bir kez çıkmış, ya da case bilinçli başarısız girişi test ediyor
+    (negatif case: giriş hatası / giriş sayfasında kalma doğrulaması)."""
+    eslemeler = [m for m in output.get("step_mapping") or [] if isinstance(m, Mapping)]
+    giris = list(
+        dict.fromkeys(
+            str(m.get("step_id"))
+            for m in eslemeler
+            if m.get("verified") and m.get("method") in GIRIS_METOTLARI
+        )
+    )
+    if not giris:
+        return None
+    giris_po = {m.get("po") for m in eslemeler if m.get("method") in GIRIS_METOTLARI}
+    beklenenler = [e for e in output.get("expects") or [] if isinstance(e, Mapping)]
+    for m in [*eslemeler, *beklenenler]:
+        if _NEGATIF_GIRIS.search(str(m.get("method") or "")):
+            return None
+    for e in beklenenler:
+        # Giriş sayfası nesnesinde oturum açıldığını söylemeyen bir doğrulama: belirsiz → muaf.
+        if e.get("po") in giris_po and not _BASARILI_GIRIS.search(str(e.get("method") or "")):
+            return None
+    basarili = {a[0]: a[3] for a in adimlar if a[2] and a[3] is not None and a[3].ok}
+    yazimlar = [n for n in parola_yazimlari if n in basarili and basarili[n].url]
+    if not yazimlar:
+        return None
+    son = max(yazimlar)
+    giris_yolu = _yol(str(basarili[son].url))
+    sonra = [_yol(str(r.url)) for n, r in basarili.items() if n > son and r.url]
+    if not sonra or any(y != giris_yolu for y in sonra):
+        return None
+    return (
+        f"Giriş adımı ({', '.join(giris)}) doğrulandı işaretli ama sayfa giriş ekranında kaldı "
+        f"({giris_yolu}): parola yazıldıktan sonraki {len(sonra)} tarayıcı sonucunun hiçbiri giriş "
+        "sayfasından çıkmadı; giriş başarısız, adım doğrulanmış sayılamaz (Constitution V)"
+    )
+
+
 def _run_agent(
     engine: Engine,
     sid: uuid.UUID,
@@ -2242,6 +2311,7 @@ def _run_agent_kilitli(
     sayac = {"n": baslangic}
     kayitlar: list[tuple[int, str, bool, AracSonucu | None]] = []
     locatorlar: list[tuple[int, str, str, LocatorHedefi | None]] = []
+    parola_yazimlari: list[int] = []
     butce = adim5_butce_s()
     zaman = {"t0": time.monotonic(), "uyarildi": False}
     uygulama = platformlar.uygulama_mi(platform)
@@ -2275,6 +2345,8 @@ def _run_agent_kilitli(
             ):
                 sonuc = AracSonucu(step.tool, False, ham_cikti(step.result_summary, sinir=300))
             kayitlar.append((n, step.tool, step.allowed, sonuc))
+            if step.allowed and step.tool == agent.TYPE_TOOL and agent._parola_mi(step.args or {}):
+                parola_yazimlari.append(n)
             arguman = mask_args_with(step.args, agent.gizliler)
             hata = sonuc is not None and not sonuc.ok
             ozet = insan_ozeti(
@@ -2397,7 +2469,7 @@ def _run_agent_kilitli(
         ):
             # REPLAY kaydı ajan bayisini doğrudan yazar: case'in bayisi eşleme argümanındadır.
             yerine = {d: cfg.agent_dealer for d in dealers if d != cfg.agent_dealer}
-        return AjanKosusu(result, kayitlar, yerine, locatorlar)
+        return AjanKosusu(result, kayitlar, yerine, locatorlar, parola_yazimlari)
     finally:
         try:
             session.close()
@@ -3461,7 +3533,9 @@ def _eslemeyi_al(
             dogrulama=[{"tur": "unverified_step", "mesaj": neden, "step_id": None}],
         )
     if result.mode != "replay":
-        eksik = canli_dogrulama_kaniti(result.output or {}, kosu.adimlar)
+        eksik = canli_dogrulama_kaniti(result.output or {}, kosu.adimlar) or (
+            giris_sayfasinda_kaldi(result.output or {}, kosu.adimlar, kosu.parola_yazimlari)
+        )
         if eksik is not None:
             if tur == 1:
                 _pass_at_1_yaz(sid, False)
