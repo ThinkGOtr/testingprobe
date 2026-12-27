@@ -3404,6 +3404,11 @@ export interface Kosu {
 export interface KontrolKulesi {
   /** `?ortam=` ile istendiyse core'un uyguladığı ortam kimliği; yoksa null. */
   ortam_suzgeci?: string | null;
+  /**
+   * Etkin model kipi (core `gateway.kip.uretim_kipi`): live | replay | record; null bilinmiyor,
+   * `undefined` eski core. Geçmiş REPLAY kayıtlarına dayanan metinler canlı kipte "eski" yazılır.
+   */
+  model_kipi?: "live" | "replay" | "record" | null;
 }
 
 export interface IsYaniti {

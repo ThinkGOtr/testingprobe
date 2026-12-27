@@ -9,7 +9,7 @@ import { yapilandir } from "../api/http";
 import type { Script } from "../api/types";
 import { OturumProvider } from "../auth";
 import { BildirimProvider } from "../components/Bildirim";
-import { dikkatNedeni, ilkCumle, scriptGrubu } from "../lib/kodDikkat";
+import { dikkatNedeni, eskiHataMi, ilkCumle, scriptGrubu } from "../lib/kodDikkat";
 import { basarisizAdi, BasarisizOzetSatiri, KOSU_SAYFA } from "./Kosular";
 import { kuleBosMu } from "./KontrolKulesi";
 
@@ -144,6 +144,35 @@ describe("IA-13 Kod üretimi: dikkat nedeni ve grup", () => {
     expect(scriptGrubu(script({ durum: "pr_open" }))).toBe("suren");
     expect(scriptGrubu(script({ durum: "merged" }), true)).toBe("dikkat");
     expect(ilkCumle("x".repeat(200))).toHaveLength(140);
+  });
+
+  it("B6: eski ortam hatası ve yerine yenisi geçmiş hata dikkatten düşer; defect ve eksik metot düşmez", () => {
+    const simdi = Date.parse("2026-12-27T10:00:00Z");
+    const ortam = script({ id: "a1", durum: "failed", platform: "android", case_ids: ["c1"], olusturma: "2026-12-22T09:00:00Z", engel: { tur: "environment", neden: "app-mcp'ye bağlanılamadı" } });
+    expect(eskiHataMi(ortam, [ortam], simdi)).toBe(true);
+    expect(scriptGrubu(ortam, false, true)).toBe("eski");
+    // Taze ortam hatası dikkatte kalır.
+    expect(eskiHataMi({ ...ortam, olusturma: "2026-12-26T09:00:00Z" }, [ortam], simdi)).toBe(false);
+    // Kod tarafında eylem isteyen neden yaşlanmaz.
+    const eksik = { ...ortam, engel: { tur: "missing_method", neden: null } };
+    expect(eskiHataMi(eksik, [eksik], simdi)).toBe(false);
+    const defect = { ...ortam, engel: { tur: "defect_candidate", neden: null } };
+    expect(eskiHataMi(defect, [defect], simdi)).toBe(false);
+    // Aynı platformda aynı case için daha yeni üretim varsa yaşı ne olursa olsun eskidir; başka platform sayılmaz.
+    const taze = { ...eksik, olusturma: "2026-12-26T09:00:00Z" };
+    const yeni = script({ id: "a2", durum: "pr_open", platform: "android", case_ids: ["c1"], olusturma: "2026-12-26T12:00:00Z" });
+    expect(eskiHataMi(taze, [taze, yeni], simdi)).toBe(true);
+    expect(eskiHataMi(taze, [taze, { ...yeni, platform: "ios" }], simdi)).toBe(false);
+    // Başarılı/süren kayıt eski hata değildir.
+    expect(eskiHataMi(yeni, [yeni], simdi)).toBe(false);
+    // Review Ö3: flaky yaşlanmaz (test kodu düzeltmesi isteyebilir).
+    const flaky = { ...ortam, engel: { tur: "flaky", neden: null } };
+    expect(eskiHataMi(flaky, [flaky], simdi)).toBe(false);
+    // Review Ö4: yalnız case'lerinin hepsi daha yeni ve kapatılmamış kayıtlarla kapsanıyorsa yerine yenisi geçmiştir.
+    const ikili = { ...taze, case_ids: ["c1", "c2"] };
+    expect(eskiHataMi(ikili, [ikili, yeni], simdi)).toBe(false);
+    expect(eskiHataMi(ikili, [ikili, yeni, { ...yeni, id: "a3", case_ids: ["c2"] }], simdi)).toBe(true);
+    expect(eskiHataMi(taze, [taze, { ...yeni, durum: "closed" }], simdi)).toBe(false);
   });
 });
 

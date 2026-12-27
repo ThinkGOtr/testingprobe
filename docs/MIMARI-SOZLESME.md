@@ -649,8 +649,12 @@ eski kısıt `NOT VALID` olarak yalnızca yeni satırlara uygulanır.
   `/api` önekli). `GET /control-tower`: her KPI `kaynaklar`'da tablo/süzgeç/pencere; geçme oranı
   **koşu bazlı** (son `TP_CT_SON_KOSU` CI koşusu) + `test` alt nesnesi; `gecme_hedefi=null`;
   manuel baz story başınadır (Faz 5; aşağıda). Karne satırı `alan`/`alanlar` (page object
-  sınıfından uygulama alanı; eşleme yoksa null = ölçülmedi), `acik_defect_adayi`; üst düzey
-  `alan_karnesi[]`. İlk review başarısı birim bazlıdır: birimdeki herhangi bir script'te
+  sınıfından uygulama alanı; eşleme yoksa null = ölçülmedi), `acik_defect_adayi` (case'in
+  platform başına en son script'i `blocked` + `defect_candidate`; adayın en son kırma dışı triage
+  kaydının — `failure_ek.script_id` ya da `script.failure_id` — bug taslağı yayınlandıysa
+  (Jira'dan silinmiş yayın hariç) ya da `dismissed` ise açık sayılmaz); üst düzey
+  `alan_karnesi[]` ve `model_kipi` (`gateway.kip.uretim_kipi`: `live`|`replay`|`record`, bilinmiyorsa
+  `null`; portal geçmiş REPLAY kayıtlarına dayanan metni canlı kipte "eski REPLAY kaydı" yazar). İlk review başarısı birim bazlıdır: birimdeki herhangi bir script'te
   `degisiklik_istendi`/`reddedildi`/`kabul_yabanci_head` varsa birim kabul sayılmaz.
 - **Faz 3 SSE olayları (core yayınlar):** `agent.step {script_id, n, tur, tool, summary, izinli,
   screenshot_url}`, `codegen.check {script_id, tur, sinif, sonuc, run_id}`, `codegen.break_verify
