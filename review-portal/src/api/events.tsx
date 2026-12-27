@@ -1,7 +1,7 @@
 // /api/events SSE akışı: tek paylaşılan bağlantı, üstel geri çekilmeyle yeniden bağlanma,
 // mock modunda süreç içi olay yolu.
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { cekirdekYetenekleri, mockZorunlu, oturumBitti, ucVar } from "./http";
+import { cekirdekYetenekleri, mockZorunlu, oturumBitti, oturumNesli, oturumNesliEski, ucVar } from "./http";
 import { mockOlaylaraAbone } from "./mock/olaylar";
 import type { PortalOlayi } from "./types";
 
@@ -224,7 +224,11 @@ export interface OlayYoluSecenekleri {
   mock?: boolean;
   /** Gerçek SSE'ye ek olarak süreç içi mock olay yolunu da dinle (bazı uçlar örnek veriyken). */
   mockDa?: boolean;
-  /** Sunucu `session.ended` gönderince (oturum kapandı/iptal/süre doldu); varsayılan: giriş ekranı. */
+  /**
+   * Sunucu `session.ended` gönderince (oturum kapandı/iptal/süre doldu); varsayılan: giriş ekranı.
+   * Akış bilinçli bir oturum değişiminden (rol değişimi, `oturumGecisiIle`) önce bağlandıysa çağrılmaz:
+   * akış yeni çerezle yeniden kurulur (B37/B38).
+   */
   oturumBitince?: () => void;
   /** Yeniden bağlanma gecikmesi (ms): min(azami, taban · 2^deneme). */
   taban?: number;
@@ -331,6 +335,7 @@ export class OlayYolu {
       return;
     }
     this.kaynak = kaynak;
+    const nesil = oturumNesli();
     kaynak.onopen = () => {
       this.deneme = 0;
       this.durumAyarla("bagli");
@@ -349,8 +354,16 @@ export class OlayYolu {
     for (const tur of DINLENEN_OLAYLAR) kaynak.addEventListener(tur, isle(tur));
     // core-api oturum geçersizleşince akışı `session.ended` ile kapatır: yeniden bağlanılmaz
     // (401 döngüsü olmaz), kullanıcı giriş ekranına yönlenir.
+    // B37/B38: rol değişimiyle iptal edilen eski oturumun akışıysa oturum bitmemiştir: yeni çerezle
+    // yeniden bağlanılır (geçiş henüz sürüyorsa yeniden deneme beklemesi çerezin yazılmasını bekler).
     kaynak.addEventListener(OTURUM_BITTI, () => {
       if (this.kaynak !== kaynak) return;
+      if (oturumNesliEski(nesil)) {
+        kaynak.close();
+        this.kaynak = null;
+        this.yenidenPlanla();
+        return;
+      }
       this.durdur();
       this.oturumBitince();
     });
@@ -392,7 +405,16 @@ const Baglam = createContext<OlayBaglami>({ yol: null, durum: "kapali" });
  * - Aksi halde gerçek SSE'ye bağlanır ve örnek veriden cevaplanan uçların olayları için süreç içi
  *   yolu da dinler (karma mod: bazı uçlar gerçek, bazıları örnek veri).
  */
-export function OlayProvider({ children, etkin }: { children: ReactNode; etkin: boolean }) {
+export function OlayProvider({
+  children,
+  etkin,
+  oturumAnahtari,
+}: {
+  children: ReactNode;
+  etkin: boolean;
+  /** Oturum kimliği (rol hesabı): değişince (rol değişimi) akış yeni çerezle yeniden kurulur (B37). */
+  oturumAnahtari?: string | null;
+}) {
   const [durum, setDurum] = useState<BaglantiDurumu>("kapali");
   const [yol, setYol] = useState<OlayYolu | null>(null);
 
@@ -422,7 +444,7 @@ export function OlayProvider({ children, etkin }: { children: ReactNode; etkin: 
       setYol(null);
       setDurum("kapali");
     };
-  }, [etkin]);
+  }, [etkin, oturumAnahtari]);
 
   return <Baglam.Provider value={{ yol, durum }}>{children}</Baglam.Provider>;
 }

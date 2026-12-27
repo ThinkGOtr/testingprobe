@@ -367,6 +367,9 @@ Faz 2–4'te core'un yayınladıkları aşağıda listelenir (Faz 4'ten beri `fa
 Akış her olaydan önce ve boştayken 15 sn'de bir oturumu yeniden denetler; oturum kapatılmış, iptal
 edilmiş, süresi dolmuş, parola değişmiş veya kullanıcı silinmişse son olay `event: session.ended`
 gönderilir ve akış kapanır. Portal bunu alınca yeniden bağlanmaz, giriş ekranına (`/giris`) döner.
+İstisna (B37/B38): portalın kendi başlattığı rol değişimi (`rol-degistir`) eski oturumu iptal eder; değişimden
+önce bağlanmış akışın `session.ended`'i ve eski çerezle yolda kalan isteklerin 401'i oturum bitişi sayılmaz (istemci
+oturum nesli, `oturumGecisiIle`): akış yeni çerezle yeniden kurulur, yönlendirme/yenileme olmaz.
 
 | Yöntem | Yol | İzin | Amaç |
 |---|---|---|---|
