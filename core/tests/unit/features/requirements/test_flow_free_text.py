@@ -783,3 +783,103 @@ def test_b2_serbest_metinde_po_soru_cevaplari_portalda_yazilir_ve_uretime_akar(
             text("SELECT ozet FROM audit_event WHERE eylem = 'requirement.po_answers'")
         ).scalar_one()
     assert olay["sorular"] == ["Q1", "Q3"]
+
+
+def test_b10_arayuz_istemcisi_okunmadan_arayuz_davranisi_onerisi_yazilmaz(
+    api: TestClient, analist: Any, engine: Engine, wired: dict[str, Any]
+) -> None:
+    """B10: arama web istemcisini de gösterdi ama ajan yalnız API'yi okudu; kullanıcının göreceği
+    davranışı (uyarı gösterilir) anlatan öneri "yazılabilir" sayılmaz. Bulgu kalır, öneri
+    boşalır, neden gözleme ve doğrulama izine yazılır."""
+    ONERI = "AC1: Tutar altındaysa 'Minimum sipariş tutarı' uyarısı gösterilir."
+    bulgu = {
+        "id": "F1",
+        "type": "missing_in_doc",
+        "doc_ref": "AC1",
+        "claim": "Belge minimum tutar mesajını söylemiyor",
+        "observed": "API mesaj döndürüyor",
+        "evidence": [
+            {
+                "kind": "code",
+                "repo": "demo-app",
+                "path": "api/src/demoapp_api/pricing.py",
+                "line": 59,
+                "snippet": 'return f"Minimum sipariş tutarı {format_tl(min_tutar)}"',
+            }
+        ],
+        "severity": "warning",
+        "suggested_doc_text": ONERI,
+    }
+    make, provider = fake_gateway(
+        [
+            text_response({"questions": [], "verdict": "ready", "summary": "Soru yok."}),
+            tool_response(("search_code", {"query": "min_siparis_tutari"})),
+            tool_response(("get_file_contents", {"path": "api/src/demoapp_api/pricing.py"})),
+            tool_response((FINAL_TOOL, {"findings": [bulgu], "notes": "test"})),
+        ]
+    )
+    wired["gateway"] = make
+    r = api.post(
+        "/requirements/free-text",
+        json={"baslik": "Minimum tutar", "aciklama": "", "ac": ["Minimum sipariş 500,00 TL."]},
+    )
+    rid = r.json()["id"]
+    api.post(f"/requirements/{rid}/review")
+    run_jobs(engine)
+    assert not provider.script
+    [f] = _findings(api, rid)
+    assert f["kanit_dogrulandi"] and f["suggested_doc_text"] is None
+    assert "Öneri geri tutuldu" in f["observed"] and "web (web/src/api.ts)" in f["observed"]
+    with new_session() as s:
+        ek = s.get(ConsistencyFindingEk, s.scalars(select(ConsistencyFinding.id)).one())
+        assert ek is not None and ek.ai_onerisi is None
+        iz = [c for c in ek.dogrulama if c.get("kind") == "istemci_kapsami"]
+        assert iz and iz[0]["geri_tutulan_oneri"] == ONERI
+    # Analist metni kendisi yazmadan "dokümanı düzelt" diyemez.
+    r = api.post(
+        f"/findings/{f['id']}/decision", json={"karar": "fix_doc", "icerik_hash": f["icerik_hash"]}
+    )
+    assert r.status_code == 422, r.text
+
+
+def test_b10_oneri_kapsam_kurali_birim() -> None:
+    from tp_core.features.requirements.codetools import istemci_katmani
+    from tp_core.features.requirements.flow import withhold_unchecked_suggestion
+    from tp_core.features.requirements.verifier import Verification
+
+    assert istemci_katmani("web/src/pages/LoginPage.tsx") == "web"
+    assert istemci_katmani("desktop/src/Bayi/LoginWindow.xaml") == "desktop"
+    assert istemci_katmani("api/src/demoapp_api/auth.py") == "api"
+    assert istemci_katmani("e2e/pages/LoginPage.ts") is None
+    assert istemci_katmani("web/tests/login.test.tsx") is None
+    assert istemci_katmani("README.md") is None
+
+    def bulgu(oneri: str | None, tur: str = "missing_in_doc") -> dict[str, Any]:
+        return {
+            "type": tur,
+            "observed": "",
+            "suggested_doc_text": oneri,
+            "evidence": [{"kind": "code", "path": "api/src/demoapp_api/auth.py", "line": 1}],
+        }
+
+    gorulen = {"api/src/demoapp_api/auth.py", "web/src/pages/LoginPage.tsx", "e2e/x.ts"}
+    oneri = "AC3: Boş alanda doğrulama hatası gösterilir."
+    # Web aramada çıktı, okunmadı → geri tutulur.
+    f = bulgu(oneri)
+    assert withhold_unchecked_suggestion(f, Verification(True), gorulen, set())
+    assert f["suggested_doc_text"] is None
+    # Web okunduysa öneri kalır.
+    f = bulgu(oneri)
+    assert not withhold_unchecked_suggestion(
+        f, Verification(True), gorulen, {"web/src/pages/LoginPage.tsx"}
+    )
+    assert f["suggested_doc_text"] == oneri
+    # Arayüz davranışı anlatmayan öneri, veri bulgusu, elenmiş bulgu ve boş iz (replay) etkilenmez.
+    assert not withhold_unchecked_suggestion(
+        bulgu("AC2: Her 6 adette 1 adet bedava verilir."), Verification(True), gorulen, set()
+    )
+    assert not withhold_unchecked_suggestion(
+        bulgu(oneri, "doc_vs_data"), Verification(True), gorulen, set()
+    )
+    assert not withhold_unchecked_suggestion(bulgu(oneri), Verification(False), gorulen, set())
+    assert not withhold_unchecked_suggestion(bulgu(oneri), Verification(True), set(), set())

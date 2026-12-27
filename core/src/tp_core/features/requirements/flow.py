@@ -61,7 +61,7 @@ from sqlalchemy.orm import Session
 from tp_core.audit import audit_on_commit, chain_tip, content_hash
 from tp_core.events.bus import publish_tx
 from tp_core.features.requirements import guard_girdi, services
-from tp_core.features.requirements.codetools import TOOL_SPECS, CodeTools
+from tp_core.features.requirements.codetools import TOOL_SPECS, CodeTools, istemci_katmani
 from tp_core.features.requirements.content import (
     DESC,
     DocFix,
@@ -1523,6 +1523,8 @@ def run_consistency(engine: Engine, job_id: uuid.UUID, yuk: dict[str, Any]) -> d
     bulgular: list[dict[str, Any]] = list(result.output.get("findings") or [])
     verifier = EvidenceVerifier(forge, sha, db, repo=ayar.forge_repo)
     dogrulamalar = [verifier.verify(f, snap.acs) for f in bulgular]
+    for f, v in zip(bulgular, dogrulamalar, strict=True):
+        withhold_unchecked_suggestion(f, v, code.gorulen, code.okunan)
     ai_call_id = result.call_ids[0] if result.call_ids else None
 
     with session_scope() as s:
@@ -1544,6 +1546,71 @@ def run_consistency(engine: Engine, job_id: uuid.UUID, yuk: dict[str, Any]) -> d
             "durum": req.durum,
             "mod": result.mode,
         }
+
+
+# B10: kullanıcının gördüğü davranışı (mesaj, buton, uyarı, ekran) anlatan öneri metni.
+_ARAYUZ_DAVRANISI = re.compile(
+    r"gösteril|görüntülen|görünür|buton|düğme|mesaj|uyarı|hata metni|ekran|pasif|"
+    r"devre dışı|tıkla|basıl|\bform\b|sayfa",
+    re.IGNORECASE,
+)
+_ARAYUZ_KATMANLARI = frozenset({"web", "desktop", "mobile"})
+_ONERI_TURLERI = frozenset({"missing_in_doc", "doc_vs_code", "missing_in_code"})
+
+
+def unread_clients(
+    finding: Mapping[str, Any], gorulen: set[str], okunan: set[str]
+) -> list[tuple[str, str]]:
+    """B10: aramada çıkıp hiçbir dosyası okunmamış arayüz istemcisi katmanları (katman, örnek yol).
+
+    Bulgunun kanıtındaki ya da denetimde içeriği okunan dosyaların katmanı "okundu" sayılır.
+    Yalnız arayüz katmanları (web / desktop / mobile) aranır: API kanıtından kullanıcının
+    göreceği davranış yazılırsa arayüzle çelişebilir (TPD-134: boş alanda API doğrulama hatası
+    verir, web'de buton pasiftir).
+    """
+    okunan_katman = {istemci_katmani(y) for y in okunan}
+    for ev in finding.get("evidence") or []:
+        if isinstance(ev, Mapping) and ev.get("kind") == "code":
+            okunan_katman.add(istemci_katmani(str(ev.get("path") or "")))
+    eksik: dict[str, str] = {}
+    for yol in sorted(gorulen):
+        k = istemci_katmani(yol)
+        if k in _ARAYUZ_KATMANLARI and k not in okunan_katman:
+            eksik.setdefault(k, yol)
+    return sorted(eksik.items())
+
+
+def withhold_unchecked_suggestion(
+    finding: dict[str, Any], v: Verification, gorulen: set[str], okunan: set[str]
+) -> bool:
+    """B10: arayüz davranışını anlatan öneri, ilgili arayüz istemcisi okunmadan yazılmaz.
+
+    Doğrulanmış bir `missing_in_doc` / `doc_vs_code` / `missing_in_code` bulgusunun önerisi
+    kullanıcının gördüğü davranışı anlatıyorsa (mesaj, buton, uyarı…) ve denetimde aramada çıkan
+    bir arayüz istemcisinin (web / desktop / mobile) hiçbir dosyası okunmadıysa öneri "yazılabilir"
+    sayılmaz: `suggested_doc_text` boşaltılır, neden `observed`'a ve doğrulama izine eklenir.
+    Bulgu kalır; analist düzeltme metnini tüm istemcilere göre kendisi yazar. Replay'de araç
+    çalışmaz (iz boş), kural etkisizdir. Öneri geri tutulduysa True.
+    """
+    oneri = finding.get("suggested_doc_text")
+    if not v.ok or not oneri or finding.get("type") not in _ONERI_TURLERI:
+        return False
+    if not _ARAYUZ_DAVRANISI.search(str(oneri)):
+        return False
+    eksik = unread_clients(finding, gorulen, okunan)
+    if not eksik:
+        return False
+    liste = ", ".join(f"{k} ({yol})" for k, yol in eksik)
+    neden = (
+        "Öneri geri tutuldu: arayüz davranışını anlatıyor ama aramada çıkan istemci kodu "
+        f"okunmadı: {liste}. Düzeltme metnini tüm istemcilere (web/desktop/API) göre yazın."
+    )
+    finding["suggested_doc_text"] = None
+    finding["observed"] = f"{finding.get('observed') or ''}\n{neden}".strip()
+    v.checks.append(
+        {"kind": "istemci_kapsami", "ok": True, "neden": neden, "geri_tutulan_oneri": oneri}
+    )
+    return True
 
 
 def _sonraki_tur_var(req: Requirement) -> bool:

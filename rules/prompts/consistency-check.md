@@ -1,6 +1,6 @@
 ---
 id: consistency-check
-version: 5
+version: 6
 purpose: consistency_check
 ---
 # Role
@@ -93,4 +93,13 @@ Evidence rules (findings without verifiable evidence are discarded by determinis
   any `AC<n>: ` line; never write a criterion's new wording without its `AC<n>: ` prefix. Only
   change the parts named in `doc_ref`. Do not decide whether the code or the document is right;
   the analyst decides.
+- A suggestion must hold for every client of the application. When the behaviour you would write
+  is something a user sees or does (a message, an error or warning, an enabled or disabled button,
+  a field check, a screen), first find every client that implements the flow: search for the
+  flow's terms and read the code of each client the search shows (web UI, desktop, mobile, API).
+  A rule you saw in only one layer (for example an API validation error) is not what the user
+  sees in a client that handles the case earlier (for example a disabled button). Write the text
+  so that it is true for all clients, naming the client where they differ. If you did not read a
+  client the search showed, set `suggested_doc_text` to `null` and name that client in
+  `observed`; a suggestion built from one layer is withheld by a deterministic check anyway.
 - Do not report the same mismatch twice. IDs: F1, F2, …

@@ -102,3 +102,19 @@ def test_golden_findings_follow_the_contract(name: str, finding: dict) -> None:
     if first_ac:
         assert "Açıklama" in finding["doc_ref"], f"{name}: öneksiz metin açıklamanın üzerine yazar"
     assert {m.group(1) for m in ac_lines if m} <= refs, f"{name}: doc_ref dışı AC"
+
+
+def test_b10_oneri_tum_istemciler_okunmadan_yazilmaz_kurali_promptta() -> None:
+    """B10 (TPD-134): öneri, aramada çıkan tüm istemciler okunmadan yazılmaz (v6)."""
+    metin = (RULES / "prompts" / "consistency-check.md").read_text(encoding="utf-8")
+    assert "version: 6" in metin
+    assert "A suggestion must hold for every client of the application" in metin
+    assert "set `suggested_doc_text` to `null`" in metin
+
+
+def test_b6_adim_beklenen_sonucu_zorunlulugu_promptta() -> None:
+    """B6: ready/assumption_dependent case'te adım `expected`'ı zorunlu (case-generation v5)."""
+    metin = (RULES / "prompts" / "case-generation.md").read_text(encoding="utf-8")
+    assert "version: 5" in metin
+    assert "it is never empty in a `ready` or `assumption_dependent` case" in metin
+    assert "check every step of every such case for a non-empty `expected`" in metin
