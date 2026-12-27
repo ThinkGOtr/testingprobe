@@ -410,6 +410,64 @@ describe("üst çubuk rol seçici", () => {
     expect(menuDugmesi).toHaveAttribute("aria-expanded", "false");
   });
 
+  it("B35: yeni rol açık ekranı görebiliyorsa aynı ekranda kalınır ve ekranın verisi yeniden okunur", async () => {
+    let rol = "analyst";
+    const f = sahteSunucu(
+      {
+        "GET /auth/me": () => ({ govde: { ...AIPROBE_ME, id: rol === "po" ? "h-po" : "u-analist", rol } }),
+        "GET /auth/aiprobe/hesaplar": { govde: { hesaplar: HESAPLAR, aktif_id: "u-analist" } },
+        "POST /auth/aiprobe/rol-degistir": () => {
+          rol = "po";
+          return { govde: { ...AIPROBE_ME, id: "h-po", rol: "po" } };
+        },
+        "GET /requirements": { govde: [] },
+      },
+      AIPROBE_KIPI,
+    );
+    uygulama("/gereksinimler?durum=acik");
+    await waitFor(() => expect(cagrildi(f, "GET", "/requirements").length).toBeGreaterThan(0));
+    const okumaOnce = cagrildi(f, "GET", "/requirements").length;
+    await userEvent.click(await screen.findByRole("button", { name: "Etkin rol: Analist (rol değiştir)" }));
+    await userEvent.click(await screen.findByRole("menuitemradio", { name: /PO/ }));
+    expect(await screen.findByText("Rol değiştirildi: Ürün Sahibi (PO).")).toBeInTheDocument();
+    expect(screen.getByTestId("konum")).toHaveTextContent("/gereksinimler?durum=acik");
+    await waitFor(() => expect(cagrildi(f, "GET", "/requirements").length).toBeGreaterThan(okumaOnce));
+  });
+
+  it("B35: yeni rol açık ekranı göremiyorsa İşlerim'e geçilir ve bildirimde söylenir", async () => {
+    let rol = "analyst";
+    sahteSunucu(
+      {
+        "GET /auth/me": () => ({ govde: { ...AIPROBE_ME, id: rol === "po" ? "h-po" : "u-analist", rol } }),
+        "GET /auth/aiprobe/hesaplar": { govde: { hesaplar: HESAPLAR, aktif_id: "u-analist" } },
+        "POST /auth/aiprobe/rol-degistir": () => {
+          rol = "po";
+          return { govde: { ...AIPROBE_ME, id: "h-po", rol: "po" } };
+        },
+      },
+      AIPROBE_KIPI,
+    );
+    // Script detayı `code.read` ister; Ürün Sahibi bu izni taşımaz (ROTA_IZINLERI).
+    uygulama("/kod/s-1");
+    await userEvent.click(await screen.findByRole("button", { name: "Etkin rol: Analist (rol değiştir)" }));
+    await userEvent.click(await screen.findByRole("menuitemradio", { name: /PO/ }));
+    expect(await screen.findByText("Rol değiştirildi: Ürün Sahibi (PO). Bu rol önceki ekranı göremiyor; İşlerim'e geçildi.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("konum")).toHaveTextContent("/islerim"));
+  });
+
+  it("B35: rolEkraniGorebilir sayfa korumasıyla aynı tabloyu kullanır", async () => {
+    const { rolEkraniGorebilir } = await import("../components/RolSecici");
+    const po = { id: "h-po", kullanici_adi: "ayse-po", rol: "po" } as never;
+    const analist = { id: "u", kullanici_adi: "a", rol: "analyst" } as never;
+    expect(rolEkraniGorebilir("/kod/s-1", po)).toBe(false);
+    expect(rolEkraniGorebilir("/kod/s-1", analist)).toBe(true);
+    expect(rolEkraniGorebilir("/gereksinimler/R-1", po)).toBe(true);
+    // Tabloda olmayan (korumasız) yol her rolde açık.
+    expect(rolEkraniGorebilir("/", po)).toBe(true);
+    // core'un verdiği `izinler` rol kataloğuna üstün gelir.
+    expect(rolEkraniGorebilir("/kod/s-1", { ...(po as object), izinler: ["code.read"] } as never)).toBe(true);
+  });
+
   it("rolDegisimOturumu: kişi alanları önceki oturumdan, izinler asla", async () => {
     const { rolDegisimOturumu } = await import("../components/RolSecici");
     const onceki = { ...AIPROBE_ME, izinler: ["requirement.review"] } as never;

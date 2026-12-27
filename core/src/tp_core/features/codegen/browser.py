@@ -91,6 +91,9 @@ class AracSonucu:
     ok: bool
     hata: str | None = None
     url: str | None = None
+    # Sonuç satır içi snapshot taşıyorsa sayfada parola alanı görünüyor mu (B26b koruması);
+    # snapshot yoksa None (içerik bilgisi yok).
+    parola_alani: bool | None = None
 
 
 _URL_RE = re.compile(r"(?:Page URL:\s*|\bURL\s+)(\S+)")
@@ -397,6 +400,19 @@ def _indent(satir: str) -> int:
     return len(satir) - len(satir.lstrip(" "))
 
 
+def parola_alani_gorunur(satirlar: Sequence[str]) -> bool:
+    """Snapshot'ta parola alanı var mı: adı parola/password/şifre olan `textbox` ya da (erişilebilir
+    addan sonra) `[password]` işareti (app-mcp)."""
+    for satir in satirlar:
+        m = _SNAP_SATIR.match(satir)
+        if m and m["rol"] == "textbox" and _GIZLI_ALAN.search(m["ad"] or ""):
+            return True
+        oznitelik = (satir[m.end() :] if m else satir).split("]:", 1)[0]
+        if "[password]" in oznitelik:
+            return True
+    return False
+
+
 def locator_hedefi(satirlar: Sequence[str] | None, target: Any) -> LocatorHedefi:
     """Ref'i son snapshot'ta bulur: rol, erişilebilir ad ve kart kapsamındaki ürün kodu."""
     ref = target if isinstance(target, str) else None
@@ -579,9 +595,11 @@ class AgentBrowser:
             self._son_sonuc = AracSonucu(name, False, ilk[:300], url)
             # Gateway bunu is_error=true kaydeder; model hata metnini güvenilmeyen blokta görür.
             raise McpToolError(wrap_tool_result(name, "Araç hata döndürdü:\n" + metin))
-        self._son_sonuc = AracSonucu(name, True, None, url)
-        if is_inline_snapshot(metin):
-            self._son_snapshot = snapshot_lines(metin) or self._son_snapshot
+        satirlar = snapshot_lines(metin) if is_inline_snapshot(metin) else None
+        parola = parola_alani_gorunur(satirlar) if satirlar else None
+        self._son_sonuc = AracSonucu(name, True, None, url, parola)
+        if satirlar:
+            self._son_snapshot = satirlar
         return wrap_tool_result(name, metin)
 
     def pop_locator_hedefi(self) -> LocatorHedefi | None:
