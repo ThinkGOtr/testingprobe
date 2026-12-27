@@ -1324,6 +1324,9 @@ export interface BreakVerify {
     zaman: string | null;
     /** Koşunun yerel kontrol sınıfı (core gönderirse): kırık koşuda yalnızca `defect_adayi` (assertion) kanıttır. */
     sinif?: YerelKontrolSinifi | null;
+    /** B27: kırık aşamanın koştuğu mutasyon kodu ve adı (core `asamalar[].mutasyon`/`mutasyon_ad`); eski kayıtta yok. */
+    mutasyon?: string | null;
+    mutasyon_ad?: string | null;
   }[];
 }
 

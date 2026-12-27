@@ -216,6 +216,8 @@ function asamaUyarla(ad: BreakAsamasi, a: Ham): BreakVerify["asamalar"][number] 
     run_id: metinYaDaNull(typeof a.run_id === "number" ? String(a.run_id) : a.run_id),
     zaman: metinYaDaNull(ilk(a, "zaman", "bitis", "ts", "baslama")),
     sinif: SINIF[metin(ilk(a, "sinif", "siniflandirma")).toLowerCase()] ?? null,
+    // B27: kırık aşamanın koştuğu mutasyon (core `asamalar[].mutasyon`/`mutasyon_ad`); eski kayıtta yok.
+    ...(metinYaDaNull(a.mutasyon) ? { mutasyon: metinYaDaNull(a.mutasyon), mutasyon_ad: metinYaDaNull(a.mutasyon_ad) } : {}),
   };
 }
 
